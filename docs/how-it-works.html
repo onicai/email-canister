@@ -1,8 +1,11 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>How email-canister works</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,650&family=Public+Sans:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<meta name="description" content="The parts of an email-canister deployment, where each one lives, and how mail moves through them.">
+<link rel="canonical" href="https://www.email-canister.com/how-it-works">
 <style>
 /* Layout: one reading column with a sticky contents rail on wide screens; figures may run wider than the text. */
 :root {
@@ -109,6 +112,8 @@ td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font
 .note p { margin: 0; }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 </style>
+</head>
+<body>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
@@ -137,10 +142,10 @@ td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font
 
   <main>
     <header>
-      <span class="eyebrow">email-canister · v1.2.0</span>
+      <span class="eyebrow">email-canister · v1.2.1</span>
       <h1>How email-canister works</h1>
       <p class="lede">email-canister is a product: a repository whose versioned releases hold the code a domain needs to run its own mail on the Internet Computer. A deployment serves one domain with two canisters you control, a C++ backend that receives, stores, indexes and sends mail, and a webmail that users sign in to with Internet Identity, plus a small domain canister for a domain registered elsewhere. The domain also needs a Caffeine app, which is not part of a release: it serves the domain's website, and sends mail through the release's bridge code added to its backend. This page explains each part, where it lives, and how mail moves through them.</p>
-      <div class="meta"><span>Covers release v1.2.0</span><span>Source: docs/design.md, docs/setup-guide.md, bridge/README.md, webmail/brand/README.md, scripts/make-release-zip.sh</span></div>
+      <div class="meta"><span>Covers release v1.2.1</span><span>Source: docs/design.md, docs/setup-guide.md, bridge/README.md, webmail/brand/README.md, scripts/make-release-zip.sh</span></div>
     </header>
 
     <section id="overview">
@@ -685,3 +690,5 @@ td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font
 
   </main>
 </div>
+</body>
+</html>
