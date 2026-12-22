@@ -593,7 +593,7 @@ td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font
             <dt>Code</dt><dd>One JavaScript module for Node.js, shipped in the release next to the webmail.</dd>
             <dt>Does</dt><dd>Turns the generic webmail into one deployment's site: writes the settings block, the title, icons, <code>brand.css</code> with fonts and colours, and <code>.well-known/ic-smtp-canister-id</code>. It copies the brand's pictures too and, for a custom domain, writes <code>.well-known/ic-domains</code> and <code>.well-known/ii-alternative-origins</code>.</dd>
             <dt>Interfaces</dt><dd><code>node brand.mjs --dist … --out … --backend … --origin … [--network ic|local] [--brand folder] [--custom-domain host]…</code>. Plain Node.js 20 or later, no dependencies.</dd>
-            <dt>Limits</dt><dd>Refuses unknown roles, missing tokens, unsafe paths and values, and files that do not match the brand manifest's sha256. Warns about low colour contrast. Without a brand folder, the webmail has its default look, the onicai brand, and is called "Mail".</dd>
+            <dt>Limits</dt><dd>Refuses unknown roles, missing tokens, unsafe paths and values, and files that do not match the brand manifest's sha256. Warns about low colour contrast. Without a brand folder, the webmail has its default look: the email-canister logo and icons, in the onicai brand's colours, with "email-canister" in the browser tab and "Mail" on the sign-in page.</dd>
           </dl>
         </div>
         <div class="component">
