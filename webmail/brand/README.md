@@ -12,7 +12,7 @@ node brand.mjs --dist <webmail build> --out <folder to deploy> \
 - `--origin` is the Internet Identity derivation origin. Every user's principal depends on it, so set it before the first user is added and never change it. It is required on `ic`.
 - `--custom-domain` is another address the webmail answers on, such as `mail.example.com`, with the same principals, because they still come from `--origin`. The script writes `.well-known/ic-domains` for the IC's custom-domain service and `.well-known/ii-alternative-origins` for Internet Identity. Repeat it for up to 10 addresses. It needs `--origin`, and must not be a canister address such as `<id>.icp0.io`. Internet Identity reads the list from the `--origin` host, so `--origin` must be this webmail's own address, `https://<webmail canister id>.icp0.io` (or `.ic0.app`), not the backend's; the script refuses any other. The release's `docs/setup-guide.md` lists the DNS records and the registration.
 - `--network` is `ic` (the default) or `local` for a local replica. On `local`, Internet Identity asks for a seed number in a browser prompt; answer it within 10 seconds, or the sign-in ends and you try again.
-- `--brand` gives the deployment its company's look. Without it the webmail has its default look, the onicai brand in `default-brand/`, and is called "Mail".
+- `--brand` gives the deployment its company's look. Without it the webmail has its default look, in `default-brand/`: the email-canister logo and icons, in the onicai brand's colours and font. Its browser tab is called "email-canister", and its sign-in page "Mail".
 - `--out` must be a new or empty folder, or the script's own earlier output, which it replaces.
 
 The script writes these settings into `index.html` as a JSON block, which the browser never runs; the webmail reads it at start-up. A build deployed without the script shows "This webmail is not configured".
@@ -25,7 +25,7 @@ To look at the webmail without a replica, as for screenshots, `npm run dev:mock`
 
 The folder holds `brand.json` and the files it names. Every field is optional, and nothing of the default look comes in for a field left out: without `logo`, `icons` or `background` the webmail has none, and its colours are greyscale and its fonts the system's.
 
-To keep the default look and change only the logo, say, start from a copy of `default-brand/`: replace the logo files, the icons and the background marks, which show the same mark, set `logo.alt` to your name, and delete `manifest.json`, which pins the files you replaced.
+To keep the default look and change only the logo, say, start from a copy of `default-brand/`: replace the logo files, the icons and the background marks, which show the same mark, set `name` and `logo.alt` to your name, and delete `manifest.json`, which pins the files you replaced.
 
 The fields:
 
@@ -81,9 +81,9 @@ The fields:
 
 ## The default look
 
-`default-brand/` is a brand folder like any other, used when `--brand` is left out. Its logo, in `logos/`, is this project's own: the onicai brand's mark beside the name email-canister. The other files are exact copies from that brand's [Branding Guide](https://claude.ai/artifact/4WKXa28Kxg6CUMXYFFm2Fw), at the version its `manifest.json` names, and the roles and families in its `brand.json` are that guide's token values. To refresh it, copy the files again, take over the changed token values, and update the version, date and sha256 values in `manifest.json`. The Inter font keeps its own licence, `fonts/OFL.txt`, which is published with it.
+`default-brand/` is a brand folder like any other, used when `--brand` is left out. Its logo and icons, in `logos/` and `favicons/`, are this project's own: the email-canister mark, a database with a letter in its slot, beside the name email-canister. The other files, the font and its licence, are exact copies from that brand's [Branding Guide](https://claude.ai/artifact/4WKXa28Kxg6CUMXYFFm2Fw), at the version its `manifest.json` names, and the roles and families in its `brand.json` are that guide's token values. To refresh it, copy the files again, take over the changed token values, and update the version, date and sha256 values in `manifest.json`. The Inter font keeps its own licence, `fonts/OFL.txt`, which is published with it.
 
-The Branding Guide is public, and you are welcome to use it for an app of your own that goes with the onicai brand. This repository's MIT licence covers the logo files that ship in `default-brand/`, not the rest of the onicai brand or its name.
+The Branding Guide is public, and you are welcome to use it for an app of your own that goes with the onicai brand. This repository's MIT licence covers the logo and icon files that ship in `default-brand/`, not the rest of the onicai brand or its name.
 
 ## Keeping one source of truth
 

@@ -1,17 +1,17 @@
 {
-  "about": "Exact copies of files of the onicai brand, but for logos/, which is this project's own: the brand's mark beside the name email-canister, in the brand's lettering. Refresh the copies from the source instead of editing them; brand.json holds its token values.",
+  "about": "Exact copies of files of the onicai brand, but for logos/ and favicons/, which are this project's own: the email-canister mark, a database with a letter in its slot, beside the name email-canister. Refresh the copies from the source instead of editing them; brand.json holds its token values.",
   "source": "the onicai Branding Guide, https://claude.ai/artifact/4WKXa28Kxg6CUMXYFFm2Fw",
   "version": "1796663905-6e3b",
   "copied": "2026-12-07",
   "files": {
-    "favicons/apple-touch-icon-180.png": "302ba7ff84da1144f81bf920a10369e9825d5db3468e7b0fd404e7f4be937238",
-    "favicons/favicon-32.png": "467980ff1a0967aae268c7246180ce7067f019edf87325d0ae14486d5dde7787",
-    "favicons/mark-favicon.svg": "c1e110802f51d23f4ed20159da75280ef662013fa6a89ee02d4a6a82348c526b",
-    "favicons/mark-full-bleed-light.svg": "4a75ebfa610b31034a7f759927b626fcc58dd67dd18f544befb50642c77143a8",
-    "favicons/mark-full-bleed.svg": "37cbb6e52969a1b5ad3407fc5f98a26b03b75cee1680006bf6fd0fcf9f619e38",
+    "favicons/apple-touch-icon-180.png": "5519d173a2be2ba57a01dfca812d163488a6e77272f27300533e0b85827fdd3d",
+    "favicons/favicon-32.png": "89f93a9dd9a2308e37956876d653595cc8cd705a1e2cf9ee7733391782fef9af",
+    "favicons/mark-favicon.svg": "04fc57c937420b007e2dfba25c2fdbb9c14212a3035e960d966c9ff3ec83df85",
+    "favicons/mark-full-bleed-light.svg": "db46a22d559128b2a05a6c611a8adafdfe6a78884dabd721ba5fc22e5b4b1747",
+    "favicons/mark-full-bleed.svg": "c81d160884e3f42d0c2c99831548cee581a295163126b5fc2c80d96643b38584",
     "fonts/Inter.woff2": "54a7c5a658ed3385bb97150081d53074d5668effda162dafa09e784a2bed4408",
     "fonts/OFL.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
-    "logos/logo-on-dark.svg": "3a0a34240383b4f5bf18a6b193d9a730bc411573387f2f80254115bda8da94ae",
-    "logos/logo-on-light.svg": "be0eb996e05ef7db391dffa8d19fc7c369501f837c133a49e10ce26712869da0"
+    "logos/logo-on-dark.svg": "8a70f36e5fc02d6d5f0bc4402976b193f94e15ef7c74a33b2808bf93009cb753",
+    "logos/logo-on-light.svg": "c71ff1557fd28d3dd44fd59b175c211ff52cced999b7f85ea6bd515e75e63303"
   }
 }
