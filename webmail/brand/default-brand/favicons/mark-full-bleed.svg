@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#653FC5"></rect><circle cx="16" cy="16" r="7.25" fill="none" stroke="#F4F0FF" stroke-width="3"></circle></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img"><title>email-canister</title>
+<rect width="64" height="64" rx="0" fill="#5a3bb8"/>
+<path d="M11 36V52A21 7 0 0 0 53 52V36Z" fill="#fff"/>
+<ellipse cx="32" cy="36" rx="21" ry="7" fill="#e6dcff"/>
+<rect x="16" y="32.5" width="32" height="7" rx="3.5" fill="#0b2036"/>
+<g transform="rotate(-6 32 22)">
+<rect x="19" y="7" width="26" height="29" rx="3" fill="#ffcf3f"/>
+<path d="M20.5 10L32 19L43.5 10" fill="none" stroke="#0b2036" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<path d="M16 36H48A3.5 3.5 0 0 1 44.5 39.5H19.5A3.5 3.5 0 0 1 16 36Z" fill="#0b2036"/>
+</svg>

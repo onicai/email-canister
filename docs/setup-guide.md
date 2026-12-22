@@ -159,7 +159,7 @@ node vendor/email-canister/webmail/brand.mjs \
 icp deploy webmail --environment ic
 ```
 
-Without a brand of your own, the webmail is called "Mail" and has its default look, the onicai brand with the name email-canister in its logo. To show your own name, logo and colours instead, put a `brand.json` and your files in a `brand/` folder, as `vendor/email-canister/webmail/README.md` describes, and add `--brand brand` to the `node` command. To replace only the logo, start from a copy of `vendor/email-canister/webmail/default-brand/` and follow that README's steps, which include deleting the copy's `manifest.json`. The script writes the settings into `index.html` and writes `.well-known/ic-smtp-canister-id`, which names the backend. To have the webmail also answer on an address of your own, such as `mail.example.com`, see step 9.
+Without a brand of your own, the webmail has its default look: the email-canister logo and icons, in the onicai brand's colours, with "email-canister" in the browser tab and "Mail" on the sign-in page. To show your own name, logo and colours instead, put a `brand.json` and your files in a `brand/` folder, as `vendor/email-canister/webmail/README.md` describes, and add `--brand brand` to the `node` command. To replace only the logo, start from a copy of `vendor/email-canister/webmail/default-brand/` and follow that README's steps, which include deleting the copy's `manifest.json`. The script writes the settings into `index.html` and writes `.well-known/ic-smtp-canister-id`, which names the backend. To have the webmail also answer on an address of your own, such as `mail.example.com`, see step 9.
 
 ## 5. Set up the sending side
 

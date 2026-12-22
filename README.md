@@ -1,4 +1,4 @@
-# email-canister
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/onicai/email-canister/main/webmail/brand/default-brand/logos/logo-on-dark.svg"><img src="https://raw.githubusercontent.com/onicai/email-canister/main/webmail/brand/default-brand/logos/logo-on-light.svg" alt="email-canister" height="56"></picture>
 
 Email for your own domain, run from Internet Computer canisters you control.
 
@@ -72,4 +72,4 @@ Each release on GitHub is a zip with the backend wasm, built reproducibly in Doc
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). It covers the logo files of the webmail's default look (`webmail/brand/default-brand/`), not the rest of the onicai brand or its name. Third-party code is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+MIT, see [LICENSE](LICENSE). It covers the logo and icon files of the webmail's default look (`webmail/brand/default-brand/`), not the rest of the onicai brand or its name. Third-party code is listed in [THIRD_PARTY.md](THIRD_PARTY.md).

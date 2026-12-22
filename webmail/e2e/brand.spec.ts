@@ -117,10 +117,11 @@ test('without a brand the webmail has the default look, with its files', () => {
   expect(ok, output).toBe(true)
   expect(output).not.toContain('below')
   const html = readFileSync(path.join(out, 'index.html'), 'utf8')
-  expect(html).toContain('<title>Mail</title>')
+  // The browser tab names the product; the sign-in page still says Mail
+  expect(html).toContain('<title>email-canister</title>')
   const { logo, background, ...shown } = settingsOf(html).brand
   expect(shown).toEqual({
-    name: 'Mail',
+    name: 'email-canister',
     label: 'Mail',
     tagline: 'Your email, in a canister you own.',
     dark: true,
@@ -148,6 +149,21 @@ test('without a brand the webmail has the default look, with its files', () => {
     '/brand/fonts/OFL.txt',
   ])
     expect(existsSync(path.join(out, file)), file).toBe(true)
+  // The icons and the background marks are this project's mark too
+  const marks = [
+    background.light,
+    background.dark,
+    ...links.map((link) => link[1]).filter((file) => file.endsWith('.svg')),
+  ]
+  expect(marks).toHaveLength(3)
+  for (const file of marks) {
+    const svg = readFileSync(path.join(out, file), 'utf8')
+    expect(svg, file).toContain('<title>email-canister</title>')
+    // The database's lid and the letter's flap, and not the old ring
+    expect(svg, file).toContain('<ellipse cx="32" cy="36" rx="21" ry="7"')
+    expect(svg, file).toContain('d="M20.5 10L32 19L43.5 10"')
+    expect(svg, file).not.toContain('<circle')
+  }
   expect(css).toContain('--font-body: Inter, system-ui, sans-serif;')
   // A member's choice of theme overrides the system's either way
   expect(css).toContain(":root[data-theme='dark'] {\n  color-scheme: dark;")
