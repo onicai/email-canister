@@ -1,4 +1,4 @@
-# <picture><source media="(prefers-color-scheme: dark)" srcset="webmail/brand/default-brand/logos/logo-on-dark.svg"><img src="webmail/brand/default-brand/logos/logo-on-light.svg" alt="email-canister" height="56"></picture>
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/onicai/email-canister/main/webmail/brand/default-brand/logos/logo-on-dark.svg"><img src="https://raw.githubusercontent.com/onicai/email-canister/main/webmail/brand/default-brand/logos/logo-on-light.svg" alt="email-canister" height="56"></picture>
 
 Email for your own domain, run from Internet Computer canisters you control.
 

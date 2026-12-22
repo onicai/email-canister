@@ -156,10 +156,14 @@ test('without a brand the webmail has the default look, with its files', () => {
     ...links.map((link) => link[1]).filter((file) => file.endsWith('.svg')),
   ]
   expect(marks).toHaveLength(3)
-  for (const file of marks)
-    expect(readFileSync(path.join(out, file), 'utf8'), file).toContain(
-      '<title>email-canister</title>'
-    )
+  for (const file of marks) {
+    const svg = readFileSync(path.join(out, file), 'utf8')
+    expect(svg, file).toContain('<title>email-canister</title>')
+    // The database's lid and the letter's flap, and not the old ring
+    expect(svg, file).toContain('<ellipse cx="32" cy="36" rx="21" ry="7"')
+    expect(svg, file).toContain('d="M20.5 10L32 19L43.5 10"')
+    expect(svg, file).not.toContain('<circle')
+  }
   expect(css).toContain('--font-body: Inter, system-ui, sans-serif;')
   // A member's choice of theme overrides the system's either way
   expect(css).toContain(":root[data-theme='dark'] {\n  color-scheme: dark;")
