@@ -4,6 +4,7 @@
 #include "ic_api.h"
 #include "ingest.h"
 #include "outbox.h"
+#include "release.h"
 
 // Timers and the heap do not survive an upgrade: the backlog and the outbox
 // are in control.db, and the two starts pick them up again without opening a
@@ -14,6 +15,7 @@ void canister_init() {
   db::open();
   ingest::start(ic_api.get_canister_self().get_text());
   outbox::start(ic_api.get_canister_self().get_text());
+  release::start();
 }
 
 void canister_post_upgrade() {
@@ -21,5 +23,6 @@ void canister_post_upgrade() {
   db::open(); // refuses a v0.1.x mail.db
   ingest::start(ic_api.get_canister_self().get_text());
   outbox::start(ic_api.get_canister_self().get_text());
+  release::start();
   dev_record_cost(__func__);
 }

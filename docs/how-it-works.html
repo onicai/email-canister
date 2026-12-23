@@ -160,7 +160,7 @@ td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font
         <h1>How email-canister works</h1>
       </div>
       <p class="lede">email-canister is a product: a repository whose versioned releases hold the code a domain needs to run its own mail on the Internet Computer. A deployment serves one domain with two canisters you control, a C++ backend that receives, stores, indexes and sends mail, and a webmail that users sign in to with Internet Identity, plus a small domain canister for a domain registered elsewhere. The domain also needs a Caffeine app, which is not part of a release: it serves the domain's website, and sends mail through the release's bridge code added to its backend. This page explains each part, where it lives, and how mail moves through them.</p>
-      <div class="meta"><span>Covers release v1.2.4</span><span>Source: docs/design.md, docs/setup-guide.md, bridge/README.md, webmail/brand/README.md, scripts/make-release-zip.sh</span></div>
+      <div class="meta"><span>Covers release v1.2.4</span><span>Source: docs/design.md, docs/setup-guide.md, docs/upgrade-guide.md, bridge/README.md, webmail/brand/README.md, scripts/make-release-zip.sh</span></div>
     </header>
 
     <section id="overview">
@@ -655,7 +655,7 @@ td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font
             <dt>Runs in</dt><dd>Your machine, where you run its commands. It is a repository of your own, separate from email-canister.</dd>
             <dt>Does</dt><dd>Holds one domain's choices: which release, the canister ids, the sign-in origin and the brand. It builds nothing.</dd>
             <dt>Interfaces</dt><dd><code>icp.yaml</code> installs the release wasm pinned to its sha256; the brand script writes <code>build/webmail</code>; <code>configure.sh</code> sets the domain and bridge; <code>check.sh</code> verifies the live deployment.</dd>
-            <dt>Limits</dt><dd>Upgrading means vendoring a new release and updating the pins, then redeploying what the release's upgrade notes say changed. A backend upgrade checks the vendored wasm against its pin with <code>icp build</code>, stops the backend, takes a snapshot, upgrades and starts it.</dd>
+            <dt>Limits</dt><dd>Upgrading means vendoring a new release and updating the pin, then deploying the backend and the webmail, which carry the same release number. A backend upgrade checks the vendored wasm against its pin with <code>icp build</code>, stops the backend, takes a snapshot, upgrades and starts it. The steps are in <code>docs/upgrade-guide.md</code>.</dd>
           </dl>
         </div>
       </div>

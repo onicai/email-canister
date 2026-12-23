@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { IconButton } from './Buttons'
 
@@ -78,24 +78,36 @@ async function newerDeployed(): Promise<boolean> {
   return served !== null && served !== running
 }
 
+// Whether a check found one, for the banner and for the notice of a newer
+// release, which a page this old cannot judge. It holds until a reload.
+let newerFound = false
+const watchers = new Set<() => void>()
+const watch = (changed: () => void) => {
+  watchers.add(changed)
+  return () => watchers.delete(changed)
+}
+export const useNewerDeployed = () =>
+  useSyncExternalStore(watch, () => newerFound)
+
 // A banner once a newer webmail is deployed. A phone keeps an open tab, or
 // takes the page from its cache, and shows it without asking the server, so
 // the check runs at the start, whenever the page comes back into view, and
 // every few minutes while it is open.
 export function UpdateBanner() {
-  const [newer, setNewer] = useState(false)
+  const newer = useNewerDeployed()
   const [closed, setClosed] = useState(false)
 
   useEffect(() => {
     if (newer) return
-    let gone = false
     let asking = false
     const check = () => {
       if (asking || document.visibilityState !== 'visible') return
       asking = true
       newerDeployed()
         .then((found) => {
-          if (found && !gone) setNewer(true)
+          if (!found) return
+          newerFound = true
+          watchers.forEach((changed) => changed())
         })
         // Offline, or the server busy: the next check asks again
         .catch(() => {})
@@ -112,7 +124,6 @@ export function UpdateBanner() {
     document.addEventListener('visibilitychange', check)
     window.addEventListener('pageshow', restored)
     return () => {
-      gone = true
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', check)
       window.removeEventListener('pageshow', restored)

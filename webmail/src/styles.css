@@ -215,7 +215,8 @@ nav.navigation {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  margin: 0;
+  /* What follows is at the rail's foot */
+  margin: 0 0 auto;
   padding: 12px 0;
   list-style: none;
 }
@@ -441,6 +442,50 @@ nav.navigation {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+/* A newer release is out (Release.tsx): above the account, never over mail */
+.release-notice {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px 8px 20px;
+  border-top: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.release-notice > .icon {
+  flex: none;
+}
+.release-notice p {
+  margin: 0;
+}
+.release-notice span {
+  white-space: nowrap;
+}
+.release-notice a {
+  color: var(--action-text);
+}
+.rail .release-notice {
+  justify-content: center;
+  padding: 8px 0 0;
+  border-top: 0;
+}
+/* On ☰ at phone width, whose drawer holds the notice */
+.menu-button {
+  position: relative;
+  display: inline-flex;
+}
+.menu-dot {
+  position: absolute;
+  top: calc(50% - 13px);
+  left: calc(50% + 5px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  /* The icon's own colour, which reads on a bar over any picture */
+  background: currentColor;
+  pointer-events: none;
+}
 /* The account at the foot of the navigation (App.tsx), whose menu opens
    upward over the navigation */
 .navigation-foot {
@@ -508,7 +553,6 @@ nav.navigation {
 .rail .navigation-foot {
   display: flex;
   justify-content: center;
-  margin-top: auto;
   padding: 8px 0 12px;
 }
 .rail .account summary {

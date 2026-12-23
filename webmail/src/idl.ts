@@ -20,6 +20,8 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     is_controller: IDL.Bool,
     is_admin: IDL.Bool,
     mailboxes: IDL.Vec(MailboxInfo),
+    backend_version: IDL.Opt(IDL.Text),
+    latest_release: IDL.Opt(IDL.Text),
   })
   const Background = IDL.Record({
     kind: IDL.Nat64,
