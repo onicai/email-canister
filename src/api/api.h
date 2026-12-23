@@ -25,6 +25,9 @@ void ingest_upgrade_file()
 // The transform of the canister's DKIM key fetches, which the management
 // canister calls on every node
 void dkim_transform() WASM_SYMBOL_EXPORTED("canister_query dkim_transform");
+// The same for the check for a newer release
+void release_transform()
+    WASM_SYMBOL_EXPORTED("canister_query release_transform");
 
 void admin_set_domain()
     WASM_SYMBOL_EXPORTED("canister_update admin_set_domain");
@@ -174,4 +177,7 @@ void dev_dkim_budget() WASM_SYMBOL_EXPORTED("canister_update dev_dkim_budget");
 void dev_inspect() WASM_SYMBOL_EXPORTED("canister_query dev_inspect");
 void dev_seed_registry()
     WASM_SYMBOL_EXPORTED("canister_update dev_seed_registry");
+void dev_release_fetch()
+    WASM_SYMBOL_EXPORTED("canister_update dev_release_fetch");
+void dev_release_set() WASM_SYMBOL_EXPORTED("canister_update dev_release_set");
 #endif

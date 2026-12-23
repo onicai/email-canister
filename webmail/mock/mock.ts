@@ -198,6 +198,8 @@ const withNames = (e: Entry): Entry => ({
   })),
 })
 
+const asked = new URLSearchParams(window.location.search).get('newer')
+
 const answers: Partial<Backend> = {
   // As the backend: whoever has a name, a role or a mailbox, and the caller
   admin_people: async () =>
@@ -286,9 +288,13 @@ const answers: Partial<Backend> = {
   mail_me: async () => ({
     principal: me,
     name: [],
-    is_controller: true,
-    is_admin: true,
+    is_controller: asked !== 'user',
+    is_admin: asked !== 'user',
     mailboxes: [box('alex', 1n), box('team', 3n), box('dmarc-reports', 2n)],
+    backend_version: [__WEBMAIL_VERSION__],
+    // The notice of a newer release, which only a page address with ?newer
+    // shows, and ?newer=user as someone who is no admin sees it
+    latest_release: asked === null ? [] : ['99.0.0'],
   }),
   // A message opens as plain text: its preview as the body
   mail_get: async (local, uid) => {

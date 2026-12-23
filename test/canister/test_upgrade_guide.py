@@ -1,10 +1,10 @@
-"""The upgrade commands of docs/setup-guide.md install the newly vendored
+"""The upgrade commands of docs/upgrade-guide.md install the newly vendored
 release: run as they stand, for the local network instead of the IC, in a
 deployment repository with a local network of its own. An empty wasm stands in
 for each release.
 
 $ icp network start -d
-$ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_setup_guide.py
+$ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_upgrade_guide.py
 
 The replica of the first command is only what every test here asks for: this one
 starts and stops its own.
@@ -42,9 +42,11 @@ networks:
 
 
 def upgrade_commands() -> List[List[str]]:
-    guide = (ROOT / "docs" / "setup-guide.md").read_text(encoding="utf-8")
-    block = re.search(r"^To upgrade later.*?```bash\n(.*?)```", guide, re.M | re.S)
-    assert block, "no upgrade commands in the setup guide"
+    guide = (ROOT / "docs" / "upgrade-guide.md").read_text(encoding="utf-8")
+    block = re.search(
+        r"^## 4\. Upgrade the backend.*?```bash\n(.*?)```", guide, re.M | re.S
+    )
+    assert block, "no upgrade commands in the upgrade guide"
     commands = block.group(1).splitlines()
     # One without it would reach the local network, not the IC
     assert all(line.endswith(" --environment ic") for line in commands), commands

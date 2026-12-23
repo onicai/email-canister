@@ -8,8 +8,8 @@ type SmtpRequest = record {
     gateway_flags : opt vec text;
     message_id : opt text;
 };
-// An HTTPS outcall's response as the transform of DKIM key fetches reads and
-// writes it
+// An HTTPS outcall's response as the transforms of DKIM key fetches and
+// of the check for a newer release read and write it
 type HttpOutcallResult = record { status : nat; headers : vec Header; body : blob };
 type HttpTransformArgs = record { response : HttpOutcallResult; context : blob };
 type SmtpRequestError = record { code : nat64; message : text };
@@ -92,6 +92,10 @@ type Me = record {
     is_controller : bool;
     is_admin : bool;
     mailboxes : vec MailboxInfo; // enabled, by address
+    backend_version : opt text; // the release this canister runs, as 1.3.0
+    // The newest full release on GitHub, which the canister asks once a day;
+    // null until it has answered
+    latest_release : opt text;
 };
 // The picture behind a person's webmail, theirs alone. kind: 0 the
 // deployment's default, 1 none, 2 their own picture, in data: a JPEG, PNG or
@@ -285,6 +289,9 @@ service : () -> {
     // The DoH response of a DKIM key fetch, as every node agrees on it: 200
     // and the TXT records, 404 for none, 502 for no answer
     "dkim_transform" : (HttpTransformArgs) -> (HttpOutcallResult) query;
+    // The newest release's version.txt, as every node agrees on it: 200 and
+    // the version, or 404 for anything else
+    "release_transform" : (HttpTransformArgs) -> (HttpOutcallResult) query;
 
     // Admins only: the controllers, and whoever was given the admin role
     "admin_set_domain" : (text) -> ();
@@ -476,4 +483,6 @@ service : () -> {
     // accepts the call, with an argument of the blob's size
     "dev_inspect" : (principal, vec text, blob) -> (record { refusals : vec text; instructions : nat64 }) query;
     "dev_seed_registry" : (principal, nat64) -> (); // disabled mailboxes without a file, the principal a member of each
+    "dev_release_fetch" : (text) -> (text); // the version at the url, "" for none
+    "dev_release_set" : (text) -> (); // the newest release known, "" for none
 }

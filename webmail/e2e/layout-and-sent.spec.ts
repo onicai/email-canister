@@ -6,7 +6,6 @@ import {
   expect,
   type Locator,
   type Page,
-  type Response,
   type Route,
   test,
 } from '@playwright/test'
@@ -84,6 +83,11 @@ import {
   watch,
   USER_D,
   waitDrained,
+  asksForNewer,
+  backInView,
+  newerPage,
+  serveNewer,
+  updateBanner,
 } from './support'
 
 test.describe.configure({ mode: 'serial' })
@@ -2644,16 +2648,7 @@ test('a newer webmail deployed shows a banner when the page comes back into view
 }) => {
   const { context, page } = await signedIn(browser, USER_A)
   await expect(page.getByTestId('address')).toHaveText(`alice@${DOMAIN}`)
-  const banner = page.getByRole('status').filter({ hasText: 'newer version' })
-  const asksServer = (r: Response) =>
-    new URL(r.url()).pathname === '/' && r.request().resourceType() === 'fetch'
-  const backInView = async () => {
-    const asked = page.waitForResponse(asksServer)
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event('visibilitychange'))
-    )
-    await asked
-  }
+  const banner = updateBanner(page)
   // The same build: no banner, also with a style sheet of something else on
   // the page, such as a browser extension, added before the webmail's script
   // runs, and one of the webmail's own origin added after
@@ -2686,34 +2681,17 @@ test('a newer webmail deployed shows a banner when the page comes back into view
     link.href = '/late.css'
     document.head.append(link)
   })
-  await backInView()
+  await backInView(page)
   await page.waitForTimeout(500)
   await expect(banner).toHaveCount(0)
 
-  // The server's page names another script, as after a deploy
-  const newer = async (route: Route) => {
-    const response = await route.fetch()
-    const html = (await response.text()).replace(
-      /\/assets\/index-[^"]+\.js/,
-      '/assets/index-newer.js'
-    )
-    await route.fulfill({ response, body: html })
-  }
-  const serveNewer = () =>
-    page.route(
-      (url) => url.pathname === '/',
-      (route) =>
-        route.request().resourceType() === 'fetch'
-          ? newer(route)
-          : route.fallback()
-    )
-  await serveNewer()
-  await backInView()
+  await serveNewer(page)
+  await backInView(page)
   await expect(banner).toBeVisible()
   await page.unrouteAll()
   await markPage(page)
   // The check a page makes as it starts, which finds the same build
-  const started = page.waitForResponse(asksServer)
+  const started = page.waitForResponse(asksForNewer)
   await banner.getByRole('button', { name: 'Reload' }).click()
   await reloaded(page)
   await started
@@ -2722,8 +2700,8 @@ test('a newer webmail deployed shows a banner when the page comes back into view
   await expect(banner).toHaveCount(0)
 
   // Closed, it leaves the page as it is
-  await serveNewer()
-  await backInView()
+  await serveNewer(page)
+  await backInView(page)
   await banner.getByRole('button', { name: 'Close' }).click()
   await expect(banner).toHaveCount(0)
 
@@ -2739,7 +2717,7 @@ test('a newer webmail deployed shows a banner when the page comes back into view
     (url) => url.pathname === '/',
     (route) => {
       if (route.request().resourceType() !== 'fetch') return route.fallback()
-      if (answered) return newer(route)
+      if (answered) return newerPage(route)
       answered = true
       return new Promise<void>(() => {})
     }
@@ -2747,7 +2725,7 @@ test('a newer webmail deployed shows a banner when the page comes back into view
   await page.reload()
   await hung
   await page.waitForTimeout(16_000)
-  await backInView()
+  await backInView(page)
   await expect(banner).toBeVisible()
   await context.close()
 })

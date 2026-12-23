@@ -1,6 +1,6 @@
 import { defineConfig, mergeConfig, type Plugin } from 'vite'
 
-import base from './vite.config.ts'
+import base, { version } from './vite.config.ts'
 
 // `npm run dev:mock`: the dev server with the fake backend and sign-in of
 // mock/mock.ts, to look at the webmail without a replica, as for screenshots.
@@ -35,6 +35,8 @@ export default defineConfig((env) => {
   process.env.WEBMAIL_NETWORK = 'local'
   process.env.WEBMAIL_ORIGIN = ''
   return mergeConfig(base(env), {
+    // A release's, so that the mock can show the notice of a newer one
+    define: { __WEBMAIL_VERSION__: JSON.stringify(version) },
     plugins: [
       useMock('/src/api.ts', 'createBackend', 'export function createBackend('),
       useMock(

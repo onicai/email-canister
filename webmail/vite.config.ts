@@ -47,13 +47,18 @@ function devSettings(env: Record<string, string>): Plugin {
   }
 }
 
-const { version } = JSON.parse(
+export const { version } = JSON.parse(
   readFileSync(new URL('package.json', import.meta.url), 'utf8')
 )
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   plugins: [react(), devSettings(loadEnv(mode, process.cwd(), 'WEBMAIL_'))],
-  // The release, shown in the header's menu
-  define: { __WEBMAIL_VERSION__: JSON.stringify(version) },
+  // The release, shown in the account menu. The dev server runs none, so it
+  // shows no notice of a newer one
+  define: {
+    __WEBMAIL_VERSION__: JSON.stringify(
+      command === 'serve' ? `${version}-dev` : version
+    ),
+  },
   build: { chunkSizeWarningLimit: 1500 },
 }))

@@ -38,7 +38,7 @@ cp -R out/webmail/default-brand "$root/webmail/default-brand"
 cp -R bridge "$root/bridge"
 cp domain/domain.mjs "$root/domain/"
 cp scripts/configure.sh scripts/check.sh "$root/scripts/"
-cp docs/design.md docs/setup-guide.md docs/how-it-works.html "$root/docs/"
+cp docs/design.md docs/setup-guide.md docs/upgrade-guide.md docs/how-it-works.html "$root/docs/"
 cp docs/release-notes/v*.md "$root/docs/release-notes/"
 # macOS metadata files, present when the repo is on a drive such as exFAT
 find "$root" \( -name '._*' -o -name .DS_Store \) -delete

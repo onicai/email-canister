@@ -120,3 +120,9 @@ jobs:
             out/email-canister_${{ github.event.inputs.tag }}.zip
             out/email-canister.wasm
             out/email-canister.wasm.sha256
+      # The backends of all deployments read the version there once a day
+      - name: announce the release to the deployments
+        if: env.STAGE == ''
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+        run: scripts/announce-release.sh "$TAG"

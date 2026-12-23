@@ -32,6 +32,10 @@ export type Me = {
   // May use the Admin page: a controller, or whoever has the admin role
   is_admin: boolean
   mailboxes: MailboxInfo[]
+  // The release the backend runs, and the newest on GitHub, as it last found
+  // it; both none from a backend that does not check
+  backend_version: [] | [string]
+  latest_release: [] | [string]
 }
 
 // The picture behind a person's webmail. kind: 0 the deployment's default,

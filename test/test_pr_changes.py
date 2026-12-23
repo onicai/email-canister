@@ -83,7 +83,8 @@ def test__only_docs_skips_the_tests_and_the_build(files: list[str]) -> None:
     [
         (["test/canister/test_mailbox.py"], {"build", "replica"}),
         (["test/canister/test_outbox.py", "docs/x.md"], {"build", "replica"}),
-        (["docs/setup-guide.md"], {"build", "replica"}),
+        (["docs/upgrade-guide.md"], {"build", "replica"}),
+        (["docs/setup-guide.md"], set()),
         (["webmail/src/Inbox.tsx"], {"build", "webmail"}),
         (["webmail/e2e/basics.spec.ts", "webmail/package.json"], {"build", "webmail"}),
         (["bridge/lib/Relay.mo"], {"bridge"}),

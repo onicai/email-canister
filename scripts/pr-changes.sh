@@ -3,7 +3,7 @@
 # $2, or one per line on stdin:
 #   build, native, replica, webmail and bridge, each true or false. Docs (docs/
 #   and .md files) need none of them, which `static` checks. A change under
-#   test/canister/ or to docs/setup-guide.md, whose commands a test runs there,
+#   test/canister/ or to docs/upgrade-guide.md, whose commands a test runs there,
 #   needs the build and the replica tests; under webmail/, the
 #   build and the webmail tests, except webmail/src/idl.ts, the backend's
 #   Candid interface; under bridge/ or test/bridge/, the bridge tests. Any
@@ -39,7 +39,7 @@ while IFS= read -r file; do
 done <<<"$code"
 if [ "$all" = true ]; then replica=true webmail=true bridge=true; fi
 # A replica test runs the guide's upgrade commands
-if grep -qx 'docs/setup-guide\.md' <<<"$files"; then replica=true; fi
+if grep -qx 'docs/upgrade-guide\.md' <<<"$files"; then replica=true; fi
 build=false
 if [ "$replica" = true ] || [ "$webmail" = true ]; then build=true; fi
 toolchain=false

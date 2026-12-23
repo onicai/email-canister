@@ -118,37 +118,7 @@ Commit `.icp/data/mappings/` so every later deploy reaches the same ones. The we
 icp deploy email-canister --environment ic
 ```
 
-### Upgrading
-
-Skip this on a first install: go on with step 4.
-
-To upgrade later, read the upgrade notes of every release since the one you run, and commit the deployment as it is, so that its pin and settings are easy to return to. Then vendor the new release as in step 1. Update the pin. When the new wasm's sha256 is the module hash the backend runs, which `icp canister status email-canister --environment ic` prints, the backend did not change: skip these commands and go on with the webmail, below. Otherwise run them, each only once the one before it succeeded:
-
-```bash
-icp build email-canister --environment ic
-icp canister stop email-canister --environment ic
-icp canister snapshot create email-canister --environment ic
-icp canister install email-canister --mode upgrade --environment ic
-icp canister start email-canister --environment ic
-```
-
-- `icp build` checks the vendored wasm against the pin. `icp canister install` installs what the last build made: without this build it puts the previous release's wasm back and still reports success, or it fails while the canister is stopped.
-- The canister is stopped because a snapshot is only safe to restore when no call is in flight, and the upgrade needs it stopped too. If the stop, the snapshot or the install fails, start it again with the last command before looking for the cause: until then it takes no mail.
-
-Before you go on, see that `icp canister status email-canister --environment ic` prints the new wasm's sha256 as the module hash. If it prints another, check the vendored wasm and the pin, and run the commands again from `icp build`. That makes a second snapshot: note the id of the first, which is the one to go back to, and delete both at the end.
-
-Deploy the webmail again too, with both commands of step 4 and the same options as before: until then it stays at the earlier release. When the upgrade notes say that the bridge changed, update it as step 5 does.
-
-Then run `check.sh` with the new release's wasm sha256, as step 8 does, also when you skipped the commands above. It does not look at the webmail: reload that in your browser, sign in, and see that the menu under your account names the new release.
-
-If anything is wrong, read "Rolling back" in the upgrade notes before you restore a snapshot: restoring undoes everything since it was made, mail received included, and when only the webmail changed, vendoring and pinning the earlier release again and deploying its webmail is enough. To restore, stop the canister, restore the snapshot and start the canister again. Then put the earlier release's pin back, vendor that release, run `icp build email-canister --environment ic`, and deploy its webmail.
-
-Once the upgrade is good, delete each snapshot you made for it, as a snapshot costs cycles as long as it is kept. The first command prints their ids:
-
-```bash
-icp canister snapshot list email-canister --environment ic
-icp canister snapshot delete email-canister <snapshot id> --environment ic
-```
+To take a deployment to a later release, follow the [upgrade guide](upgrade-guide.md).
 
 ## 4. Configure and deploy the webmail
 
@@ -372,7 +342,7 @@ Resolvers, a home router among them, keep an old answer for as long as its TTL, 
 - Keep cycles on the backend topped up. A canister that runs out of cycles is eventually deleted with its mail. `icp canister status email-canister --environment ic` shows its balance, and `icp canister top-up email-canister --amount 1t --environment ic` adds to it.
 - Keep cycles on the domain canister too, where you have one: without it the gateway cannot find the backend.
 - Keep the domain registered and its MX records in line with the gateway's list.
-- Upgrade with each release you want, by its upgrade notes.
+- Upgrade to later releases with the [upgrade guide](upgrade-guide.md). You may skip releases.
 
 ## Trying it locally (optional)
 
