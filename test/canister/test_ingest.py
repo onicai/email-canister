@@ -295,8 +295,9 @@ PADDING = "&nbsp;&zwnj;&#847;&#8199;&shy;&#8203;&#65279;&lrm;&#x200D;"
 PREVIEW_CASES = [
     ("references", "R&amp;D &lt;b&gt; caf&eacute;&#33;", "R&D <b> café!"),
     ("once", "&amp;nbsp;", "&nbsp;"),
-    # Padding neither fills the preview nor blanks it, wherever it stands
-    ("padding", f"{PADDING}Lead {PADDING * 50}tail", "Lead tail"),
+    # Padding neither fills the preview nor blanks it, wherever it stands. Of its
+    # marks, the last before a word stays, as it could change the word's place
+    ("padding", f"{PADDING}Lead {PADDING * 50}tail", "\u200eLead \u200etail"),
     ("raw", "a" + "\u00a0\u200c\u034f" * 100 + "b", "a b"),
     ("blank", PADDING * 50, ""),
     ("spaces", "a&emsp;&#8239;&#12288;\f b", "a b"),
@@ -307,8 +308,12 @@ PREVIEW_CASES = [
         "&#x1F469;&zwj;&#x1F4BB; می&zwnj;خواهم അവന്\u200d x&rlm;!",
         "\U0001f469\u200d\U0001f4bb می\u200cخواهم അവന്\u200d x\u200f!",
     ),
-    # A mark right before a character stays too, as before a minus in Hebrew
-    ("marked", "מחיר &lrm;-5 &lrm;&nbsp;&rlm; x", "מחיר \u200e-5 x"),
+    # A mark before a character stays too, as before a minus in Hebrew
+    (
+        "marked",
+        "מחיר &lrm;-5 &lrm;&shy;&zwnj;-6 &lrm;&nbsp;&rlm; x",
+        "מחיר \u200e-5 \u200e-6 x",
+    ),
     ("break hints", "wo&shy;rd wo&#8203;rd", "word word"),
     ("long", "&eacute;" * 250, "é" * 200),
 ]

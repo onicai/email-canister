@@ -149,7 +149,7 @@ bool is_direction_mark(char32_t c) { return c == 0x200E || c == 0x200F; }
 // The first characters of the text, which is valid UTF-8, on one line: white
 // space collapsed, and without the invisible characters that senders pad the
 // line with. A shaper stays right after a character it can change, and a
-// direction mark right before one too; any other is padding
+// direction mark before one too, the last since a space; any other is padding
 std::string make_preview(const char *text) {
   std::string out;
   size_t chars = 0;
@@ -174,7 +174,7 @@ std::string make_preview(const char *text) {
     }
     const bool shaper = is_shaper(c);
     if (is_break_hint(c) || (shaper && !shapes)) {
-      mark.assign(start, is_direction_mark(c) ? text : start);
+      if (is_direction_mark(c)) mark.assign(start, text);
       continue;
     }
     if (chars == k_preview_chars) break;
@@ -547,6 +547,9 @@ bool process(int64_t mailbox, int64_t id, const std::string &mail_domain) {
                   "UPDATE messages SET state = ?, subject = ?, sender = ?, "
                   "sent_at = ?, attachments = ?, preview = ?, attempts = ?, "
                   "last_error = '', sender_address = ? WHERE id = ?");
+  const std::string indexed_subject = searchable(subject);
+  const std::string indexed_sender = searchable(sender);
+  const std::string indexed_text = searchable(text);
   db::Stmt index(
       box.file,
       "INSERT INTO fts(rowid, subject, sender, body) VALUES(?,?,?,?)");
@@ -566,9 +569,9 @@ bool process(int64_t mailbox, int64_t id, const std::string &mail_domain) {
                 .integer(9, id)
                 .done() &&
             index.integer(1, id)
-                .text(2, searchable(subject))
-                .text(3, searchable(sender))
-                .text(4, searchable(text))
+                .text(2, indexed_subject)
+                .text(3, indexed_sender)
+                .text(4, indexed_text)
                 .done() &&
             count.integer(1, mailbox).done();
   // Mail that arrived longer ago than Spam keeps mail is deleted instead
