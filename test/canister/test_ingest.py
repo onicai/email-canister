@@ -272,8 +272,10 @@ def test__multipart_prefers_plain_text_and_counts_attachments() -> None:
 
 def test__html_only_mail_is_readable_without_markup() -> None:
     body = (
-        b"<html><style>.stylepuffin{}</style><script>scriptpuffin()</script>"
-        b"<body><b>visible</b>puffin</body></html>\r\n"
+        b"<html><head><title>titlepuffin</title>"
+        b"<style>.stylepuffin{}</style><script>scriptpuffin()</script></head>"
+        b"<body><!-- 2 > 1, so the <b>base</b> is commentpuffin -->"
+        b'<img alt="3 > altpuffin"><b>visible</b>puffin</body></html>\r\n'
     )
     headers = 'record { name = "Content-Type"; value = " text/html\\r\\n" }; '
     assert re.search(
@@ -282,9 +284,9 @@ def test__html_only_mail_is_readable_without_markup() -> None:
     wait_until_drained()
     ids = search("visible")
     assert len(ids) == 1
-    assert search("stylepuffin") == []
-    assert search("scriptpuffin") == []
-    assert "<b>" not in text(message(ids[0]), "preview")
+    for unseen in ("title", "style", "script", "comment", "alt"):
+        assert search(f"{unseen}puffin") == []
+    assert text(message(ids[0]), "preview") == "visible puffin"
 
 
 @pytest.mark.parametrize(

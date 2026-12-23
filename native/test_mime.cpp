@@ -51,6 +51,25 @@ Parsed parse(const std::string &raw) {
   return parsed;
 }
 
+// The text of a mail with this HTML body, its white space collapsed as in the
+// list's preview
+std::string html_text(const std::string &html) {
+  const Parsed parsed =
+      parse(k_from + "Content-Type: text/html; charset=utf-8\r\n\r\n" + html);
+  std::string out;
+  bool space = false;
+  for (const char c : parsed.text) {
+    if (c == ' ' || c == '\r' || c == '\n') {
+      space = !out.empty();
+      continue;
+    }
+    if (space) out += ' ';
+    space = false;
+    out += c;
+  }
+  return out;
+}
+
 // The most memory the process has had, in the unit of the system
 long peak_memory() {
   rusage usage;
@@ -201,5 +220,56 @@ void test_mime() {
                        "@sender.example>\r\n\r\nhi")
                      .sender,
                  "Ann <>");
+  }
+  {
+    // Each as a browser shows it
+    const std::string bare = "<style>p > a { color: red }";
+    const std::pair<std::string, std::string> shown[] = {
+        // Comments
+        {"a<!-- 96 > 95, the <b>base</b> colour -->b", "ab"},
+        {"a <!-- one --> b <!-- > two --> c", "a b c"},
+        {"a<!-->b", "ab"},
+        {"a<!--->b", "ab"},
+        {"a<!---->b", "ab"},
+        {"a<!-- > --!>b", "ab"},
+        {"a<!-- > -- > ->b--->c", "ac"},
+        {"a<!-- <!-- > -->b", "ab"},
+        {"a<!-- > never ends <p>b</p>", "a"},
+        {"a<!--", "a"},
+        {"a<!-- --", "a"},
+        {"a<!-- --!", "a"},
+        // Conditional comments
+        {"a<!--[if mso]><p>office > b</p><![endif]-->c", "ac"},
+        {"a <![if !mso]><p>others</p><![endif]> c", "a others c"},
+        {"a <!--[if !mso]><!--><p>others</p><!--<![endif]--> c", "a others c"},
+        // Other declarations
+        {"<!DOCTYPE html><?xml version=\"1.0\"?>a</ no tag>b", "ab"},
+        // Quoted attribute values
+        {"<img alt=\"a > b\" src='c > d'>e", "e"},
+        {"<a title = \"x > y\"href=z>e</a title=\">\">f", "e f"},
+        {"<a title=x\"y>e", "e"},
+        {"<a \"x>e", "e"},
+        {"<a =\"x>e", "e"},
+        {"<a b=>e", "e"},
+        {"<br/>e<a b=\"never ends>f", "e"},
+        // Elements whose content is not shown
+        {"<head><title>The <b> title</title></head>a", "a"},
+        {"<TITLE>x</titles></Title >a", "a"},
+        {bare + "<!-- </style>a", "a"},
+        {bare + "</style a=\">\">a", "a"},
+        {"<script>if (a > b) '<!--'</script>a", "a"},
+        {"<noscript>x</noscript><iframe>y</iframe><noembed>z</noembed>"
+         "<noframes>w</noframes>a",
+         "a"},
+        {"a" + bare, "a"},
+        {"a" + bare + "</style", "a"},
+        {"<styled>a</styled><titles>b</titles>", "a b"},
+        // No tags
+        {"1 < 2 and 3 > 2 <3 <> </>.", "1 < 2 and 3 > 2 <3 <> ."},
+        {"a <", "a <"},
+        {"a </", "a </"},
+    };
+    for (const auto &[html, text] : shown)
+      expect_equal("a reader's text of " + html, html_text(html), text);
   }
 }
