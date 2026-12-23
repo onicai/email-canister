@@ -134,3 +134,7 @@ inline void require_batch(const std::vector<uint64_t> &ids) {
 // Defined in outbox_api.cpp.
 int64_t queue_message(const store::Mailbox &box,
                       const store::NewOutbox &message);
+
+// Whether the URL is that of a mailbox's calendar feed. Defined in
+// calendar_api.cpp.
+bool is_feed(const std::string &url);

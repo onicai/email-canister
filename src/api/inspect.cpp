@@ -2,10 +2,11 @@
 // it. The IC runs it on one node, and neither for a query nor for a call from
 // another canister, so it stands in for no check: every method keeps its own.
 // It refuses the callers that the method refuses, with the message most of
-// them give, and an argument too large for a method that anyone may call.
+// them give. Anyone may fetch a calendar feed, so that call is refused for
+// what it asks: a feed that does not exist, or with too large an argument.
 //
 // A query method can be sent as an update call too, so those have a rule here
-// as well.
+// as well, though no client needs to.
 
 #include <algorithm>
 #include <array>
@@ -23,34 +24,27 @@
 
 namespace {
 
-// What anyone may call: HTTP gateways fetch the calendar feed anonymously, and
-// each of the others tells its caller about themselves alone
-constexpr std::array<std::string_view, 6> k_open = {
-    "http_request", "http_request_update", "mail_background",
-    "mail_me",      "mail_swipes",         "mail_theme"};
+// The one method that anyone may call: HTTP gateways fetch the calendar feeds
+// anonymously
+constexpr std::string_view k_feed = "http_request_update";
 // Past the headers of any calendar app's request
-const size_t k_max_open_bytes = 16 * 1024;
+const size_t k_max_feed_bytes = 16 * 1024;
 
 // The canister's own calls to itself, which are never inspected
 constexpr std::array<std::string_view, 7> k_internal = {
     "ingest_clean", "ingest_merge", "ingest_move",        "ingest_process",
     "ingest_pump",  "outbox_pump",  "ingest_upgrade_file"};
 
-template <size_t N>
-bool one_of(const std::array<std::string_view, N> &methods,
-            std::string_view method) {
-  return std::find(methods.begin(), methods.end(), method) != methods.end();
-}
-
-// Why the call is refused, or "" to accept it. `bytes` is its argument's size:
-// the argument is not decoded here.
+// Why the caller is refused the method, or "" when they may call it. `bytes`
+// is the argument's size: the argument is not decoded here.
 std::string refusal(IC_API &ic_api, CandidTypePrincipal principal,
                     std::string_view method, size_t bytes) {
   // First, and without the registry: no state of it locks a controller out
   if (ic_api.is_controller(principal)) return "";
-  if (one_of(k_open, method))
-    return bytes <= k_max_open_bytes ? "" : "the request is too large";
-  if (one_of(k_internal, method))
+  if (method == k_feed)
+    return bytes <= k_max_feed_bytes ? "" : "the request is too large";
+  if (std::find(k_internal.begin(), k_internal.end(), method) !=
+      k_internal.end())
     return "only this canister can call this method";
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
@@ -65,8 +59,9 @@ std::string refusal(IC_API &ic_api, CandidTypePrincipal principal,
     return store::has_admin_role(caller) ? "" : k_admins_only;
   if (method.starts_with("mail_"))
     return store::is_member(caller) ? "" : k_no_mailbox;
-  // admin_set_bridge, dkim_transform, which only the management canister calls,
-  // and any method without a rule above
+  // admin_set_bridge, http_request, which gateways send as a query,
+  // dkim_transform, which only the management canister calls, and any method
+  // without a rule above
   return k_controllers_only;
 }
 
@@ -74,9 +69,16 @@ std::string refusal(IC_API &ic_api, CandidTypePrincipal principal,
 
 void canister_inspect_message() {
   IC_API ic_api(CanisterInspectMessage{std::string(__func__)}, false);
-  const std::string refused =
-      refusal(ic_api, ic_api.get_caller(), ic_api.get_msg_method_name(),
-              static_cast<size_t>(ic_api.get_B_in().size()));
+  const std::string method = ic_api.get_msg_method_name();
+  std::string refused = refusal(ic_api, ic_api.get_caller(), method,
+                                static_cast<size_t>(ic_api.get_B_in().size()));
+  if (refused.empty() && method == k_feed &&
+      !ic_api.is_controller(ic_api.get_caller())) {
+    // Small, as checked above, so it is cheap to decode
+    IC_HttpUpdateRequest request;
+    ic_api.from_wire(request);
+    if (!is_feed(request.url)) refused = "no such calendar feed";
+  }
   // A trap tells the caller why, which a call left unaccepted does not
   if (!refused.empty()) IC_API::trap(refused);
   ic_api.accept_message();

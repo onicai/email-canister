@@ -31,7 +31,7 @@ from .support import (
     number,
     request,
 )
-from .test_calendar import status
+from .test_calendar import status, token_of
 from .test_mailbox import (
     DID,
     MAILBOX_CALLS,
@@ -51,21 +51,16 @@ INTERNAL = "only this canister can call this method"
 CONTROLLERS = "controllers only"
 
 # Whom the inspection lets call each method, controllers aside, as what it
-# tells the others. A method that anyone may call tells nobody anything. A new
-# method goes in here too.
-OPEN = {
-    "http_request",
-    "http_request_update",
-    "mail_me",
-    "mail_background",
-    "mail_theme",
-    "mail_swipes",
-}
+# tells the others. A new method goes in here too.
 RULES = {
     **REFUSAL,
     **{method: NO_MAILBOX for method in MAILBOX_CALLS},
+    "mail_me": NO_MAILBOX,
+    "mail_background": NO_MAILBOX,
     "mail_background_set": NO_MAILBOX,
+    "mail_theme": NO_MAILBOX,
     "mail_theme_set": NO_MAILBOX,
+    "mail_swipes": NO_MAILBOX,
     "mail_swipes_set": NO_MAILBOX,
     "mail_openchat_set": NO_MAILBOX,
     "smtp_request": "unauthorized",
@@ -79,7 +74,9 @@ RULES = {
     "ingest_upgrade_file": INTERNAL,
     # Called by the management canister, whose calls are not inspected
     "dkim_transform": CONTROLLERS,
-    **{method: "" for method in OPEN},
+    # Sent as a query; the update call after it is refused for what it asks
+    "http_request": CONTROLLERS,
+    "http_request_update": "",
 }
 # In no .did
 UNLISTED = ["__icpp_yield", "no_such_method"]
@@ -145,9 +142,9 @@ def as_update(method: str, argument: str, identity: Optional[str] = None) -> str
     )
 
 
-def feed_request(padding: int) -> str:
+def feed_request(padding: int, token: str = "0" * 32) -> str:
     return (
-        '(record { method = "GET"; url = "/cal/x.ics"; headers = vec { '
+        f'(record {{ method = "GET"; url = "/cal/{token}.ics"; headers = vec {{ '
         f'record {{ "X-Padding"; "{"x" * padding}" }} }}; body = blob "" }})'
     )
 
@@ -190,11 +187,10 @@ def test__a_caller_is_refused_the_methods_of_others(
 
 
 def test__what_anyone_may_call_takes_a_small_argument(callers: Dict[str, str]) -> None:
-    methods = sorted(OPEN)
-    fits = refusals(callers["anonymous"], methods, 16 * 1024)
-    assert set(fits.values()) == {""}
-    past = refusals(callers["anonymous"], methods, 16 * 1024 + 1)
-    assert set(past.values()) == {"the request is too large"}
+    feed = "http_request_update"
+    assert refusals(callers["anonymous"], [feed], 16 * 1024) == {feed: ""}
+    past = refusals(callers["anonymous"], [feed], 16 * 1024 + 1)
+    assert past == {feed: "the request is too large"}
 
 
 def test__a_refused_call_is_not_accepted(identity: str) -> None:
@@ -207,7 +203,9 @@ def test__a_refused_call_is_not_accepted(identity: str) -> None:
             ("mail_block", f'("alice", "{large}")', NO_MAILBOX),
             # A query, sent as an update call
             ("mail_cal_feed", f'("{large}")', NO_MAILBOX),
+            ("mail_me", "()", NO_MAILBOX),
             ("http_request_update", feed_request(LARGE), "too large"),
+            ("http_request_update", feed_request(0), "no such calendar feed"),
         ):
             assert why in as_update(method, argument, caller), method
     # Only a call it accepts costs the canister cycles
@@ -220,10 +218,16 @@ def test__those_who_may_call_are_accepted(callers: Dict[str, str]) -> None:
     assert "(true)" in mail("mail_block", "alice", '("a@b.example")', USER_A)
     name = f'(principal "{callers["stranger"]}", "Someone")'
     assert call("admin_set_name", name, NOBODY) == "()"
-    assert callers["stranger"] in as_update("mail_me", "()", USER_B)
+    assert callers["member"] in as_update("mail_me", "()", USER_A)
+    # As a query, it still answers anyone
+    assert callers["stranger"] in call("mail_me", "()", USER_B)
+    token = token_of(mail("mail_cal_feed_reset", "alice", "()", USER_A))
     for padding in (0, 12_000):
-        output = as_update("http_request_update", feed_request(padding), "anonymous")
-        assert status(output) == 404
+        feed = feed_request(padding, token)
+        assert status(as_update("http_request_update", feed, "anonymous")) == 200
+    assert mail("mail_cal_feed_stop", "alice", "()", USER_A) == "()"
+    gone = as_update("http_request_update", feed_request(0, token), "anonymous")
+    assert "no such calendar feed" in gone
 
 
 def test__a_change_of_members_counts_from_the_next_call(
