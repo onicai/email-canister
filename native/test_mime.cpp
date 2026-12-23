@@ -263,6 +263,7 @@ void test_mime() {
          "a"},
         {"a" + bare, "a"},
         {"a" + bare + "</style", "a"},
+        {"<style type=\"text/css\"/>p {}</style>a", "a"},
         {"<svg><title/><path d=\"M0 0\"/></svg>a", "a"},
         {"<styled>a</styled><titles>b</titles>", "a b"},
         // No tags

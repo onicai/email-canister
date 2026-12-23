@@ -185,10 +185,11 @@ static void strip_html(Text *out, const char *html, size_t length) {
     if (name < length && is_letter(html[name])) {
       const size_t name_length = tag_name_length(html, name, length);
       i = after_tag(html, name + name_length, length);
-      // "<title/>" is empty, as it is in a drawing. Elsewhere a browser takes
-      // what follows as its content, which would lose the mail's text here
-      if (next != '/' && html[i - 2] != '/' &&
-          is_unseen(html + name, name_length))
+      // A drawing may have "<title/>", which is empty there. Elsewhere a browser
+      // takes the rest of the mail as its content, which would lose it here
+      const int empty = html[i - 2] == '/' && name_length == 5 &&
+                        strncasecmp(html + name, "title", 5) == 0;
+      if (next != '/' && !empty && is_unseen(html + name, name_length))
         i = after_element(html, i, length, html + name, name_length);
       text_append(out, " ", 1);
     } else if (next == '/' && name < length) {
