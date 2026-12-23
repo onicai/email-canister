@@ -160,10 +160,10 @@ static size_t after_element(const char *html, size_t i, size_t length,
   return length;
 }
 
-// Keeps what a reader sees: no tags, no comments, and no script, style or
-// title. What is a tag and where it ends is as in a browser (the HTML
-// standard, 13.2.5), and each byte is read a fixed number of times, whatever
-// the mail holds
+// Keeps what a reader sees: no tags, no comments and no content of the elements
+// in is_unseen. What is a tag and where it ends is as in a browser (the HTML
+// standard, 13.2.5), but for a script in a comment in a script, which ends the
+// outer one. Each byte is read a fixed number of times, whatever the mail holds
 static void strip_html(Text *out, const char *html, size_t length) {
   size_t i = 0;
   while (i < length) {
@@ -185,7 +185,10 @@ static void strip_html(Text *out, const char *html, size_t length) {
     if (name < length && is_letter(html[name])) {
       const size_t name_length = tag_name_length(html, name, length);
       i = after_tag(html, name + name_length, length);
-      if (next != '/' && is_unseen(html + name, name_length))
+      // "<title/>" is empty, as it is in a drawing. Elsewhere a browser takes
+      // what follows as its content, which would lose the mail's text here
+      if (next != '/' && html[i - 2] != '/' &&
+          is_unseen(html + name, name_length))
         i = after_element(html, i, length, html + name, name_length);
       text_append(out, " ", 1);
     } else if (next == '/' && name < length) {
