@@ -49,7 +49,7 @@ make test                         # Python, replica and webmail end-to-end tests
 
 ## Releases and deploying
 
-Each release on GitHub is a zip with the backend wasm, built reproducibly in Docker, the generic webmail with its brand script, the relay bridge and the deploy scripts. A domain is deployed from a release, without building anything: see [docs/setup-guide.md](docs/setup-guide.md). How releases are made is in [README-Release-Guide.md](README-Release-Guide.md).
+Each release on GitHub is a zip with the backend wasm, built reproducibly in Docker, the generic webmail with its brand script, the relay bridge and the deploy scripts. A domain is deployed from a release, without building anything: see the [setup guide](docs/setup-guide.md). The [upgrade guide](docs/upgrade-guide.md) takes a deployment to a later release. How releases are made is in [README-Release-Guide.md](README-Release-Guide.md).
 
 ## Contributing
 
@@ -57,7 +57,7 @@ Each release on GitHub is a zip with the backend wasm, built reproducibly in Doc
 - Enable the repository's git hooks once per clone: `git config core.hooksPath .githooks`.
   Before a push, `.githooks/pre-push` lints the files it changes as CI does (clang-format, black, pylint, prettier) and checks that the tests list each method of the `.did`. It needs the tools at CI's versions: `scripts/pip-install.sh`, `icpp install-wasi-sdk` and `npm ci` in `webmail/`. When a tool is at another version it names the conda environment to activate, once `git config email-canister.condaEnv <name>` names the one that holds them.
 - Protocol code (iCalendar and iTIP, MIME, SMTP): before the review rounds, read the RFC section for each method or message the code sends, and try edge inputs, such as an invitation without an `ORGANIZER` or a cancellation for only some of the guests (RFC 5546, section 3.2.5). Reviews of the code's shape tend to miss these. Fix a rule where it applies: a rule on what is sent, such as folding at 75 octets, belongs where the output is written, which also covers what was stored before.
-- CI runs the full test suite on every pull request that changes more than `docs/` or `.md` files. One that changes `docs/setup-guide.md` runs the replica tests, which run its upgrade commands. Locally, running the tests a change touches is enough.
+- CI runs the full test suite on every pull request that changes more than `docs/` or `.md` files. One that changes `docs/upgrade-guide.md` runs the replica tests, which run its upgrade commands. Locally, running the tests a change touches is enough.
   - A new replica test module gets a quick round on CI before its pull request: run the `cicd` workflow by hand on the branch with `tests` set to the module, such as `test/canister/test_itip.py`. It runs those tests alone and no webmail tests, in a few minutes instead of a quarter of an hour.
   - A fix's fail-first run comes before its pull request opens: the fix's test without the fix, on a scratch branch, in a `cicd` run started by hand (with `tests` set to the module, for replica tests). The pull request's description links that run and its result; a description never carries a placeholder, such as a result still to come. The scratch branch stays while the pull request is open, and is deleted once it merges.
   - A release branch, too, is pushed before its pull request: a `cicd` run started by hand on it with `reproducible-build` gives the hashes its notes cite, so the pull request opens on a commit whose notes name them ([README-Release-Guide.md](README-Release-Guide.md), step 4).
