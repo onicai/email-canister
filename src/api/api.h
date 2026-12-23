@@ -6,6 +6,8 @@
 
 void canister_init() WASM_SYMBOL_EXPORTED("canister_init");
 void canister_post_upgrade() WASM_SYMBOL_EXPORTED("canister_post_upgrade");
+void canister_inspect_message()
+    WASM_SYMBOL_EXPORTED("canister_inspect_message");
 
 void smtp_request_validate()
     WASM_SYMBOL_EXPORTED("canister_query smtp_request_validate");
@@ -169,4 +171,7 @@ void dev_retention_since()
 void dev_dkim_key() WASM_SYMBOL_EXPORTED("canister_update dev_dkim_key");
 void dev_dkim_cached() WASM_SYMBOL_EXPORTED("canister_query dev_dkim_cached");
 void dev_dkim_budget() WASM_SYMBOL_EXPORTED("canister_update dev_dkim_budget");
+void dev_inspect() WASM_SYMBOL_EXPORTED("canister_query dev_inspect");
+void dev_seed_registry()
+    WASM_SYMBOL_EXPORTED("canister_update dev_seed_registry");
 #endif

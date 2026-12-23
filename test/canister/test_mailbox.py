@@ -281,7 +281,7 @@ def test__an_admin_has_the_role_until_it_is_removed(users: Dict[str, str]) -> No
         assert call("admin_settings", "()", USER_C) == settings
         # The SMTP methods stay the gateway's and the controllers'
         smuggled = request("From an admin", "<admin@sender.example>")
-        assert "code = 530" in call("smtp_request", smuggled, USER_C)
+        assert "unauthorized" in call("smtp_request", smuggled, USER_C)
     finally:
         call("admin_remove_admin", role)
     for method, argument in ADMIN_CALLS.items():

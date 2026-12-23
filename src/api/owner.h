@@ -17,10 +17,20 @@
 #include "mail_store.h"
 #include "outbox_store.h"
 
+// What a refused caller is told, by the methods and by the inspection of an
+// update call before it is accepted (inspect.cpp)
+inline const char *const k_controllers_only = "controllers only";
+inline const char *const k_admins_only = "admins only";
+inline const char *const k_no_mailbox = "no such mailbox for this principal";
+
+// DFINITY's SMTP gateways, which deliver the mail
+inline const char *const k_gateway =
+    "ttvgm-eefjs-h2pqz-huxqk-ld2c3-rcwbm-a2tik-35hex-pm2jn-l6glo-oae";
+
 // For the bridge, which sees all sent mail, and the test build's methods
 inline void require_controller(IC_API &ic_api) {
   CandidTypePrincipal caller = ic_api.get_caller();
-  if (!ic_api.is_controller(caller)) IC_API::trap("controllers only");
+  if (!ic_api.is_controller(caller)) IC_API::trap(k_controllers_only);
 }
 
 // Whether the caller may use the admin methods: whoever was given the role,
@@ -33,7 +43,7 @@ inline bool is_admin(IC_API &ic_api) {
 
 // For the admin methods. Read at every call, so a role taken away ends at once.
 inline void require_admin(IC_API &ic_api) {
-  if (!is_admin(ic_api)) IC_API::trap("admins only");
+  if (!is_admin(ic_api)) IC_API::trap(k_admins_only);
 }
 
 // A time in nanoseconds as an opt nat64, null when there is none
@@ -75,7 +85,7 @@ inline store::Entry require_mailbox(IC_API &ic_api, const std::string &local) {
   store::Entry entry;
   if (!store::member_mailbox(ic_api.get_caller().get_text(), lower(local),
                              entry)) {
-    IC_API::trap("no such mailbox for this principal");
+    IC_API::trap(k_no_mailbox);
   }
   return entry;
 }
@@ -124,3 +134,7 @@ inline void require_batch(const std::vector<uint64_t> &ids) {
 // Defined in outbox_api.cpp.
 int64_t queue_message(const store::Mailbox &box,
                       const store::NewOutbox &message);
+
+// Whether the URL is that of a mailbox's calendar feed. Defined in
+// calendar_api.cpp.
+bool is_feed(const std::string &url);

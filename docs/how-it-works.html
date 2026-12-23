@@ -372,7 +372,7 @@ td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font
       <div class="prose">
         <ul>
           <li>The gateway finds the backend by reading <code>/.well-known/ic-smtp-canister-id</code> from the bare domain. For a domain bought through Caffeine, your Caffeine app serves it. For a domain registered elsewhere, Caffeine serves only <code>www</code> and rewrites its site's list of domains at every deploy, so a domain canister of your own serves the bare domain instead. The brand script writes the same file into the webmail too.</li>
-          <li>Only the SMTP gateway or a controller may call the SMTP methods; anyone else gets 530.</li>
+          <li>Only the SMTP gateway or a controller may call the SMTP methods; anyone else is refused.</li>
           <li>The duplicate key is the mailbox, the sender and the <code>Message-ID</code>, or a hash of the content when there is none. The gateway may deliver the same message twice; the inbox shows it once.</li>
           <li>A mailbox with 100 messages waiting in the queue answers 451, and the sending server retries later. So does every mailbox while 1,000 deliveries wait in all that the canister can work on now, a message counting once per recipient; mail waiting for a mailbox that is being downloaded or held for repair counts only toward that mailbox's 100.</li>
           <li>The gateway delivers headers and body separately, so the <code>Content-Type</code> header with the MIME boundary is stored with the body.</li>

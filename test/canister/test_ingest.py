@@ -46,8 +46,8 @@ def canister(network: str, identity: str) -> None:
 
 
 def test__anonymous_caller_is_refused(identity_anonymous: Dict[str, str]) -> None:
-    for method in ("smtp_request_validate", "smtp_request"):
-        assert "code = 530" in call(method, request())
+    assert "code = 530" in call("smtp_request_validate", request())
+    assert "unauthorized" in call("smtp_request", request())
 
 
 def test__admin_methods_refuse_non_admins(
