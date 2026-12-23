@@ -40,10 +40,10 @@ A release is a zip that a deployment vendors: the backend wasm built reproducibl
 3. Packs `out/email-canister_vX.Y.Z.zip` (`make release-zip`), which fails if the staged files mention any name on the denylist.
 4. Checks that the release notes name the wasm sha256 and the webmail `dist` hash it built, and writes the description: the release notes, the commits since the previous tag, and the two hashes.
 5. Tags the commit and publishes the release.
-6. Announces a full release to the deployments: `scripts/announce-release.sh` puts its number, in a `version.txt`, on the branch `latest-release`, where each backend reads it once a day. Never delete that branch, and never change it by hand.
+6. Announces a full release to the deployments: `scripts/announce-release.sh` puts its number, in a `version.txt`, on the branch `latest-release`, where each backend reads it once a day. Never delete that branch, and change it only with that script.
 
 ## If something goes wrong
 
 - A failed workflow publishes nothing. Fix the cause on a branch, merge, and start it again.
-- A published release with a defect is never replaced under the same tag. Mark it in its description, and publish a new patch version.
+- A published release with a defect is never replaced under the same tag. Mark it in its description, and publish a new patch version. Until that is out, stop asking deployments to upgrade to the bad one: run `scripts/announce-release.sh` from a clone of this repository with the tag of the last good release. Each backend reads it at its next daily check, so the notice goes away within about a day.
 - When the last step, the announcement, fails, the release is published but no deployment hears of it. Run `scripts/announce-release.sh vX.Y.Z` from a clone of this repository.
