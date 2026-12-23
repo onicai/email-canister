@@ -63,37 +63,145 @@ static char *text_finish(Text *text) {
   return text->data;
 }
 
-static int starts_with_nocase(const char *s, size_t left, const char *word) {
-  size_t n = strlen(word);
-  return left >= n && strncasecmp(s, word, n) == 0;
+static int is_html_space(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
 
-// Keeps what a reader sees: no tags, and no script or style content
+static int is_letter(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+// Where the tag or declaration that ends at the first '>' from `i` on ends
+static size_t after_bracket(const char *html, size_t i, size_t length) {
+  while (i < length && html[i] != '>')
+    i++;
+  return i < length ? i + 1 : length;
+}
+
+// Where the comment ends whose "<!--" ends at `i`, as a browser reads it: at
+// "-->" or "--!>", at once for "<!-->" and "<!--->", and with the mail when it
+// has no end
+static size_t after_comment(const char *html, size_t i, size_t length) {
+  if (i < length && html[i] == '>') return i + 1;
+  if (i + 1 < length && html[i] == '-' && html[i + 1] == '>') return i + 2;
+  for (; i + 2 < length; i++) {
+    if (html[i] != '-' || html[i + 1] != '-') continue;
+    if (html[i + 2] == '>') return i + 3;
+    if (html[i + 2] == '!' && i + 3 < length && html[i + 3] == '>')
+      return i + 4;
+  }
+  return length;
+}
+
+// Where the tag ends whose name ends at `i`: at the first '>' that is not in
+// a quoted attribute value. A quote elsewhere, as in a name, quotes nothing
+static size_t after_tag(const char *html, size_t i, size_t length) {
+  while (i < length) {
+    if (html[i] == '>') return i + 1;
+    if (is_html_space(html[i]) || html[i] == '/') {
+      i++;
+      continue;
+    }
+    i++; // a name's first character, which may be any, '=' too
+    while (i < length && !is_html_space(html[i]) && html[i] != '/' &&
+           html[i] != '>' && html[i] != '=')
+      i++;
+    while (i < length && is_html_space(html[i]))
+      i++;
+    if (i == length || html[i] != '=') continue;
+    i++;
+    while (i < length && is_html_space(html[i]))
+      i++;
+    if (i < length && (html[i] == '"' || html[i] == '\'')) {
+      const char quote = html[i++];
+      while (i < length && html[i] != quote)
+        i++;
+      if (i < length) i++;
+    } else {
+      while (i < length && !is_html_space(html[i]) && html[i] != '>')
+        i++;
+    }
+  }
+  return length;
+}
+
+static size_t tag_name_length(const char *html, size_t i, size_t length) {
+  const size_t start = i;
+  while (i < length && !is_html_space(html[i]) && html[i] != '/' &&
+         html[i] != '>')
+    i++;
+  return i - start;
+}
+
+static int is_named(const char *name, size_t length, const char *word) {
+  return strlen(word) == length && strncasecmp(name, word, length) == 0;
+}
+
+// Whether the content of this element is text that a reader does not see, up to
+// its end tag. A title is not here: see strip_html
+static int is_unseen(const char *name, size_t length) {
+  return is_named(name, length, "script") || is_named(name, length, "style") ||
+         is_named(name, length, "iframe") ||
+         is_named(name, length, "noembed") ||
+         is_named(name, length, "noframes");
+}
+
+// Where the end tag of the element `name` ends, from `i` on. Its content is
+// text, in which only that tag means anything: no comment and no other tag
+static size_t after_element(const char *html, size_t i, size_t length,
+                            const char *name, size_t name_length) {
+  for (; i + 2 + name_length < length; i++) {
+    if (html[i] != '<' || html[i + 1] != '/' ||
+        strncasecmp(html + i + 2, name, name_length) != 0)
+      continue;
+    const size_t end = i + 2 + name_length;
+    if (is_html_space(html[end]) || html[end] == '/' || html[end] == '>')
+      return after_tag(html, end, length);
+  }
+  return length;
+}
+
+// Keeps what a reader sees: no tags, no comments, no title and no content of
+// the elements in is_unseen. What is a tag and where it ends is as in a browser
+// (the HTML standard, 13.2.5), but for a script in a comment in a script, which
+// ends the outer one. Each byte is read a fixed number of times, whatever the
+// mail holds
 static void strip_html(Text *out, const char *html, size_t length) {
   size_t i = 0;
   while (i < length) {
-    if (html[i] != '<') {
-      size_t start = i;
-      while (i < length && html[i] != '<')
-        i++;
-      text_append(out, html + start, i - start);
-      continue;
-    }
-    const char *closing = NULL;
-    if (starts_with_nocase(html + i, length - i, "<script")) {
-      closing = "</script";
-    } else if (starts_with_nocase(html + i, length - i, "<style")) {
-      closing = "</style";
-    }
-    if (closing != NULL) {
-      while (i < length && !starts_with_nocase(html + i, length - i, closing)) {
-        i++;
-      }
-    }
-    while (i < length && html[i] != '>')
+    const size_t start = i;
+    while (i < length && html[i] != '<')
       i++;
-    if (i < length) i++;
-    text_append(out, " ", 1);
+    text_append(out, html + start, i - start);
+    if (i == length) return;
+    const char next = i + 1 < length ? html[i + 1] : '\0';
+    if (next == '!' || next == '?') {
+      // Conditional comments too: "<!--[if mso]> ... <![endif]-->" is one
+      // comment, and "<![if !mso]>" hides only itself
+      if (length - i >= 4 && memcmp(html + i, "<!--", 4) == 0)
+        i = after_comment(html, i + 4, length);
+      else i = after_bracket(html, i, length);
+      continue; // the words on both sides are one word
+    }
+    const size_t name = i + (next == '/' ? 2 : 1);
+    if (name < length && is_letter(html[name])) {
+      const size_t name_length = tag_name_length(html, name, length);
+      i = after_tag(html, name + name_length, length);
+      if (next != '/' && is_unseen(html + name, name_length)) {
+        i = after_element(html, i, length, html + name, name_length);
+      } else if (next != '/' && is_named(html + name, name_length, "title")) {
+        // Only the text up to the next tag, not up to "</title>": in a drawing,
+        // a formula or a text box that may never come, and the mail be lost
+        while (i < length && html[i] != '<')
+          i++;
+      }
+      text_append(out, " ", 1);
+    } else if (next == '/' && name < length) {
+      i = after_bracket(html, i, length);
+    } else {
+      text_append(out, "<", 1); // as in "1 < 2"
+      i++;
+    }
   }
 }
 
