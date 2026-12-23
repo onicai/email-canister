@@ -4,8 +4,6 @@
 // server retry for days. smtp_request only stores the message; parsing happens
 // later, in src/ingest.
 
-#include <algorithm>
-#include <cctype>
 #include <string>
 #include <vector>
 
@@ -17,28 +15,18 @@
 #include "ingest.h"
 #include "ingest_limits.h"
 #include "mail_store.h"
+#include "owner.h"
 #include "queue_store.h"
 #include "sha256.h"
 #include "smtp_request.h"
 
 namespace {
 
-// DFINITY's SMTP gateways
-const char *const k_gateway =
-    "ttvgm-eefjs-h2pqz-huxqk-ld2c3-rcwbm-a2tik-35hex-pm2jn-l6glo-oae";
-
 const size_t k_max_recipients = 10;
 const size_t k_max_headers = 100;
 const size_t k_max_header_value = 8 * 1024;
 const size_t k_max_local_part = 64;
 const size_t k_max_message = 1996800;
-
-std::string lower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
-  return s;
-}
 
 std::string trim(const std::string &s) {
   const char *const space = " \t\r\n";

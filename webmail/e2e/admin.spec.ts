@@ -755,6 +755,12 @@ test('an admin is made and removed in People, each confirmed', async ({
     'true'
   )
   await expect(api.admin_list_entries()).rejects.toThrow('admins only')
+  // An update call is refused before it is accepted, in the form that the
+  // webmail takes a canister's message from (errorText in src/api.ts)
+  const { principal } = await api.mail_me()
+  await expect(api.admin_set_name(principal, 'x')).rejects.toThrow(
+    /with message: 'admins only'\.?\s+Consider/
+  )
   // Given back, the role shows again at the next refresh, and takes them
   // nowhere by itself
   const again = `(principal "${id}")`

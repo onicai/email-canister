@@ -384,18 +384,23 @@ void mail_cal_feed_stop() {
   ic_api.to_wire();
 }
 
+bool is_feed(const std::string &url) {
+  const std::string token = token_of(url);
+  int64_t id = 0;
+  std::string local;
+  return !token.empty() &&
+         store::feed_mailbox(token, id, local) == store::Lookup::Found;
+}
+
 // A query reply is not certified, so the feed is served by the update call
 // the gateway makes when it is told to upgrade. Only a known address is
-// upgraded, so that a stranger's guesses cost no update calls.
+// upgraded, so that a stranger's guesses cost no update calls: the inspection
+// refuses those sent without asking here first (inspect.cpp).
 void http_request() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   IC_HttpRequest request;
   ic_api.from_wire(request);
-  const std::string token = token_of(request.url);
-  int64_t id = 0;
-  std::string local;
-  if (token.empty() ||
-      store::feed_mailbox(token, id, local) != store::Lookup::Found) {
+  if (!is_feed(request.url)) {
     ic_api.to_wire(plain(404, "Not found\n"));
     return;
   }

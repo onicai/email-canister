@@ -115,6 +115,9 @@ Totals storage_totals();
 // to mail goes through this only.
 bool member_mailbox(const std::string &principal, const std::string &local,
                     Entry &entry);
+// Whether `principal` is a member of any enabled mailbox. It reads no more
+// than that takes: it runs before each of their update calls (inspect.cpp).
+bool is_member(const std::string &principal);
 // Every enabled mailbox `principal` is a member of, by address
 std::vector<Entry> member_mailboxes(const std::string &principal);
 
