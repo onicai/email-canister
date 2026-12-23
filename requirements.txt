@@ -1,4 +1,4 @@
-icpp-pro==7.3.0
+icpp-pro==7.5.0
 pytest
 # The DKIM tests sign mail with an implementation of their own
 dkimpy==1.1.8
