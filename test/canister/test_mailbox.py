@@ -760,8 +760,8 @@ def test__search_input_is_never_query_syntax(query: str) -> None:
     assert "items" in output, output
 
 
-def test__search_finds_a_word_with_a_soft_hyphen() -> None:
-    body = "whim\u00adbrel".encode() + b"\r\n"
+def test__search_finds_a_word_with_invisible_characters_in_it() -> None:
+    body = "whim\u00adbrel green\u2060sh\ufeffank".encode() + b"\r\n"
     headers = (
         'record { name = "Content-Type"; '
         'value = " text/plain; charset=utf-8\\r\\n" }; '
@@ -770,7 +770,7 @@ def test__search_finds_a_word_with_a_soft_hyphen() -> None:
     assert re.search(OK, deliver("Wader", message_id, body=body, extra_headers=headers))
     wait_until_drained()
     # As typed, and as copied from the mail
-    for query in ("whimbrel", "whim\u00adbrel"):
+    for query in ("whimbrel", "whim\u00adbrel", "greenshank", "green\u2060sh\ufeffank"):
         assert len(uids(found(USER_A, query))) == 1, query
 
 

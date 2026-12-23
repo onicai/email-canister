@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 #include "allowlist.h"
@@ -77,15 +78,19 @@ store::Summary read_summary(db::Stmt &row) {
 }
 
 // The text as the search index takes it, and a query too: without soft hyphens,
-// as a reader sees a word whole, and the index would split it at each
-std::string searchable(const std::string &text) {
-  const std::string soft_hyphen = "\u00AD";
-  std::string out;
-  size_t from = 0;
-  for (size_t at; (at = text.find(soft_hyphen, from)) != std::string::npos;
-       from = at + soft_hyphen.size())
-    out.append(text, from, at - from);
-  return out.append(text, from);
+// word joiners and zero-width no-break spaces, as a reader sees a word whole,
+// and the index would split it at each. A zero-width space stays, and splits:
+// Thai and Khmer have it between words, where they write no space
+std::string searchable(std::string text) {
+  for (const std::string_view hidden : {"\u00AD", "\u2060", "\uFEFF"}) {
+    std::string out;
+    size_t from = 0;
+    for (size_t at; (at = text.find(hidden, from)) != std::string::npos;
+         from = at + hidden.size())
+      out.append(text, from, at - from);
+    text = out.append(text, from);
+  }
+  return text;
 }
 
 // Every word as a quoted FTS5 string, so that none of it is query syntax
@@ -137,15 +142,20 @@ bool is_shaper(char32_t c) {
   return c == 0x34F || (c >= 0x200C && c <= 0x200F);
 }
 
+// Of the shapers, the marks: they also change the character after them, as the
+// one before the minus of a negative number in Hebrew does
+bool is_direction_mark(char32_t c) { return c == 0x200E || c == 0x200F; }
+
 // The first characters of the text, which is valid UTF-8, on one line: white
 // space collapsed, and without the invisible characters that senders pad the
-// line with. A shaper stays right after a character it can change, and is
-// padding after a space, another shaper or nothing
+// line with. A shaper stays right after a character it can change, and a
+// direction mark right before one too; any other is padding
 std::string make_preview(const char *text) {
   std::string out;
   size_t chars = 0;
   bool space = false;
-  bool shapes = false; // whether a shaper here would change something
+  bool shapes = false; // whether a shaper here would change the one before
+  std::string mark;    // a direction mark, until what follows it is known
   while (*text != '\0') {
     const char *start = text;
     const auto lead = static_cast<unsigned char>(*text++);
@@ -159,13 +169,19 @@ std::string make_preview(const char *text) {
     if (is_space(c)) {
       space = !out.empty();
       shapes = false;
+      mark.clear();
       continue;
     }
     const bool shaper = is_shaper(c);
-    if (is_break_hint(c) || (shaper && !shapes)) continue;
+    if (is_break_hint(c) || (shaper && !shapes)) {
+      mark.assign(start, is_direction_mark(c) ? text : start);
+      continue;
+    }
     if (chars == k_preview_chars) break;
     if (space) out.push_back(' ');
     space = false;
+    out += mark;
+    mark.clear();
     out.append(start, text);
     ++chars;
     shapes = !shaper;

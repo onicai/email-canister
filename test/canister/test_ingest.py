@@ -307,6 +307,8 @@ PREVIEW_CASES = [
         "&#x1F469;&zwj;&#x1F4BB; می&zwnj;خواهم അവന്\u200d x&rlm;!",
         "\U0001f469\u200d\U0001f4bb می\u200cخواهم അവന്\u200d x\u200f!",
     ),
+    # A mark right before a character stays too, as before a minus in Hebrew
+    ("marked", "מחיר &lrm;-5 &lrm;&nbsp;&rlm; x", "מחיר \u200e-5 x"),
     ("break hints", "wo&shy;rd wo&#8203;rd", "word word"),
     ("long", "&eacute;" * 250, "é" * 200),
 ]
