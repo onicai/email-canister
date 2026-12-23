@@ -5,7 +5,7 @@ cpp_compile_flags = []
 cpp_paths = ["src/api/*.cpp", "src/store/*.cpp", "src/ingest/*.cpp", "src/smtp/*.cpp", "src/outbox/*.cpp"]
 cpp_include_dirs = ["src/api", "src/store", "src/ingest", "src/smtp", "src/outbox", "vendor/sqlite3"]
 cpp_link_flags = ["-Wl,-z,stack-size=8388608"]
-c_paths = ["src/ingest/mime_extract.c"]
+c_paths = ["src/ingest/html_reference.c", "src/ingest/mime_extract.c"]
 c_include_dirs = [
     "src/ingest",
     "vendor/libetpan",

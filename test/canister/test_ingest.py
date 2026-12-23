@@ -11,6 +11,7 @@ crosses the real Candid wire, and a trap rolls back as it does on mainnet.
 # pylint: disable=missing-function-docstring, redefined-outer-name, unused-argument
 
 import base64
+import html
 import re
 from typing import Dict
 
@@ -287,6 +288,87 @@ def test__html_only_mail_is_readable_without_markup() -> None:
     for unseen in ("title", "style", "script", "comment", "alt"):
         assert search(f"{unseen}puffin") == []
     assert text(message(ids[0]), "preview") == "visible puffin"
+
+
+PADDING = "&nbsp;&zwnj;&#847;&#8199;&shy;&#8203;&#65279;&lrm;&#x200D;"
+
+PREVIEW_CASES = [
+    ("references", "R&amp;D &lt;b&gt; caf&eacute;&#33;", "R&D <b> café!"),
+    ("once", "&amp;nbsp;", "&nbsp;"),
+    # Padding neither fills the preview nor blanks it, wherever it stands. Of its
+    # marks, the last before a word stays, as it could change the word's place
+    ("padding", f"{PADDING}Lead {PADDING * 50}tail", "\u200eLead \u200etail"),
+    ("raw", "a" + "\u00a0\u200c\u034f" * 100 + "b", "a b"),
+    ("blank", PADDING * 50, ""),
+    ("spaces", "a&emsp;&#8239;&#12288;\f b", "a b"),
+    # What changes the characters beside it stays: an emoji of several, a
+    # Persian word, a consonant at the end of a Malayalam word, a mark
+    (
+        "joined",
+        "&#x1F469;&zwj;&#x1F4BB; می&zwnj;خواهم അവന്\u200d x&rlm;!",
+        "\U0001f469\u200d\U0001f4bb می\u200cخواهم അവന്\u200d x\u200f!",
+    ),
+    # A mark before a character stays too, as before a minus in Hebrew
+    (
+        "marked",
+        "מחיר &lrm;-5 &lrm;&shy;&zwnj;-6 &lrm;&nbsp;&rlm; x",
+        "מחיר \u200e-5 \u200e-6 x",
+    ),
+    ("break hints", "wo&shy;rd wo&#8203;rd", "word word"),
+    ("long", "&eacute;" * 250, "é" * 200),
+]
+
+
+@pytest.mark.parametrize("subtype", ["html", "plain"])
+def test__preview_is_the_text_a_reader_sees(subtype: str) -> None:
+    headers = (
+        'record { name = "Content-Type"; '
+        f'value = " text/{subtype}; charset=utf-8\\r\\n" }}; '
+    )
+    for name, source, _ in PREVIEW_CASES:
+        # A plain text has no references: what they stand for is in it as such
+        body = source if subtype == "html" else html.unescape(source)
+        word = f"{subtype}{name.replace(' ', '')}lapwing"
+        message_id = f"<{word}@sender.example>"
+        assert re.search(
+            OK,
+            deliver(
+                word,
+                message_id,
+                body=body.encode() + b"\r\n",
+                extra_headers=headers,
+            ),
+        )
+    wait_until_drained()
+    for name, _, wanted in PREVIEW_CASES:
+        ids = search(f"{subtype}{name.replace(' ', '')}lapwing")
+        assert len(ids) == 1, name
+        # Candid's text escapes what does not print
+        preview = re.sub(
+            r"\\u\{([0-9a-f]+)\}",
+            lambda m: chr(int(m[1], 16)),
+            text(message(ids[0]), "preview"),
+        )
+        assert preview == wanted, name
+
+
+def test__search_finds_a_word_with_references_in_it() -> None:
+    body = b"<p>lap&shy;wing&eacute;</p><p>Q&amp;A&nbsp;dunlin</p>\r\n"
+    headers = 'record { name = "Content-Type"; value = " text/html\\r\\n" }; '
+    assert re.search(
+        OK,
+        deliver(
+            "=?utf-8?Q?Plo=C2=ADver?=",
+            "<word@sender.example>",
+            body=body,
+            extra_headers=headers,
+        ),
+    )
+    wait_until_drained()
+    for query in ("lapwing\u00e9", "plover", "dunlin"):
+        assert len(search(query)) == 1, query
+    assert search("eacute") == []
+    assert search("shy") == []
 
 
 @pytest.mark.parametrize(

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 #include "allowlist.h"
@@ -76,8 +77,25 @@ store::Summary read_summary(db::Stmt &row) {
   return s;
 }
 
+// The text as the search index takes it, and a query too: without soft hyphens,
+// word joiners and zero-width no-break spaces, as a reader sees a word whole,
+// and the index would split it at each. A zero-width space stays, and splits:
+// Thai and Khmer have it between words, where they write no space
+std::string searchable(std::string text) {
+  for (const std::string_view hidden : {"\u00AD", "\u2060", "\uFEFF"}) {
+    std::string out;
+    size_t from = 0;
+    for (size_t at; (at = text.find(hidden, from)) != std::string::npos;
+         from = at + hidden.size())
+      out.append(text, from, at - from);
+    text = out.append(text, from);
+  }
+  return text;
+}
+
 // Every word as a quoted FTS5 string, so that none of it is query syntax
-std::string fts_query(const std::string &query) {
+std::string fts_query(const std::string &text) {
+  const std::string query = searchable(text);
   std::string out;
   std::string word;
   size_t words = 0;
@@ -104,23 +122,69 @@ std::string fts_query(const std::string &query) {
   return out;
 }
 
-// The first characters of the text with whitespace collapsed
+// Unicode's White_Space, no-break and fixed-width spaces included
+bool is_space(char32_t c) {
+  return (c >= 0x09 && c <= 0x0D) || c == ' ' || c == 0x85 || c == 0xA0 ||
+         c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 ||
+         c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+// Shows nothing, and says only where a line may or may not break: a soft
+// hyphen, a zero-width space, a word joiner and a zero-width no-break space
+bool is_break_hint(char32_t c) {
+  return c == 0xAD || c == 0x200B || c == 0x2060 || c == 0xFEFF;
+}
+
+// Shows nothing itself, but changes how the characters beside it are shown: the
+// grapheme joiner, the zero-width non-joiner and joiner, as in an emoji of
+// several, and the left-to-right and right-to-left marks
+bool is_shaper(char32_t c) {
+  return c == 0x34F || (c >= 0x200C && c <= 0x200F);
+}
+
+// Of the shapers, the marks: they also change the character after them, as the
+// one before the minus of a negative number in Hebrew does
+bool is_direction_mark(char32_t c) { return c == 0x200E || c == 0x200F; }
+
+// The first characters of the text, which is valid UTF-8, on one line: white
+// space collapsed, and without the invisible characters that senders pad the
+// line with. A shaper stays right after a character it can change, and a
+// direction mark before one too, the last since a space; any other is padding
 std::string make_preview(const char *text) {
   std::string out;
   size_t chars = 0;
   bool space = false;
-  for (const char *p = text; *p != '\0'; ++p) {
-    const auto c = static_cast<unsigned char>(*p);
-    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+  bool shapes = false; // whether a shaper here would change the one before
+  std::string mark;    // a direction mark, until what follows it is known
+  while (*text != '\0') {
+    const char *start = text;
+    const auto lead = static_cast<unsigned char>(*text++);
+    char32_t c = lead;
+    for (; (*text & 0xC0) == 0x80; ++text)
+      c = c << 6 | (*text & 0x3F);
+    // Of two bytes or more, less the bits that give the length: 11, 16 or 21
+    // are the character's
+    const auto size = static_cast<size_t>(text - start);
+    if (size > 1) c &= (1U << (size * 5 + 1)) - 1;
+    if (is_space(c)) {
       space = !out.empty();
+      shapes = false;
+      mark.clear();
       continue;
     }
-    const bool starts_char = (c & 0xC0) != 0x80;
-    if (starts_char && chars == k_preview_chars) break;
+    const bool shaper = is_shaper(c);
+    if (is_break_hint(c) || (shaper && !shapes)) {
+      if (is_direction_mark(c)) mark.assign(start, text);
+      continue;
+    }
+    if (chars == k_preview_chars) break;
     if (space) out.push_back(' ');
     space = false;
-    out.push_back(*p);
-    if (starts_char) ++chars;
+    out += mark;
+    mark.clear();
+    out.append(start, text);
+    ++chars;
+    shapes = !shaper;
   }
   return out;
 }
@@ -483,6 +547,9 @@ bool process(int64_t mailbox, int64_t id, const std::string &mail_domain) {
                   "UPDATE messages SET state = ?, subject = ?, sender = ?, "
                   "sent_at = ?, attachments = ?, preview = ?, attempts = ?, "
                   "last_error = '', sender_address = ? WHERE id = ?");
+  const std::string indexed_subject = searchable(subject);
+  const std::string indexed_sender = searchable(sender);
+  const std::string indexed_text = searchable(text);
   db::Stmt index(
       box.file,
       "INSERT INTO fts(rowid, subject, sender, body) VALUES(?,?,?,?)");
@@ -502,9 +569,9 @@ bool process(int64_t mailbox, int64_t id, const std::string &mail_domain) {
                 .integer(9, id)
                 .done() &&
             index.integer(1, id)
-                .text(2, subject)
-                .text(3, sender)
-                .text(4, text)
+                .text(2, indexed_subject)
+                .text(3, indexed_sender)
+                .text(4, indexed_text)
                 .done() &&
             count.integer(1, mailbox).done();
   // Mail that arrived longer ago than Spam keeps mail is deleted instead
