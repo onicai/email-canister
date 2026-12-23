@@ -12,6 +12,8 @@
 #include "ingest.h"
 #include "mail_store.h"
 #include "owner.h"
+#include "release.h"
+#include "version.h"
 
 namespace {
 
@@ -116,6 +118,9 @@ void mail_me() {
   r.append("is_admin", CandidTypeBool{is_admin(ic_api)});
   r.append("mailboxes",
            CandidTypeVecOf(mailbox_value(store::Entry{}, ""), mailboxes));
+  r.append("backend_version",
+           CandidTypeOptText{std::optional<std::string>(k_version)});
+  r.append("latest_release", CandidTypeOptText{release::latest()});
   ic_api.to_wire(r);
 }
 

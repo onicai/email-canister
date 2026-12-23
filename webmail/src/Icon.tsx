@@ -20,6 +20,8 @@ const PATHS = {
     'M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16',
     'M8 16H3v5',
   ],
+  // A newer release: Lucide's circle-arrow-up
+  upgrade: [CIRCLE, 'm16 12-4-4-4 4', 'M12 16V8'],
   // Kept for ever: Lucide's infinity
   keep: ['M6 16c5 0 7-8 12-8a4 4 0 0 1 0 8c-5 0-7-8-12-8a4 4 0 1 0 0 8'],
   star: [

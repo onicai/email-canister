@@ -42,13 +42,24 @@ export const PageBar = createContext<{
   title: string
   address: string
   menu: () => void // what ☰ does: opens the drawer
+  newer: boolean // the drawer holds the notice of a newer release
   slot: HTMLElement | null // where the bar is drawn
-}>({ title: '', address: '', menu: () => {}, slot: null })
+}>({ title: '', address: '', menu: () => {}, newer: false, slot: null })
 
-// ☰, for the navigation's drawer
+// ☰, for the navigation's drawer, with a dot while a newer release is out
 function MenuButton() {
   const page = useContext(PageBar)
-  return <IconButton label="Menu" icon="menu" onClick={page.menu} />
+  return (
+    <span className="menu-button">
+      <IconButton
+        label="Menu"
+        icon="menu"
+        aria-description={page.newer ? 'An upgrade is available' : undefined}
+        onClick={page.menu}
+      />
+      {page.newer && <span className="menu-dot" />}
+    </span>
+  )
 }
 
 export function AppBar({

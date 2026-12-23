@@ -116,6 +116,8 @@ def test__every_file_names_the_version_in_version_txt() -> None:
     lock = json.loads((ROOT / "webmail/package-lock.json").read_text())
     assert webmail["version"] == npm_version
     assert lock["version"] == lock["packages"][""]["version"] == npm_version
+    header = (ROOT / "src/api/version.h").read_text()
+    assert re.findall(r'k_version = "(.*)";', header) == [version]
     explainer = (ROOT / "docs/how-it-works.html").read_text()
     assert set(re.findall(r"v(\d+\.\d+\.\d+(?:rc\d+)?)(?!\d)", explainer)) == {version}
 

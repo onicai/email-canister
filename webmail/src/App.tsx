@@ -43,6 +43,7 @@ import { Drawer, focusMenu } from './Drawer'
 import { Inbox, isFolder } from './Inbox'
 import { Menu } from './Menu'
 import { Sent } from './Sent'
+import { ReleaseNotice } from './Release'
 import { deployment } from './settings'
 import { store, stored } from './storage'
 import {
@@ -59,6 +60,7 @@ import {
   type ToastAction,
 } from './Toast'
 import { reload, setUnsaved, VERSION } from './Update'
+import { newerRelease } from './version'
 
 // The calendar and its libraries load only when it is opened. When they
 // cannot load, as after a new release replaced them, the calendar says so and
@@ -836,6 +838,24 @@ export function App() {
       onSignOut={signOut}
     />
   )
+  // The release to upgrade to, when the webmail or the backend runs an older one
+  const newer = newerRelease(
+    [VERSION, me.backend_version[0]],
+    me.latest_release[0]
+  )
+  // The foot of the navigation, in each of its forms
+  const foot = (
+    <>
+      {newer && (
+        <ReleaseNotice
+          version={newer}
+          admin={me.is_admin}
+          onExpand={rail ? fold : undefined}
+        />
+      )}
+      {account}
+    </>
+  )
   const brand = (
     <strong className="brand">
       {deployment().brand.logo ? <Logo /> : deployment().brand.label}
@@ -922,7 +942,7 @@ export function App() {
       {docked && (
         <nav className="navigation" aria-label="Navigation">
           <div className="navigation-body">{navigation}</div>
-          {account}
+          {foot}
         </nav>
       )}
       {/* Folded: the folders as icons, and the open mailbox's unread count;
@@ -970,11 +990,11 @@ export function App() {
               </li>
             )}
           </ul>
-          {account}
+          {foot}
         </nav>
       )}
       {drawer && (
-        <Drawer onClose={() => setDrawer(false)} foot={account}>
+        <Drawer onClose={() => setDrawer(false)} foot={foot}>
           {navigation}
         </Drawer>
       )}
@@ -1169,6 +1189,7 @@ export function App() {
         title: current === 'admin' ? 'Admin' : PAGES[current],
         address,
         menu: () => setDrawer(true),
+        newer: newer !== null,
         slot: head,
       }}
     >

@@ -8,9 +8,12 @@ A release is a zip that a deployment vendors: the backend wasm built reproducibl
 - Raise the minor version for new features or additions to the Candid interface, the patch version for fixes only. A change to the interface that breaks a caller waits for 2.0: through 1.x a release only adds to it, as the [README](README.md) promises.
 - **Every upgrade from one 1.x release to a later one keeps all mail, with no reinstall, also when it skips releases in between**, as the [README](README.md) promises. A release that changes how anything is stored ships with the migration, which runs in the upgrade or after it, is tested across upgrades with mail in the canister, and is named in the upgrade notes. The upgrades are tested both from the last release and from 1.0.0, as a deployment may skip releases: `test/canister/test_release_upgrade.py` keeps a 1.0.0 case from its publication on. A change that cannot keep the mail does not go into a 1.x release.
 
+- **The backend and the webmail carry the same number, and every release and every upgrade deploys both**, so that no deployment runs two that do not match. The backend's number is in `src/api/version.h`, so its wasm changes with every release.
+- **Every release asks every deployment to upgrade.** Once it is published, each deployment's webmail shows everyone who reads mail there that an upgrade is available, within about a day. So a change of the docs alone waits for the next release.
+
 ## Steps
 
-1. On a branch, set `version.txt` to the new version, without the `v`, and the same version in `webmail/package.json` (`npm version --no-git-tag-version X.Y.Z` in `webmail/`, with a release candidate written `X.Y.Z-rcN`) and wherever `docs/how-it-works.html` names the release. `make test-python` fails while they differ.
+1. On a branch, set `version.txt` to the new version, without the `v`, and the same version in `webmail/package.json` (`npm version --no-git-tag-version X.Y.Z` in `webmail/`, with a release candidate written `X.Y.Z-rcN`), in `src/api/version.h`, and wherever `docs/how-it-works.html` names the release. `make test-python` fails while they differ.
 2. Copy `docs/release-notes/TEMPLATE.md` to `docs/release-notes/vX.Y.Z.md` and fill in every section. Write "None" where nothing changed, so a reader knows it was considered.
 3. Check locally with `scripts/check-neutral.sh`.
 4. Push the branch to this repository as `release/vX.Y.Z`, before opening its pull request, and run `cicd` on it by hand with `reproducible-build`: `gh workflow run cicd.yml --ref release/vX.Y.Z -f reproducible-build=true`. A branch in a fork gets no `reproducible-build`. That job builds the wasm and the webmail in Docker, prints their hashes in its log and run summary, and packs the zip, listing its files in the job log. Put the hashes in the upgrade notes, push, and open the pull request, so it opens on a commit whose notes name them. Its run builds again, as on every release branch, and tests the tree merged with `main`. A later commit that changes the code or the webmail changes the hashes, and so does a change merged to main meanwhile: then update the branch from main and take the hashes from the new run. Complete the reviews in [Contributing](README.md#contributing), and merge once CI is green.
@@ -24,10 +27,11 @@ A release is a zip that a deployment vendors: the backend wasm built reproducibl
 6. Check the published release:
    - the title carries the wasm sha256;
    - the zip, the bare wasm and its `.sha256` are attached;
+   - `https://raw.githubusercontent.com/onicai/email-canister/latest-release/version.txt` names it, a few minutes later, unless it is a release candidate;
    - the sha256 in the title matches the one from the pull request's `reproducible-build` job and the one the upgrade notes name: the release workflow built it again, separately.
 7. Republish the page [How email-canister works](https://claude.ai/artifact/ToCBwEqQCT4fojJvNituFr), which the README links to, when the release is final, not a release candidate: the release workflow does not. Publish `docs/how-it-works.html` as it is in the released commit (`git fetch origin tag vX.Y.Z`, then `git show vX.Y.Z:docs/how-it-works.html`) as a new version of that same artifact, so the link stays. Then open the link and check that the page names vX.Y.Z at its top.
 8. Upgrade a test deployment from the release, as in [docs/upgrade-guide.md](docs/upgrade-guide.md), before the production ones. Then run the live iTIP checks between it and another deployment, each with a test mailbox whose members include the identity the checks call as: `python tools/itip_live.py <test deployment> <other deployment>` (`--help` for how to name them). They clean up their own events, and every wait in them has a time limit. A failure stops the upgrades.
-9. Upgrade every deployment you maintain, each through its deployment repo's update steps, redeploying only what the upgrade notes say changed. When the release changes `bridge/`, also copy the new bridge files into the domain's Caffeine app, keep its `relayCaller`, make any change to the app's actor that the upgrade notes ask for, check the copy, and deploy the app.
+9. Upgrade every deployment you maintain, each through its deployment repo's update steps, the backend and the webmail each time, and the domain canister when the upgrade notes say it changed. When the release changes `bridge/`, also copy the new bridge files into the domain's Caffeine app, keep its `relayCaller`, make any change to the app's actor that the upgrade notes ask for, check the copy, and deploy the app.
 
 ## What the release workflow does
 
@@ -36,8 +40,10 @@ A release is a zip that a deployment vendors: the backend wasm built reproducibl
 3. Packs `out/email-canister_vX.Y.Z.zip` (`make release-zip`), which fails if the staged files mention any name on the denylist.
 4. Checks that the release notes name the wasm sha256 and the webmail `dist` hash it built, and writes the description: the release notes, the commits since the previous tag, and the two hashes.
 5. Tags the commit and publishes the release.
+6. Announces a full release to the deployments: `scripts/announce-release.sh` puts its number, in a `version.txt`, on the branch `latest-release`, where each backend reads it once a day. Never delete that branch, and never change it by hand.
 
 ## If something goes wrong
 
 - A failed workflow publishes nothing. Fix the cause on a branch, merge, and start it again.
 - A published release with a defect is never replaced under the same tag. Mark it in its description, and publish a new patch version.
+- When the last step, the announcement, fails, the release is published but no deployment hears of it. Run `scripts/announce-release.sh vX.Y.Z` from a clone of this repository.

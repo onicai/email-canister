@@ -1,8 +1,10 @@
 # Upgrading a deployment
 
-This guide is for the administrator of a deployment set up with the [setup guide](setup-guide.md). It takes the deployment from the release it runs to a newer one. You may skip releases: every upgrade from one 1.x release to a later one keeps all mail, with no reinstall.
+This guide is for the administrator of a deployment set up with the [setup guide](setup-guide.md). It takes the deployment from the release it runs to a newer one. The webmail and the backend carry the same release number, and an upgrade always deploys both, so that they match. You may skip releases: every upgrade from one 1.x release to a later one keeps all mail, with no reinstall.
 
-An upgrade of the backend stops it for a few minutes. Mail sent to you meanwhile is not lost: the sender's mail server tries again later. The webmail does not work until the backend runs again. Many releases change only the webmail, and then nothing stops.
+An upgrade stops the backend for a few minutes. Mail sent to you meanwhile is not lost: the sender's mail server tries again later. The webmail does not work until the backend runs again.
+
+The webmail says when to use this guide. Its backend asks GitHub once a day for the newest release, and while the webmail or the backend is older, the foot of the navigation shows "Upgrade available" to everyone who reads mail there, with links for an administrator. It goes away once both are upgraded.
 
 Run every command in the deployment's folder, as the `icp` identity that controls the canisters. If that is not your default identity, add `--identity <name>` to each `icp` command but `icp build`. You need the tools of the setup guide's ["Before you start"](setup-guide.md#before-you-start).
 
@@ -15,13 +17,13 @@ Run every command in the deployment's folder, as the `icp` identity that control
   icp canister status email-canister --environment ic
   ```
 
-The two can come from different releases, as a release that leaves the backend unchanged is deployed as the webmail alone. The title of each [release](https://github.com/onicai/email-canister/releases) names its wasm's sha256, so a hash leads you to its release.
+The title of each [release](https://github.com/onicai/email-canister/releases) names its wasm's sha256, so a hash leads you to its release. Up to v1.2.4, releases that left the backend unchanged have the same one. If the two come from different releases, count from the older one below.
 
 ## 2. Read the upgrade notes
 
 Read "Upgrade notes" and "Known issues" of every release after the one you run, up to the one you upgrade to. They are on the [releases page](https://github.com/onicai/email-canister/releases), and in `docs/release-notes/` of each release's zip. They say:
 
-- which parts changed: the backend, the webmail, the bridge or the domain canister. When you skip releases, a part has changed if any of them changed it;
+- whether the bridge or the domain canister changed. When you skip releases, one has changed if any of them changed it;
 - anything to do before or after that release's upgrade, also when you skip it;
 - how to roll back.
 
@@ -54,9 +56,7 @@ The last command prints the sha256 that the release's title names. If it prints 
 
 ## 4. Upgrade the backend
 
-When the new pin is the module hash of step 1, the backend did not change: go on with step 5.
-
-Otherwise, run these commands, each only once the one before it succeeded:
+Run these commands, each only once the one before it succeeded:
 
 ```bash
 icp build email-canister --environment ic
@@ -82,7 +82,7 @@ If it is another, check the vendored wasm and the pin, and run the commands agai
 
 ## 5. Deploy the webmail
 
-Deploy it with every release, also when only the backend changed: it is the webmail that names the release you run. Use the options you set it up with, including `--brand` and each `--custom-domain` if you have them:
+Go on with this at once, as a webmail and a backend of different releases may not work together. Use the options you set it up with, including `--brand` and each `--custom-domain` if you have them:
 
 ```bash
 node vendor/email-canister/webmail/brand.mjs \
@@ -112,7 +112,7 @@ vendor/email-canister/scripts/check.sh --backend <backend id> --domain example.c
   --wasm-sha256 <the pin>
 ```
 
-It does not look at the webmail. Reload that in your browser, sign in, and see that the menu under your account names the new release. Then send a message to yourself from another mail account, and answer it.
+It does not look at the webmail. Reload that in your browser, sign in, and see that the menu under your account names the new release, and that "Upgrade available" is gone. Then send a message to yourself from another mail account, and answer it.
 
 Commit the deployment, so that the repository says what runs:
 
@@ -136,7 +136,7 @@ A deleted snapshot cannot be brought back.
 
 Read "Rolling back" in the upgrade notes first: it says which of these ways works for that release.
 
-**When only the webmail is wrong**, vendor the earlier release as in step 3 and deploy its webmail as in step 5. When the backend changed in this upgrade, leave its new pin in `icp.yaml`, and vendor the new release again before you next build the backend.
+**When only the webmail is wrong**, vendor the earlier release as in step 3 and deploy its webmail as in step 5. Leave the new pin of the backend in `icp.yaml`, and vendor the new release again before you next build the backend. This is for a short while, until a release with the fix: the two no longer match, and "Upgrade available" shows again.
 
 **When the backend is wrong**, restoring the snapshot takes it back to the moment before the upgrade. **That undoes everything since then, mail received included.** Stop the backend, restore, and start it again:
 
