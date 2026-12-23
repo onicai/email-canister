@@ -44,6 +44,6 @@ A release is a zip that a deployment vendors: the backend wasm built reproducibl
 
 ## If something goes wrong
 
-- A failed workflow publishes nothing. Fix the cause on a branch, merge, and start it again.
+- A workflow that fails before its last step publishes nothing. Fix the cause on a branch, merge, and start it again.
 - A published release with a defect is never replaced under the same tag. Mark it in its description, and publish a new patch version. Until that is out, stop asking deployments to upgrade to the bad one: run `scripts/announce-release.sh` from a clone of this repository with the tag of the last good release. Each backend reads it at its next daily check, so the notice goes away within about a day.
 - When the last step, the announcement, fails, the release is published but no deployment hears of it. Run `scripts/announce-release.sh vX.Y.Z` from a clone of this repository.
