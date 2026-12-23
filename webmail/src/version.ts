@@ -27,6 +27,6 @@ export function newerRelease(
   // Only a full release counts
   if (!latest || !newest || newest[3] !== Infinity) return null
   const parts = running.map((version) => partsOf(version ?? ''))
-  if (parts.includes(null)) return null
-  return parts.some((part) => part && isOlder(part, newest)) ? latest : null
+  if (!parts.every((part) => part !== null)) return null
+  return parts.some((part) => isOlder(part, newest)) ? latest : null
 }

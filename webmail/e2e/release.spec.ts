@@ -8,12 +8,15 @@ import {
   ADMIN,
   appBar,
   backend,
+  backInView,
   drawer,
   freshBackend,
   nav,
   openDrawer,
+  serveNewer,
   signedIn,
   signedInPhone,
+  updateBanner,
   USER_A,
 } from './support'
 
@@ -30,24 +33,22 @@ const publish = (version: string) =>
   backend('dev_release_set', `("${version}")`)
 
 test('a release is newer by its numbers, and only a full one counts', () => {
-  const newer = (running: (string | undefined)[], latest?: string) =>
-    newerRelease(running, latest)
-  expect(newer(['1.2.3', '1.2.3'], '1.3.0')).toBe('1.3.0')
-  expect(newer(['1.9.0', '1.9.0'], '1.10.0')).toBe('1.10.0')
-  expect(newer(['1.10.0', '1.10.0'], '1.9.0')).toBeNull()
-  expect(newer(['1.3.0', '1.3.0'], '1.3.0')).toBeNull()
+  expect(newerRelease(['1.2.3', '1.2.3'], '1.3.0')).toBe('1.3.0')
+  expect(newerRelease(['1.9.0', '1.9.0'], '1.10.0')).toBe('1.10.0')
+  expect(newerRelease(['1.10.0', '1.10.0'], '1.9.0')).toBeNull()
+  expect(newerRelease(['1.3.0', '1.3.0'], '1.3.0')).toBeNull()
   // Either part behind is an upgrade not finished
-  expect(newer(['1.3.0', '1.2.3'], '1.3.0')).toBe('1.3.0')
-  expect(newer(['1.2.3', '1.3.0'], '1.3.0')).toBe('1.3.0')
+  expect(newerRelease(['1.3.0', '1.2.3'], '1.3.0')).toBe('1.3.0')
+  expect(newerRelease(['1.2.3', '1.3.0'], '1.3.0')).toBe('1.3.0')
   // A candidate comes before its release, in npm's writing and the backend's
-  expect(newer(['1.3.0-rc2', '1.3.0rc2'], '1.3.0')).toBe('1.3.0')
-  expect(newer(['1.3.0-rc2', '1.3.0rc2'], '1.2.9')).toBeNull()
-  expect(newer(['1.2.3', '1.2.3'], '1.3.0rc1')).toBeNull()
+  expect(newerRelease(['1.3.0-rc2', '1.3.0rc2'], '1.3.0')).toBe('1.3.0')
+  expect(newerRelease(['1.3.0-rc2', '1.3.0rc2'], '1.2.9')).toBeNull()
+  expect(newerRelease(['1.2.3', '1.2.3'], '1.3.0rc1')).toBeNull()
   // The dev server, an earlier backend, and what is no version
-  expect(newer(['1.2.3-dev', '1.2.3'], '1.3.0')).toBeNull()
-  expect(newer(['1.2.3', undefined], '1.3.0')).toBeNull()
+  expect(newerRelease(['1.2.3-dev', '1.2.3'], '1.3.0')).toBeNull()
+  expect(newerRelease(['1.2.3', undefined], '1.3.0')).toBeNull()
   for (const text of [undefined, '', '1.3', 'v1.3.0', '1.3.0/../x', '1.3.0 '])
-    expect(newer(['1.2.3', '1.2.3'], text)).toBeNull()
+    expect(newerRelease(['1.2.3', '1.2.3'], text)).toBeNull()
 })
 
 test('a member is asked to tell their administrator, and an admin gets the links', async ({
@@ -92,25 +93,9 @@ test('a page older than the webmail on the server asks for a reload, not an upgr
   publish(NEWEST)
   const { context, page } = await signedIn(browser, USER_A)
   await expect(notice(page)).toBeVisible()
-  // The server's page names another script, as after an upgrade
-  await page.route(
-    (url) => url.pathname === '/',
-    async (route) => {
-      if (route.request().resourceType() !== 'fetch') return route.fallback()
-      const response = await route.fetch()
-      const body = (await response.text()).replace(
-        /\/assets\/index-[^"]+\.js/,
-        '/assets/index-newer.js'
-      )
-      await route.fulfill({ response, body })
-    }
-  )
-  await page.evaluate(() =>
-    document.dispatchEvent(new Event('visibilitychange'))
-  )
-  await expect(
-    page.getByRole('status').filter({ hasText: 'newer version' })
-  ).toBeVisible()
+  await serveNewer(page)
+  await backInView(page)
+  await expect(updateBanner(page)).toBeVisible()
   await expect(notice(page)).toHaveCount(0)
   await context.close()
 })

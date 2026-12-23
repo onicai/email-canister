@@ -483,6 +483,6 @@ service : () -> {
     // accepts the call, with an argument of the blob's size
     "dev_inspect" : (principal, vec text, blob) -> (record { refusals : vec text; instructions : nat64 }) query;
     "dev_seed_registry" : (principal, nat64) -> (); // disabled mailboxes without a file, the principal a member of each
-    "dev_release_fetch" : (text) -> (text); // url, "" for the canister's own; the version there, "" for none
+    "dev_release_fetch" : (text) -> (text); // the version at the url, "" for none
     "dev_release_set" : (text) -> (); // the newest release known, "" for none
 }

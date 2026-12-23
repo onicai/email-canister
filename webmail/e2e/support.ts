@@ -16,6 +16,8 @@ import {
   type Locator,
   type Page,
   type Request,
+  type Response,
+  type Route,
 } from '@playwright/test'
 import { Cbor } from '@icp-sdk/core/agent'
 import { type Backend } from '../src/api'
@@ -736,3 +738,37 @@ export function png(
     chunk('IEND', Buffer.alloc(0)),
   ])
 }
+
+// The banner for a newer webmail on the server (src/Update.tsx), and what its
+// check reads: the server's page
+export const updateBanner = (page: Page) =>
+  page.getByRole('status').filter({ hasText: 'newer version' })
+export const asksForNewer = (r: Response) =>
+  new URL(r.url()).pathname === '/' && r.request().resourceType() === 'fetch'
+
+// The page comes back into view, where it asks
+export async function backInView(page: Page): Promise<void> {
+  const asked = page.waitForResponse(asksForNewer)
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange'))
+  )
+  await asked
+}
+
+// The server's page names another script, as after a deploy
+export async function newerPage(route: Route): Promise<void> {
+  const response = await route.fetch()
+  const body = (await response.text()).replace(
+    /\/assets\/index-[^"]+\.js/,
+    '/assets/index-newer.js'
+  )
+  await route.fulfill({ response, body })
+}
+export const serveNewer = (page: Page) =>
+  page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.request().resourceType() === 'fetch'
+        ? newerPage(route)
+        : route.fallback()
+  )

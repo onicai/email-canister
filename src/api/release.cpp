@@ -11,19 +11,8 @@
 
 namespace {
 
-// version.txt of the newest full release: the release workflow puts it on
-// this branch once the release is published (scripts/announce-release.sh).
-// This host answers over IPv6, and the file alone, not GitHub's API, which
-// allows an address 60 requests an hour, shared by a node's canisters.
-const char *const k_url =
-    "https://raw.githubusercontent.com/onicai/email-canister/"
-    "latest-release/version.txt";
 // Of a response, its headers included
 const uint64_t k_max_bytes = 4096;
-#ifndef EMAIL_CANISTER_TEST_HOOKS
-const uint64_t k_first_ns = 60'000'000'000;
-const uint64_t k_every_ns = 86'400'000'000'000;
-#endif
 
 std::string g_latest; // empty until known
 
@@ -53,11 +42,22 @@ IC_Task<std::string> fetch(std::string url) {
   request.pricing_version = 2;
   IC_CallResult<IC_HttpOutcallResponse> result =
       co_await IC_Management::http_request(std::move(request));
+  // release_transform has checked it
   if (!result || result->status != 200) co_return "";
-  co_return version_in(std::string(result->body.begin(), result->body.end()));
+  co_return std::string(result->body.begin(), result->body.end());
 }
 
 #ifndef EMAIL_CANISTER_TEST_HOOKS
+// version.txt of the newest full release: the release workflow puts it on
+// this branch once the release is published (scripts/announce-release.sh).
+// This host answers over IPv6, and the file alone, not GitHub's API, which
+// allows an address 60 requests an hour, shared by a node's canisters.
+const char *const k_url =
+    "https://raw.githubusercontent.com/onicai/email-canister/"
+    "latest-release/version.txt";
+const uint64_t k_first_ns = 60'000'000'000;
+const uint64_t k_every_ns = 86'400'000'000'000;
+
 IC_Async check() {
   const std::string found = co_await fetch(k_url);
   if (!found.empty()) g_latest = found;
@@ -106,13 +106,13 @@ IC_Async dev_release_fetch_async() {
   require_controller(ic_api);
   std::string url;
   ic_api.from_wire(CandidTypeText{&url});
-  const std::string found = co_await fetch(url.empty() ? k_url : url);
+  const std::string found = co_await fetch(std::move(url));
   ic_api.to_wire(CandidTypeText{found});
 }
 } // namespace
 
-// The version at the url, or at the canister's own when it is empty, fetched
-// as the daily check does; "" when there is none
+// The version at the url, fetched as the daily check does; "" when there is
+// none
 void dev_release_fetch() { dev_release_fetch_async(); }
 
 // Sets the newest release known, or none for ""

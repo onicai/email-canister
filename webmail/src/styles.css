@@ -215,7 +215,8 @@ nav.navigation {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  margin: 0;
+  /* What follows is at the rail's foot */
+  margin: 0 0 auto;
   padding: 12px 0;
   list-style: none;
 }
@@ -466,12 +467,8 @@ nav.navigation {
 }
 .rail .release-notice {
   justify-content: center;
-  margin-top: auto;
   padding: 8px 0 0;
   border-top: 0;
-}
-.rail .release-notice + .navigation-foot {
-  margin-top: 0;
 }
 /* On ☰ at phone width, whose drawer holds the notice */
 .menu-button {
@@ -556,7 +553,6 @@ nav.navigation {
 .rail .navigation-foot {
   display: flex;
   justify-content: center;
-  margin-top: auto;
   padding: 8px 0 12px;
 }
 .rail .account summary {

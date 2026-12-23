@@ -33,13 +33,12 @@ from .support import (
     DOMAIN,
     OK,
     add_mailbox,
-    blob_of,
     call,
-    candid_blob,
     candid_text,
     icp,
     mail,
     raw_request,
+    transformed,
     wait_until_drained,
 )
 from .test_calendar import uids_in
@@ -367,19 +366,6 @@ def test__a_key_is_fetched_only_for_an_answer_that_would_count() -> None:
     assert not accepted()
 
 
-def transformed(status: int, body: bytes) -> Tuple[int, str]:
-    output = call(
-        "dkim_transform",
-        f"(record {{ response = record {{ status = {status} : nat; "
-        'headers = vec { record { name = "Date"; value = "now" } }; '
-        f'body = blob "{candid_blob(body)}" }}; context = blob "" }})',
-    )
-    assert "headers = vec {}" in output
-    match = re.search(r"status = (\d+)", output.replace("_", ""))
-    assert match
-    return int(match.group(1)), blob_of(output, "body").decode()
-
-
 def doh_response(
     records: List[str], rcode: dns.rcode.Rcode = dns.rcode.NOERROR
 ) -> bytes:
@@ -412,36 +398,55 @@ def test__the_transform_keeps_what_every_node_agrees_on() -> None:
     # Key records, each one's strings joined (RFC 6376 3.6.2.2), sorted, one to
     # a line; other text left out
     assert transformed(
-        200, doh_response([f'"v=DKIM1; " {txt("p=" + KEY)}', '"another record"'])
+        "dkim_transform",
+        200,
+        doh_response([f'"v=DKIM1; " {txt("p=" + KEY)}', '"another record"']),
     ) == (200, f"v=DKIM1; p={KEY}")
     records = [f"v=DKIM1; n=b; p={KEY}", "a; b", f"k=rsa; n=a; p={KEY}"]
-    assert transformed(200, doh_response([txt(r) for r in records])) == (
+    assert transformed(
+        "dkim_transform", 200, doh_response([txt(r) for r in records])
+    ) == (
         200,
         f"k=rsa; n=a; p={KEY}\nv=DKIM1; n=b; p={KEY}",
     )
-    assert transformed(200, doh_response(['"v=spf1 -all"', '"another record"'])) == (
+    assert transformed(
+        "dkim_transform", 200, doh_response(['"v=spf1 -all"', '"another record"'])
+    ) == (
         404,
         "",
     )
     # A few at most, of the keys key_of takes only
     many = [txt(f"n={c}; p={KEY}") for c in "EDCBA"]
-    assert transformed(200, doh_response(many)) == (
+    assert transformed("dkim_transform", 200, doh_response(many)) == (
         200,
         "\n".join(f"n={c}; p={KEY}" for c in "ABCD"),
     )
     others = [txt(f"k=ed25519; n={c}; p={KEY}") for c in "ABCD"] + ['"v=DKIM1; p="']
-    assert transformed(200, doh_response(others + [txt(f"v=DKIM1; p={KEY}")])) == (
+    assert transformed(
+        "dkim_transform", 200, doh_response(others + [txt(f"v=DKIM1; p={KEY}")])
+    ) == (
         200,
         f"v=DKIM1; p={KEY}",
     )
-    assert transformed(200, doh_response([], dns.rcode.NXDOMAIN)) == (404, "")
-    assert transformed(200, doh_response([])) == (404, "")
-    assert transformed(200, doh_response([], dns.rcode.SERVFAIL)) == (502, "")
-    assert transformed(500, doh_response(['"v=DKIM1; p=QUJD"'])) == (502, "")
-    assert transformed(200, doh_response(['"v=DKIM1; p=QUJD"'])[:-3]) == (502, "")
+    assert transformed("dkim_transform", 200, doh_response([], dns.rcode.NXDOMAIN)) == (
+        404,
+        "",
+    )
+    assert transformed("dkim_transform", 200, doh_response([])) == (404, "")
+    assert transformed("dkim_transform", 200, doh_response([], dns.rcode.SERVFAIL)) == (
+        502,
+        "",
+    )
+    assert transformed("dkim_transform", 500, doh_response(['"v=DKIM1; p=QUJD"'])) == (
+        502,
+        "",
+    )
+    assert transformed(
+        "dkim_transform", 200, doh_response(['"v=DKIM1; p=QUJD"'])[:-3]
+    ) == (502, "")
     truncated = dns.message.from_wire(doh_response(['"x"']))
     truncated.flags |= dns.flags.TC
-    assert transformed(200, truncated.to_wire()) == (502, "")
+    assert transformed("dkim_transform", 200, truncated.to_wire()) == (502, "")
 
 
 @pytest.mark.parametrize(
@@ -500,7 +505,7 @@ def test__a_key_record_is_read_as_rfc_6376_writes_it(record: str, kept: bool) ->
         p_even=public_key((1 << 2047) + 2, 65537),
     )
     answer = (200, text.replace("\r", " ").replace("\n", " ")) if kept else (404, "")
-    assert transformed(200, doh_response([txt(text)])) == answer
+    assert transformed("dkim_transform", 200, doh_response([txt(text)])) == answer
 
 
 @pytest.mark.parametrize(
