@@ -9,9 +9,9 @@ gains a calendar, and a member can set a background, a theme, swipe
 actions and meeting rooms.
 
 From v1.0.0, for as long as 1.x lasts, and from the last final release with a
-backend of its own, v1.2.0: an upgrade within 1.x keeps all mail, also when it
+backend of its own, v1.2.4: an upgrade within 1.x keeps all mail, also when it
 skips releases, and its Candid interface breaks no caller, as icp checks. The
-mailbox files are at this build's schema, 11, already, and so is v1.2.0's
+mailbox files are at this build's schema, 11, already, and so is v1.2.4's
 control.db, at version 9: whoever was given the admin role there keeps it.
 v1.0.0's goes from version 8 to 9, which adds that role: the controllers are
 admins as before, nobody else is, and it can be given. v1.0.0 cannot take that
@@ -107,8 +107,8 @@ FIRST_PRODUCTION_RELEASE = (
 # The last final release with a backend of its own, moved to each such
 # release once it is published
 LAST_RELEASE = (
-    "v1.2.0",
-    "15089cd4c872a593a82d96d4a1576c87d3f8b68cadf599c66c9f648fdf3f2556",
+    "v1.2.4",
+    "25a9fd13dbc8ee719621176161cdd63c9295924047999b02a464f83e174b5165",
 )
 REPO = "onicai/email-canister"
 
