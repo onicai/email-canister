@@ -1,7 +1,8 @@
 // The inspection of an update call from outside, before the canister accepts
 // it. The IC runs it on one node, and neither for a query nor for a call from
 // another canister, so it stands in for no check: every method keeps its own.
-// It refuses only whom the method itself refuses, and in the same words.
+// It refuses the callers that the method refuses, with the message most of
+// them give, and an argument too large for a method that anyone may call.
 //
 // A query method can be sent as an update call too, so those have a rule here
 // as well.
@@ -52,6 +53,11 @@ std::string refusal(IC_API &ic_api, CandidTypePrincipal principal,
   if (one_of(k_internal, method))
     return "only this canister can call this method";
 
+#ifdef EMAIL_CANISTER_TEST_HOOKS
+  // Some are called as a member, and each checks its own caller
+  if (method.starts_with("dev_")) return "";
+#endif
+
   const std::string caller = principal.get_text();
   if (method == "smtp_request" || method == "smtp_request_validate")
     return caller == k_gateway ? "" : "unauthorized";
@@ -59,7 +65,8 @@ std::string refusal(IC_API &ic_api, CandidTypePrincipal principal,
     return store::has_admin_role(caller) ? "" : k_admins_only;
   if (method.starts_with("mail_"))
     return store::is_member(caller) ? "" : k_no_mailbox;
-  // admin_set_bridge, the test build's methods, and any without a rule above
+  // admin_set_bridge, dkim_transform, which only the management canister calls,
+  // and any method without a rule above
   return k_controllers_only;
 }
 

@@ -81,8 +81,8 @@ RULES = {
     "dkim_transform": CONTROLLERS,
     **{method: "" for method in OPEN},
 }
-# In no .did, or in the test build's alone
-UNLISTED = ["__icpp_yield", "dev_pause", "no_such_method"]
+# In no .did
+UNLISTED = ["__icpp_yield", "no_such_method"]
 
 LARGE = 1_900_000
 # The IC's limit for an inspection
@@ -210,7 +210,7 @@ def test__a_refused_call_is_not_accepted(identity: str) -> None:
             ("http_request_update", feed_request(LARGE), "too large"),
         ):
             assert why in as_update(method, argument, caller), method
-    # Accepted, any one of them costs the canister far more than this
+    # Only a call it accepts costs the canister cycles
     accepted_none = before - balance(identity) < 200_000_000
     assert accepted_none, "the canister took a call that it refuses"
 
