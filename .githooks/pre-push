@@ -19,6 +19,8 @@ trap 'rm -f "$changed" "$pushed"' EXIT
 # names no local branch; tags and deletions are skipped
 while read -r _ local_sha remote_ref remote_sha; do
   case $remote_ref in refs/heads/*) ;; *) continue ;; esac
+  # scripts/announce-release.sh's branch: one file, no history shared with main
+  [ "$remote_ref" != refs/heads/latest-release ] || continue
   case $local_sha in *[!0]*) ;; *) continue ;; esac
   if case $remote_sha in *[!0]*) true ;; *) false ;; esac &&
     git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then

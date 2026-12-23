@@ -82,6 +82,14 @@ def test__a_tag_and_a_deletion_are_not_linted(repo: Path) -> None:
     assert "black" not in push(repo, "(delete)", "refs/heads/topic", ZERO)
 
 
+def test__the_announcement_of_a_release_is_let_through(repo: Path) -> None:
+    # Its commit has no parent, so nothing to compare with main
+    tree = git(repo, "rev-parse", "HEAD^{tree}")
+    alone = git(repo, "commit-tree", tree, "-m", "The latest release is v1.3.0")
+    out = push(repo, alone, "refs/heads/latest-release", alone)
+    assert "black" not in out
+
+
 @pytest.mark.parametrize("named", [True, False], ids=["named", "not named"])
 def test__a_tool_at_another_version_names_the_python_and_the_environment(
     repo: Path, named: bool

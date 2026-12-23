@@ -59,7 +59,7 @@ import {
   type Toast,
   type ToastAction,
 } from './Toast'
-import { reload, setUnsaved, VERSION } from './Update'
+import { reload, setUnsaved, useNewerDeployed, VERSION } from './Update'
 import { newerRelease } from './version'
 
 // The calendar and its libraries load only when it is opened. When they
@@ -488,6 +488,7 @@ export function App() {
     toggled.current = true
     setFolded(!folded)
   }
+  const stale = useNewerDeployed()
   const [toast, setToast] = useState<ShownToast | null>(null)
   const toastIds = useRef(0)
   // Under the pointer or holding the focus, the note stays until let go
@@ -838,11 +839,12 @@ export function App() {
       onSignOut={signOut}
     />
   )
-  // The release to upgrade to, when the webmail or the backend runs an older one
-  const newer = newerRelease(
-    [VERSION, me.backend_version[0]],
-    me.latest_release[0]
-  )
+  // The release to upgrade to, when the webmail or the backend runs an older
+  // one. Not while the server has a newer webmail than this page, which then
+  // needs a reload, not an upgrade
+  const newer = stale
+    ? null
+    : newerRelease([VERSION, me.backend_version[0]], me.latest_release[0])
   // The foot of the navigation, in each of its forms
   const foot = (
     <>

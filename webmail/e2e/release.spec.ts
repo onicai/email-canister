@@ -86,6 +86,35 @@ test('there is no notice without a newer release', async ({ browser }) => {
   await context.close()
 })
 
+test('a page older than the webmail on the server asks for a reload, not an upgrade', async ({
+  browser,
+}) => {
+  publish(NEWEST)
+  const { context, page } = await signedIn(browser, USER_A)
+  await expect(notice(page)).toBeVisible()
+  // The server's page names another script, as after an upgrade
+  await page.route(
+    (url) => url.pathname === '/',
+    async (route) => {
+      if (route.request().resourceType() !== 'fetch') return route.fallback()
+      const response = await route.fetch()
+      const body = (await response.text()).replace(
+        /\/assets\/index-[^"]+\.js/,
+        '/assets/index-newer.js'
+      )
+      await route.fulfill({ response, body })
+    }
+  )
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange'))
+  )
+  await expect(
+    page.getByRole('status').filter({ hasText: 'newer version' })
+  ).toBeVisible()
+  await expect(notice(page)).toHaveCount(0)
+  await context.close()
+})
+
 test('the folded navigation shows an icon, which opens it on the notice', async ({
   browser,
 }) => {
