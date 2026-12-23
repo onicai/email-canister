@@ -133,16 +133,19 @@ static size_t tag_name_length(const char *html, size_t i, size_t length) {
   return i - start;
 }
 
-// Whether the content of this element is none of what a reader sees
-static int is_unseen(const char *name, size_t length) {
-  static const char *const unseen[] = {
-      "script", "style", "title", "noscript", "iframe", "noembed", "noframes"};
-  for (size_t i = 0; i < sizeof unseen / sizeof unseen[0]; i++) {
-    if (strlen(unseen[i]) == length &&
-        strncasecmp(name, unseen[i], length) == 0)
-      return 1;
-  }
-  return 0;
+static int is_named(const char *name, size_t length, const char *word) {
+  return strlen(word) == length && strncasecmp(name, word, length) == 0;
+}
+
+// Whether the content of this element is text that a reader does not see
+static int is_unseen(const char *name, size_t length, int in_drawing) {
+  // A drawing's title is an element like any other: it may be "<title/>", or
+  // end with the drawing, so the mail after it is not its content
+  return is_named(name, length, "script") || is_named(name, length, "style") ||
+         (is_named(name, length, "title") && !in_drawing) ||
+         is_named(name, length, "iframe") ||
+         is_named(name, length, "noembed") ||
+         is_named(name, length, "noframes");
 }
 
 // Where the end tag of the element `name` ends, from `i` on. Its content is
@@ -165,6 +168,7 @@ static size_t after_element(const char *html, size_t i, size_t length,
 // standard, 13.2.5), but for a script in a comment in a script, which ends the
 // outer one. Each byte is read a fixed number of times, whatever the mail holds
 static void strip_html(Text *out, const char *html, size_t length) {
+  int in_drawing = 0;
   size_t i = 0;
   while (i < length) {
     const size_t start = i;
@@ -185,11 +189,8 @@ static void strip_html(Text *out, const char *html, size_t length) {
     if (name < length && is_letter(html[name])) {
       const size_t name_length = tag_name_length(html, name, length);
       i = after_tag(html, name + name_length, length);
-      // A drawing may have "<title/>", which is empty there. Elsewhere a browser
-      // takes the rest of the mail as its content, which would lose it here
-      const int empty = html[i - 2] == '/' && name_length == 5 &&
-                        strncasecmp(html + name, "title", 5) == 0;
-      if (next != '/' && !empty && is_unseen(html + name, name_length))
+      if (is_named(html + name, name_length, "svg")) in_drawing = next != '/';
+      if (next != '/' && is_unseen(html + name, name_length, in_drawing))
         i = after_element(html, i, length, html + name, name_length);
       text_append(out, " ", 1);
     } else if (next == '/' && name < length) {

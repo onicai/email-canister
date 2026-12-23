@@ -222,7 +222,7 @@ void test_mime() {
                  "Ann <>");
   }
   {
-    // Each as a browser shows it
+    // Each as a browser shows it, but for the title of a drawing
     const std::string bare = "<style>p > a { color: red }";
     const std::pair<std::string, std::string> shown[] = {
         // Comments
@@ -258,13 +258,17 @@ void test_mime() {
         {bare + "<!-- </style>a", "a"},
         {bare + "</style a=\">\">a", "a"},
         {"<script>if (a > b) '<!--'</script>a", "a"},
-        {"<noscript>x</noscript><iframe>y</iframe><noembed>z</noembed>"
+        {"<iframe>y</iframe><noembed>z</noembed>"
          "<noframes>w</noframes>a",
          "a"},
         {"a" + bare, "a"},
         {"a" + bare + "</style", "a"},
         {"<style type=\"text/css\"/>p {}</style>a", "a"},
+        {"<noscript><p>a</p></noscript>", "a"},
+        // A drawing's title does not take the mail after it
         {"<svg><title/><path d=\"M0 0\"/></svg>a", "a"},
+        {"<svg><title>x</svg>a", "x a"},
+        {"<svg></svg><title>x</title>a", "a"},
         {"<styled>a</styled><titles>b</titles>", "a b"},
         // No tags
         {"1 < 2 and 3 > 2 <3 <> </>.", "1 < 2 and 3 > 2 <3 <> ."},
