@@ -436,7 +436,8 @@ service : () -> {
     // The calendar feeds, GET or HEAD /cal/<token>.ics. http_request answers an
     // unknown path or address with 404 and another method with 405, and otherwise
     // upgrades: http_request_update then serves the feed, or 503 while the
-    // mailbox is busy. Both answer 404 for an unknown address.
+    // mailbox is busy. Sent for an unknown address, http_request_update is
+    // refused before it is accepted, and answers 404 to a controller.
     "http_request" : (HttpRequest) -> (HttpResponse) query;
     "http_request_update" : (HttpUpdateRequest) -> (HttpResponse);
 
