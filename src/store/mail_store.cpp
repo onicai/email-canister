@@ -104,23 +104,58 @@ std::string fts_query(const std::string &query) {
   return out;
 }
 
-// The first characters of the text with whitespace collapsed
+// Unicode's White_Space, no-break and fixed-width spaces included
+bool is_space(char32_t c) {
+  return (c >= 0x09 && c <= 0x0D) || c == ' ' || c == 0x85 || c == 0xA0 ||
+         c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 ||
+         c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+// Shows nothing, and says only where a line may or may not break: a soft
+// hyphen, a zero-width space, a word joiner and a zero-width no-break space
+bool is_break_hint(char32_t c) {
+  return c == 0xAD || c == 0x200B || c == 0x2060 || c == 0xFEFF;
+}
+
+// Shows nothing itself, but changes how the characters beside it are shown: the
+// grapheme joiner, the zero-width non-joiner and joiner, as in an emoji of
+// several, and the left-to-right and right-to-left marks
+bool is_shaper(char32_t c) {
+  return c == 0x34F || (c >= 0x200C && c <= 0x200F);
+}
+
+// The first characters of the text, which is valid UTF-8, on one line: white
+// space collapsed, and without the invisible characters that senders pad the
+// line with. A shaper stays right after a character it can change, and is
+// padding after a space, another shaper or nothing
 std::string make_preview(const char *text) {
   std::string out;
   size_t chars = 0;
   bool space = false;
-  for (const char *p = text; *p != '\0'; ++p) {
-    const auto c = static_cast<unsigned char>(*p);
-    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+  bool shapes = false; // whether a shaper here would change something
+  while (*text != '\0') {
+    const char *start = text;
+    const auto lead = static_cast<unsigned char>(*text++);
+    char32_t c = lead;
+    for (; (*text & 0xC0) == 0x80; ++text)
+      c = c << 6 | (*text & 0x3F);
+    // Of two bytes or more, less the bits that give the length: 11, 16 or 21
+    // are the character's
+    const auto size = static_cast<size_t>(text - start);
+    if (size > 1) c &= (1U << (size * 5 + 1)) - 1;
+    if (is_space(c)) {
       space = !out.empty();
+      shapes = false;
       continue;
     }
-    const bool starts_char = (c & 0xC0) != 0x80;
-    if (starts_char && chars == k_preview_chars) break;
+    const bool shaper = is_shaper(c);
+    if (is_break_hint(c) || (shaper && !shapes)) continue;
+    if (chars == k_preview_chars) break;
     if (space) out.push_back(' ');
     space = false;
-    out.push_back(*p);
-    if (starts_char) ++chars;
+    out.append(start, text);
+    ++chars;
+    shapes = !shaper;
   }
   return out;
 }

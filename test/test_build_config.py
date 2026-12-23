@@ -6,6 +6,7 @@ $ pytest test/test_build_config.py
 
 import json
 import re
+import runpy
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -81,7 +82,16 @@ def test__the_relay_stub_matches_the_bridge() -> None:
 def test__no_vendored_code_is_compiled_into_the_canister() -> None:
     for name in ("icpp.toml", "icpp-test.toml"):
         paths = tomllib.loads((ROOT / name).read_text())["build-wasm"]["c_paths"]
-        assert paths == ["src/ingest/mime_extract.c"]
+        assert paths == [
+            "src/ingest/html_reference.c",
+            "src/ingest/mime_extract.c",
+        ]
+
+
+def test__the_html_names_are_the_generated_ones() -> None:
+    generator = runpy.run_path(str(ROOT / "tools/gen_html_names.py"))
+    names = (ROOT / generator["OUTPUT"]).read_text()
+    assert names == generator["source"]()
 
 
 def test__the_release_build_uses_the_toolchain_the_tests_use() -> None:

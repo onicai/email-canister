@@ -278,8 +278,47 @@ void test_mime() {
         {"1 < 2 and 3 > 2 <3 <> </>.", "1 < 2 and 3 > 2 <3 <> ."},
         {"a <", "a <"},
         {"a </", "a </"},
+        // Character references, decoded once and after the tags
+        {"R&amp;D &lt;b&gt; &quot;x&apos;", "R&D <b> \"x'"},
+        {"&amp;nbsp; &amp;#8217;", "&nbsp; &#8217;"},
+        {"&am<!-- -->p;<b title=\"&gt;\">&l</b>t;", "&amp; &l t;"},
+        {"&AElig;&zwnj;&CounterClockwiseContourIntegral;",
+         "\u00C6\u200C\u2233"},
+        {"&NotEqualTilde;", "\u2242\u0338"}, // two characters
+        // Without a ';', where the standard lets it
+        {"&copy 5 &ampnbsp; &notit; &notin; &noti", "© 5 &nbsp; ¬it; ∉ ¬i"},
+        // No references: an empty text stands for the HTML as it is
+        {"R&D & && &; &# &#; &#x; &#xg &nosuch; &hellip &a", ""},
+        {"a &amp", "a &"},
+        {"a &", "a &"},
+        {"a &#", "a &#"},
+        {"a &#x", "a &#x"},
+        // Numbers
+        {"&#8217;&#x2019;&#X2019;&#39;&#8217 &#x1F600;", "’’’'’ 😀"},
+        {"&#0;&#x0;&#xD800;&#xDFFF;&#x110000;&#99999999999999999999;",
+         "\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD"},
+        {"&#4294967361;", "\uFFFD"}, // 'A' in 32 bits
+        {"&#" + std::string(5000, '0') + "65;", "A"},
+        {"&#128;&#146;&#x9f;&#129;&#160;.", "€’Ÿ\u0081\u00A0."},
+        {"&#x10FFFF;", "\U0010FFFF"},
+        // A soft hyphen is not part of the word it can break
+        {"wo&shy;rd wo\u00ADrd&#173;", "word word"},
     };
     for (const auto &[html, text] : shown)
-      expect_equal("a reader's text of " + html, html_text(html), text);
+      expect_equal("a reader's text of " + html, html_text(html),
+                   text.empty() ? html : text);
+  }
+  {
+    // The limit on the text counts what is decoded, and cuts no character
+    const std::string test = "a long text of references";
+    const size_t limit = 256 * 1024;
+    std::string html = "a";
+    for (size_t i = 0; i < limit; ++i)
+      html += "&eacute;";
+    std::string text = html_text(html);
+    check(test, text.size() == limit - 1, "it is not cut where it is full");
+    expect_equal(test, text.substr(text.size() - 2), "é");
+    text = html_text(std::string(4 * limit, '&'));
+    check(test, text == std::string(limit, '&'), "a bare & is not kept");
   }
 }

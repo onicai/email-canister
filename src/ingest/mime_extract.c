@@ -6,6 +6,7 @@
 
 #include "charconv.h"
 #include "clist.h"
+#include "html_reference.h"
 #include "mailimf.h"
 #include "mailmime.h"
 #include "mailmime_content.h"
@@ -54,11 +55,18 @@ static size_t whole_characters(const char *data, size_t length) {
   return start + size <= length ? start + size : start;
 }
 
-// Ends the text with a NUL
+// Ends the text with a NUL. Its soft hyphens go: a reader sees the word whole,
+// and the search index would split it at each
 static char *text_finish(Text *text) {
   if (text->data == NULL) return NULL;
   if (text->truncated)
     text->length = whole_characters(text->data, text->length);
+  size_t kept = 0;
+  for (size_t i = 0; i < text->length; i++) {
+    if (i + 1 < text->length && memcmp(text->data + i, "\xC2\xAD", 2) == 0) i++;
+    else text->data[kept++] = text->data[i];
+  }
+  text->length = kept;
   text->data[text->length] = '\0';
   return text->data;
 }
@@ -161,6 +169,28 @@ static size_t after_element(const char *html, size_t i, size_t length,
   return length;
 }
 
+// Appends the text between two tags, its character references decoded, once.
+// Each step appends something, so that it ends soon after the text is full
+static void append_decoded(Text *out, const char *html, size_t length) {
+  size_t i = 0;
+  while (i < length && !out->truncated) {
+    const size_t start = i;
+    while (i < length && html[i] != '&')
+      i++;
+    text_append(out, html + start, i - start);
+    if (i == length) return;
+    char decoded[HTML_REFERENCE_SIZE];
+    const size_t reference = html_reference(html + i, length - i, decoded);
+    if (reference > 0) {
+      text_append(out, decoded, strlen(decoded));
+      i += reference;
+    } else {
+      text_append(out, "&", 1); // as in "R&D"
+      i++;
+    }
+  }
+}
+
 // Keeps what a reader sees: no tags, no comments, no title and no content of
 // the elements in is_unseen. What is a tag and where it ends is as in a browser
 // (the HTML standard, 13.2.5), but for a script in a comment in a script, which
@@ -172,7 +202,7 @@ static void strip_html(Text *out, const char *html, size_t length) {
     const size_t start = i;
     while (i < length && html[i] != '<')
       i++;
-    text_append(out, html + start, i - start);
+    append_decoded(out, html + start, i - start);
     if (i == length) return;
     const char next = i + 1 < length ? html[i + 1] : '\0';
     if (next == '!' || next == '?') {
