@@ -363,6 +363,14 @@ bool member_mailbox(const std::string &principal, const std::string &local,
   return true;
 }
 
+bool is_member(const std::string &principal) {
+  db::Stmt select(db::control(),
+                  "SELECT 1 FROM members JOIN mailboxes ON id = mailbox_id "
+                  "WHERE principal = ? AND vacant = 0 AND disabled = 0 "
+                  "LIMIT 1");
+  return select && select.text(1, principal).row();
+}
+
 std::vector<Entry> member_mailboxes(const std::string &principal) {
   std::vector<Entry> entries;
   db::Stmt select(db::control(), MEMBER_MAILBOXES " ORDER BY local");

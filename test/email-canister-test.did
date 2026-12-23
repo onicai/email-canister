@@ -471,4 +471,8 @@ service : () -> {
     "dev_dkim_key" : (text, text, opt text) -> (); // domain, selector, the key record or none
     "dev_dkim_cached" : (text, text) -> (opt text) query; // domain, selector
     "dev_dkim_budget" : (opt nat64) -> (nat64); // fetches allowed an hour, when given; replies those counted this hour
+    // What the inspection tells the principal for each method, "" when it
+    // accepts the call, with an argument of the blob's size
+    "dev_inspect" : (principal, vec text, blob) -> (record { refusals : vec text; instructions : nat64 }) query;
+    "dev_seed_registry" : (principal, nat64) -> (); // disabled mailboxes without a file, the principal a member of each
 }

@@ -27,9 +27,11 @@ METHOD_TYPES = ("canister_query ", "canister_update ", "canister_composite_query
 # The async runtime's own method, which no .did names
 RUNTIME_METHODS = {"__icpp_yield"}
 # Without canister_pre_upgrade, the guard that refuses an upgrade while calls
-# are in flight no longer runs
+# are in flight no longer runs, and without canister_inspect_message no update
+# call is checked before it is accepted
 SYSTEM_FUNCTIONS = {
     "canister_init",
+    "canister_inspect_message",
     "canister_post_upgrade",
     "canister_pre_upgrade",
     "canister_global_timer",
@@ -38,7 +40,6 @@ SYSTEM_FUNCTIONS = {
 # reserves
 KNOWN_SYSTEM_FUNCTIONS = SYSTEM_FUNCTIONS | {
     "canister_heartbeat",
-    "canister_inspect_message",
     "canister_on_low_wasm_memory",
 }
 

@@ -2,6 +2,7 @@
 // Each spec file runs on a backend of its own (freshBackend in support.ts).
 
 import { expect, type Locator, type Page, test } from '@playwright/test'
+import { errorText } from '../src/api'
 import { asUser } from './as_user'
 import { env } from './local'
 import {
@@ -755,6 +756,14 @@ test('an admin is made and removed in People, each confirmed', async ({
     'true'
   )
   await expect(api.admin_list_entries()).rejects.toThrow('admins only')
+  // An update call is refused before it is accepted, in words the webmail
+  // shows as they are
+  const { principal } = await api.mail_me()
+  const refused = await api.admin_set_name(principal, 'x').then(
+    () => '',
+    (error: unknown) => errorText(error)
+  )
+  expect(refused).toBe('admins only')
   // Given back, the role shows again at the next refresh, and takes them
   // nowhere by itself
   const again = `(principal "${id}")`
