@@ -137,12 +137,10 @@ static int is_named(const char *name, size_t length, const char *word) {
   return strlen(word) == length && strncasecmp(name, word, length) == 0;
 }
 
-// Whether the content of this element is text that a reader does not see
-static int is_unseen(const char *name, size_t length, int in_drawing) {
-  // A drawing's title is an element like any other: it may be "<title/>", or
-  // end with the drawing, so the mail after it is not its content
+// Whether the content of this element is text that a reader does not see, up to
+// its end tag. A title is not here: see strip_html
+static int is_unseen(const char *name, size_t length) {
   return is_named(name, length, "script") || is_named(name, length, "style") ||
-         (is_named(name, length, "title") && !in_drawing) ||
          is_named(name, length, "iframe") ||
          is_named(name, length, "noembed") ||
          is_named(name, length, "noframes");
@@ -163,12 +161,12 @@ static size_t after_element(const char *html, size_t i, size_t length,
   return length;
 }
 
-// Keeps what a reader sees: no tags, no comments and no content of the elements
-// in is_unseen. What is a tag and where it ends is as in a browser (the HTML
-// standard, 13.2.5), but for a script in a comment in a script, which ends the
-// outer one. Each byte is read a fixed number of times, whatever the mail holds
+// Keeps what a reader sees: no tags, no comments, no title and no content of
+// the elements in is_unseen. What is a tag and where it ends is as in a browser
+// (the HTML standard, 13.2.5), but for a script in a comment in a script, which
+// ends the outer one. Each byte is read a fixed number of times, whatever the
+// mail holds
 static void strip_html(Text *out, const char *html, size_t length) {
-  int in_drawing = 0;
   size_t i = 0;
   while (i < length) {
     const size_t start = i;
@@ -189,9 +187,14 @@ static void strip_html(Text *out, const char *html, size_t length) {
     if (name < length && is_letter(html[name])) {
       const size_t name_length = tag_name_length(html, name, length);
       i = after_tag(html, name + name_length, length);
-      if (is_named(html + name, name_length, "svg")) in_drawing = next != '/';
-      if (next != '/' && is_unseen(html + name, name_length, in_drawing))
+      if (next != '/' && is_unseen(html + name, name_length)) {
         i = after_element(html, i, length, html + name, name_length);
+      } else if (next != '/' && is_named(html + name, name_length, "title")) {
+        // Only the text up to the next tag, not up to "</title>": in a drawing,
+        // a formula or a text box that may never come, and the mail be lost
+        while (i < length && html[i] != '<')
+          i++;
+      }
       text_append(out, " ", 1);
     } else if (next == '/' && name < length) {
       i = after_bracket(html, i, length);
