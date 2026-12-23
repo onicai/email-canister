@@ -55,18 +55,11 @@ static size_t whole_characters(const char *data, size_t length) {
   return start + size <= length ? start + size : start;
 }
 
-// Ends the text with a NUL. Its soft hyphens go: a reader sees the word whole,
-// and the search index would split it at each
+// Ends the text with a NUL
 static char *text_finish(Text *text) {
   if (text->data == NULL) return NULL;
   if (text->truncated)
     text->length = whole_characters(text->data, text->length);
-  size_t kept = 0;
-  for (size_t i = 0; i < text->length; i++) {
-    if (i + 1 < text->length && memcmp(text->data + i, "\xC2\xAD", 2) == 0) i++;
-    else text->data[kept++] = text->data[i];
-  }
-  text->length = kept;
   text->data[text->length] = '\0';
   return text->data;
 }

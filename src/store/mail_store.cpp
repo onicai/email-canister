@@ -76,8 +76,21 @@ store::Summary read_summary(db::Stmt &row) {
   return s;
 }
 
+// The text as the search index takes it, and a query too: without soft hyphens,
+// as a reader sees a word whole, and the index would split it at each
+std::string searchable(const std::string &text) {
+  const std::string soft_hyphen = "\u00AD";
+  std::string out;
+  size_t from = 0;
+  for (size_t at; (at = text.find(soft_hyphen, from)) != std::string::npos;
+       from = at + soft_hyphen.size())
+    out.append(text, from, at - from);
+  return out.append(text, from);
+}
+
 // Every word as a quoted FTS5 string, so that none of it is query syntax
-std::string fts_query(const std::string &query) {
+std::string fts_query(const std::string &text) {
+  const std::string query = searchable(text);
   std::string out;
   std::string word;
   size_t words = 0;
@@ -537,9 +550,9 @@ bool process(int64_t mailbox, int64_t id, const std::string &mail_domain) {
                 .integer(9, id)
                 .done() &&
             index.integer(1, id)
-                .text(2, subject)
-                .text(3, sender)
-                .text(4, text)
+                .text(2, searchable(subject))
+                .text(3, searchable(sender))
+                .text(4, searchable(text))
                 .done() &&
             count.integer(1, mailbox).done();
   // Mail that arrived longer ago than Spam keeps mail is deleted instead

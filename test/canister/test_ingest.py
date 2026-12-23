@@ -349,11 +349,17 @@ def test__search_finds_a_word_with_references_in_it() -> None:
     body = b"<p>lap&shy;wing&eacute;</p><p>Q&amp;A&nbsp;dunlin</p>\r\n"
     headers = 'record { name = "Content-Type"; value = " text/html\\r\\n" }; '
     assert re.search(
-        OK, deliver("Word", "<word@sender.example>", body=body, extra_headers=headers)
+        OK,
+        deliver(
+            "=?utf-8?Q?Plo=C2=ADver?=",
+            "<word@sender.example>",
+            body=body,
+            extra_headers=headers,
+        ),
     )
     wait_until_drained()
-    assert len(search("lapwing\u00e9")) == 1
-    assert len(search("dunlin")) == 1
+    for query in ("lapwing\u00e9", "plover", "dunlin"):
+        assert len(search(query)) == 1, query
     assert search("eacute") == []
     assert search("shy") == []
 

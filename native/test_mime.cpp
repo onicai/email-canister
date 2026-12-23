@@ -301,8 +301,6 @@ void test_mime() {
         {"&#" + std::string(5000, '0') + "65;", "A"},
         {"&#128;&#146;&#x9f;&#129;&#160;.", "€’Ÿ\u0081\u00A0."},
         {"&#x10FFFF;", "\U0010FFFF"},
-        // A soft hyphen is not part of the word it can break
-        {"wo&shy;rd wo\u00ADrd&#173;", "word word"},
     };
     for (const auto &[html, text] : shown)
       expect_equal("a reader's text of " + html, html_text(html),
