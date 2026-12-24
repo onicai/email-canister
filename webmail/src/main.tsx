@@ -1,3 +1,5 @@
+// First: it must not wait for the settings, which the modules below do
+import './keptTheme'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 

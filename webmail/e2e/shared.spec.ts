@@ -1103,6 +1103,19 @@ test("each member's theme is their own, overrides the system's either way, reach
         'true'
       )
       expect(await rootTheme(page)).toBe('dark')
+      // The page is dark before it has the deployment's settings
+      let answer = () => {}
+      const held = new Promise<void>((resolve) => (answer = resolve))
+      await page.route('**/settings.json', async (route) => {
+        await held
+        await route.fallback()
+      })
+      await page.reload({ waitUntil: 'commit' })
+      await expect.poll(() => rootTheme(page)).toBe('dark')
+      await expect(accountSummary(page)).toHaveCount(0)
+      answer()
+      await expect(accountSummary(page)).toBeVisible()
+      expect(await rootTheme(page)).toBe('dark')
       // Signing out goes back to the system's, for whoever signs in next
       await signOut(page)
       await expect.poll(() => rootTheme(page)).toBe('system')

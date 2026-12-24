@@ -375,6 +375,16 @@ export function loadBrand(folder) {
       sizes: icon.sizes || null,
     }
   })
+  const appleTouch = own.appleTouch ? publish(own.appleTouch, ['.png']) : null
+  // The app adds the icons' links once it has the settings. These are the
+  // addresses a browser that passes over such links asks for by itself; it
+  // reads a PNG at favicon.ico too, but no SVG.
+  const favicon =
+    own.icons?.find((icon) => /\.ico$/i.test(icon.file)) ??
+    own.icons?.find((icon) => /\.png$/i.test(icon.file))
+  if (favicon) outputs.set('favicon.ico', outputs.get(`brand/${favicon.file}`))
+  if (appleTouch)
+    outputs.set('apple-touch-icon.png', outputs.get(appleTouch.slice(1)))
 
   const name = text('name', own.name, defaults.name)
   return {
@@ -386,7 +396,7 @@ export function loadBrand(folder) {
       background,
       dark: hasDark,
       icons,
-      appleTouch: own.appleTouch ? publish(own.appleTouch, ['.png']) : null,
+      appleTouch,
     },
     outputs,
     warnings,

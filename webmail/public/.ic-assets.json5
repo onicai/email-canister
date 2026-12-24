@@ -55,6 +55,14 @@
     headers: { 'Cache-Control': 'no-cache' },
   },
   {
+    match: 'favicon.ico',
+    headers: { 'Cache-Control': 'no-cache' },
+  },
+  {
+    match: 'apple-touch-icon.png',
+    headers: { 'Cache-Control': 'no-cache' },
+  },
+  {
     match: 'brand/**/*',
     headers: { 'Cache-Control': 'no-cache' },
   },

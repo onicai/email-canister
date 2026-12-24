@@ -3,22 +3,21 @@
 // A choice is set on the root element as data-theme, which brand.css and
 // styles.css follow; without one they follow prefers-color-scheme. A brand
 // with no dark theme (brand.json) offers no choice, and stays light on one
-// made before. This browser keeps a copy of the last choice, set at start-up
-// so that the page does not first show the other theme; the stored choice
-// wins once read, and signing out goes back to the system's.
+// made before. This browser keeps a copy of the last choice, which
+// keptTheme.ts sets at start-up; the stored choice wins once read, and
+// signing out goes back to the system's.
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 
 import type { Backend } from './api'
+import { keptTheme, THEME_KEY } from './keptTheme'
 import { settings } from './settings'
-import { store, stored } from './storage'
+import { store } from './storage'
 
 export type Theme = 'system' | 'light' | 'dark'
 
 // In the canister's numbering: 0 the system's, 1 light, 2 dark
 export const THEMES: readonly Theme[] = ['system', 'light', 'dark']
-
-const KEY = 'theme'
 
 const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)')
 const changed = new Set<() => void>()
@@ -32,12 +31,11 @@ export function applyTheme(theme: Theme): void {
   const root = document.documentElement
   if (theme === 'system' || !hasDarkTheme()) delete root.dataset.theme
   else root.dataset.theme = theme
-  store(KEY, theme)
+  store(THEME_KEY, theme)
   changed.forEach((listener) => listener())
 }
 
-const kept = stored(KEY)
-applyTheme(kept === 'light' || kept === 'dark' ? kept : 'system')
+applyTheme(keptTheme)
 
 // Whether the page shows its dark theme now. As the system is set, a brand
 // with no dark theme still swaps its logo and picture, as it did before

@@ -162,6 +162,10 @@ test('without a brand the webmail has the default look, with its files', () => {
     appleTouch,
   ]
   expect(links).toHaveLength(3)
+  // Copies at the addresses browsers ask for by themselves: the PNG, not the SVG
+  const bytes = (file: string) => readFileSync(path.join(out, file))
+  expect(bytes('favicon.ico')).toEqual(bytes('brand/favicons/favicon-32.png'))
+  expect(bytes('apple-touch-icon.png')).toEqual(bytes(appleTouch))
   const font = /url\("([^"]+)"\)/.exec(css)![1]
   for (const file of [
     logo.light,
@@ -234,7 +238,8 @@ for (const [sets, roles, dark] of [
       },
     })
     expect(css).not.toContain('@font-face')
-    expect(existsSync(path.join(out, 'brand'))).toBe(false)
+    for (const file of ['brand', 'favicon.ico', 'apple-touch-icon.png'])
+      expect(existsSync(path.join(out, file)), file).toBe(false)
     expect(
       readFileSync(path.join(out, '.well-known', 'ic-smtp-canister-id'), 'utf8')
     ).toBe('aaaaa-aa')
