@@ -9,33 +9,19 @@
 #include "api.h"
 #include "database.h"
 #include "ic_api.h"
-#include "ic_async.h"
+#include "jobs.h"
 #include "rules.h"
+#include "steps.h"
 #include "uploads.h"
 #include "version.h"
 
 namespace {
 
-const uint64_t k_every_ns = 60'000'000'000;
 // Fits a query's reply, with room for the rest of it
 const int64_t k_max_backup = 1'900'000;
 const char *const k_approvers_only = "approvers only";
 
 std::string g_self;
-uint64_t g_timer_id = 0;
-
-// A trap in a timer's own callback would stop every timer of the canister for
-// good, so the work is a call to itself. The timer goes on whatever becomes of
-// that call.
-void on_timer() {
-  IC_CallResult<void> sent =
-      IC_Call::bounded_wait(CandidTypePrincipal{g_self}, "work").oneway();
-  (void)sent; // the next one makes up for it
-}
-
-void start_timer() {
-  g_timer_id = IC_API::set_timer_recurring(k_every_ns, on_timer);
-}
 
 // The caller, once it is an approver
 std::string require_approver(IC_API &ic_api) {
@@ -65,15 +51,19 @@ CandidTypeRecord settings(rules::Settings &s) {
   r.append("routine", level(s.routine));
   r.append("release", level(s.release));
   r.append("urgent", level(s.urgent));
+  r.append("restore", level(s.restore));
   r.append("settings", level(s.settings));
   r.append("expire_seconds", CandidTypeNat64{&s.expire_seconds});
+  r.append("hold_seconds", CandidTypeNat64{&s.hold_seconds});
+  r.append("look_again_seconds", CandidTypeNat64{&s.look_again_seconds});
+  r.append("keep_seconds", CandidTypeNat64{&s.keep_seconds});
   return r;
 }
 
 void start(IC_API &ic_api) {
   g_self = ic_api.get_canister_self().get_text();
   database::open();
-  start_timer();
+  steps::start(g_self);
 }
 
 } // namespace
@@ -131,15 +121,22 @@ void propose() {
   std::string version;
   std::string sha256;
   bool urgent = false;
+  uint64_t upgrade = 0;
+  std::vector<std::string> controllers;
   rules::Settings proposed;
   CandidTypeRecord release;
   release.append("version", CandidTypeText{&version});
   release.append("sha256", CandidTypeText{&sha256});
   release.append("urgent", CandidTypeBool{&urgent});
+  CandidTypeRecord hand_back;
+  hand_back.append("canister", CandidTypePrincipal{&canister});
+  hand_back.append("controllers", CandidTypeVecPrincipal{&controllers});
   CandidTypeVariant action{&kind};
   action.append("add_deployment", CandidTypePrincipal{&canister});
   action.append("resume", CandidTypeNull{});
   action.append("release", release);
+  action.append("restore", CandidTypeNat64{&upgrade});
+  action.append("hand_back", hand_back);
   action.append("settings", settings(proposed));
   ic_api.from_wire(action);
 
@@ -149,6 +146,10 @@ void propose() {
   else if (kind == "resume") id = rules::propose_resume(who, g_self);
   else if (kind == "release")
     id = rules::propose_release(who, g_self, version, sha256, urgent);
+  else if (kind == "restore")
+    id = rules::propose_restore(who, g_self, static_cast<int64_t>(upgrade));
+  else if (kind == "hand_back")
+    id = rules::propose_hand_back(who, g_self, canister, controllers);
   else id = rules::propose_settings(who, g_self, proposed);
   ic_api.to_wire(CandidTypeNat64{static_cast<uint64_t>(id)});
 }
@@ -163,6 +164,22 @@ void approve() {
   args.append(CandidTypeText{&hash});
   ic_api.from_wire(args);
   rules::approve(who, static_cast<int64_t>(id), hash);
+  steps::wake(); // it may have taken effect
+  ic_api.to_wire();
+}
+
+void start_upgrades() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  rules::settle();
+  const std::string who = require_approver(ic_api);
+  std::string version;
+  std::vector<std::string> canisters;
+  CandidArgs args;
+  args.append(CandidTypeText{&version});
+  args.append(CandidTypeVecPrincipal{&canisters});
+  ic_api.from_wire(args);
+  jobs::start_upgrades(who, version, canisters);
+  steps::wake();
   ic_api.to_wire();
 }
 
@@ -188,18 +205,8 @@ void wake() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_approver(ic_api);
   ic_api.from_wire();
-  IC_API::cancel_timer(g_timer_id);
-  start_timer();
   rules::settle();
-  ic_api.to_wire();
-}
-
-void work() {
-  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  if (ic_api.get_caller().get_text() != g_self)
-    IC_API::trap("only this canister can call this method");
-  ic_api.from_wire();
-  rules::settle();
+  steps::wake();
   ic_api.to_wire();
 }
 

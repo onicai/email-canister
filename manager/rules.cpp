@@ -5,9 +5,11 @@
 
 #include "database.h"
 #include "ic_api.h"
+#include "jobs.h"
 #include "sha256.h"
 #include "uploads.h"
 
+using database::k_second_ns;
 using database::log;
 using database::now;
 using database::number;
@@ -19,7 +21,6 @@ namespace {
 const uint64_t k_max_approvers = 20;
 const uint64_t k_max_wait_seconds = 30 * 86'400;
 const int64_t k_max_open = 5; // proposals of one approver
-const int64_t k_second_ns = 1'000'000'000;
 
 void require(bool ok, const std::string &refused) {
   if (!ok) IC_API::trap(refused);
@@ -56,6 +57,10 @@ std::string text_of(const std::string &name, const rules::Level &level) {
          " approvals, then " + std::to_string(level.wait_seconds) + " s";
 }
 
+std::string text_of(const std::string &name, uint64_t seconds) {
+  return "; " + name + ": " + std::to_string(seconds) + " s";
+}
+
 // What the settings are, in full and in one order only: a proposal's hash
 // covers it
 std::string text_of(const rules::Settings &s) {
@@ -63,8 +68,11 @@ std::string text_of(const rules::Settings &s) {
   for (const std::string &approver : s.approvers)
     text += " " + approver;
   return text + text_of("routine", s.routine) + text_of("release", s.release) +
-         text_of("urgent", s.urgent) + text_of("settings", s.settings) +
-         "; expire: " + std::to_string(s.expire_seconds) + " s";
+         text_of("urgent", s.urgent) + text_of("restore", s.restore) +
+         text_of("settings", s.settings) + text_of("expire", s.expire_seconds) +
+         text_of("hold", s.hold_seconds) +
+         text_of("look again", s.look_again_seconds) +
+         text_of("keep snapshots", s.keep_seconds);
 }
 
 void require_valid(const rules::Settings &s, const std::string &self) {
@@ -76,7 +84,7 @@ void require_valid(const rules::Settings &s, const std::string &self) {
     require(known.insert(approver).second, approver + " is named twice");
   }
   for (const rules::Level &level :
-       {s.routine, s.release, s.urgent, s.settings}) {
+       {s.routine, s.release, s.urgent, s.restore, s.settings}) {
     // More than there are would refuse everything for ever, these settings'
     // own change included
     require(level.approvals >= 1 && level.approvals <= s.approvers.size(),
@@ -84,28 +92,39 @@ void require_valid(const rules::Settings &s, const std::string &self) {
     require(level.wait_seconds <= k_max_wait_seconds,
             "an action waits at most 30 days");
   }
-  require(s.urgent.approvals >= s.release.approvals,
-          "an urgent release needs at least the approvals of a release");
+  require(s.urgent.approvals >= s.release.approvals &&
+              s.restore.approvals >= s.release.approvals,
+          "an urgent release and a restore need at least the approvals of a "
+          "release");
   // Or new settings would be a way around the other numbers and waits
-  for (const rules::Level &level : {s.routine, s.release, s.urgent})
+  for (const rules::Level &level : {s.routine, s.release, s.urgent, s.restore})
     require(s.settings.approvals >= level.approvals &&
                 s.settings.wait_seconds >= level.wait_seconds,
             "new settings need at least the approvals and the wait of every "
             "other action");
   require(s.expire_seconds >= 60 && s.expire_seconds <= 2 * k_max_wait_seconds,
           "a proposal expires after a minute to 60 days");
+  // Less leaves no time to restore a bad version before mail comes in
+  require(s.hold_seconds >= 600 && s.hold_seconds <= 1800,
+          "a hold takes 10 to 30 minutes");
+  require(s.look_again_seconds <= 86'400, "the last look is within a day");
+  require(s.keep_seconds <= 3 * k_max_wait_seconds,
+          "a snapshot is kept for at most 90 days");
 }
 
 int64_t store(const rules::Settings &settings) {
   run("INSERT INTO settings(routine_approvals, routine_wait, "
       "release_approvals, release_wait, urgent_approvals, urgent_wait, "
-      "settings_approvals, settings_wait, expire) "
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "restore_approvals, restore_wait, settings_approvals, settings_wait, "
+      "expire, hold, look_again, keep) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       settings.routine.approvals, settings.routine.wait_seconds,
       settings.release.approvals, settings.release.wait_seconds,
       settings.urgent.approvals, settings.urgent.wait_seconds,
+      settings.restore.approvals, settings.restore.wait_seconds,
       settings.settings.approvals, settings.settings.wait_seconds,
-      settings.expire_seconds);
+      settings.expire_seconds, settings.hold_seconds,
+      settings.look_again_seconds, settings.keep_seconds);
   const int64_t id = db::last_insert_id(database::connection());
   for (const std::string &approver : settings.approvers)
     run("INSERT INTO approvers VALUES(?, ?)", id, approver);
@@ -114,8 +133,9 @@ int64_t store(const rules::Settings &settings) {
 
 rules::Settings load(int64_t id) {
   Query row("SELECT routine_approvals, routine_wait, release_approvals, "
-            "release_wait, urgent_approvals, urgent_wait, settings_approvals, "
-            "settings_wait, expire FROM settings WHERE id = ?",
+            "release_wait, urgent_approvals, urgent_wait, restore_approvals, "
+            "restore_wait, settings_approvals, settings_wait, expire, hold, "
+            "look_again, keep FROM settings WHERE id = ?",
             id);
   require(row.next(), "no such settings");
   const auto value = [&row](int column) {
@@ -125,8 +145,12 @@ rules::Settings load(int64_t id) {
   s.routine = {value(0), value(1)};
   s.release = {value(2), value(3)};
   s.urgent = {value(4), value(5)};
-  s.settings = {value(6), value(7)};
-  s.expire_seconds = value(8);
+  s.restore = {value(6), value(7)};
+  s.settings = {value(8), value(9)};
+  s.expire_seconds = value(10);
+  s.hold_seconds = value(11);
+  s.look_again_seconds = value(12);
+  s.keep_seconds = value(13);
   Query approvers(
       "SELECT principal FROM approvers WHERE settings = ? ORDER BY principal",
       id);
@@ -165,8 +189,14 @@ void end(int64_t id, const char *state) {
   if (std::string(state) != "done") uploads::drop_release(id);
 }
 
+void void_resumes() {
+  run("UPDATE proposals SET state = 'void', ended_ns = ? "
+      "WHERE state = 'open' AND kind = 'resume'",
+      now());
+}
+
 void carry_out(int64_t id) {
-  Query row("SELECT kind, canister, settings, text FROM proposals "
+  Query row("SELECT kind, canister, settings, text, upgrade FROM proposals "
             "WHERE id = ?",
             id);
   require(row.next(), "no such proposal");
@@ -179,11 +209,21 @@ void carry_out(int64_t id) {
   } else if (kind == "resume") {
     set_state("paused", "");
     // The others are for this pause too, not for the next one
-    run("UPDATE proposals SET state = 'void', ended_ns = ? "
-        "WHERE state = 'open' AND kind = 'resume' AND id <> ?",
-        now(), id);
+    end(id, "done");
+    void_resumes();
   } else if (kind == "release" || kind == "urgent") {
     run("UPDATE releases SET approved_ns = ? WHERE proposal = ?", now(), id);
+    run("INSERT OR REPLACE INTO known SELECT sha256, version FROM releases "
+        "WHERE proposal = ?",
+        id);
+  } else if (kind == "restore") {
+    jobs::add_restore(id, row.integer(4));
+    // The same once more would lose the mail that came in since the first
+    run("UPDATE proposals SET state = 'void', ended_ns = ? "
+        "WHERE state = 'open' AND kind = 'restore' AND upgrade = ? AND id <> ?",
+        now(), row.integer(4), id);
+  } else if (kind == "hand_back") {
+    jobs::add_hand_back(id, row.text(1));
   } else if (kind == "settings") {
     set_state("settings", std::to_string(row.integer(2)));
     uploads::drop_strangers(row.integer(2));
@@ -268,6 +308,8 @@ const Level &level_of(const Settings &settings, const std::string &kind) {
   if (kind == "deployment" || kind == "resume") return settings.routine;
   if (kind == "release") return settings.release;
   if (kind == "urgent") return settings.urgent;
+  if (kind == "restore") return settings.restore;
+  // Handing a deployment back is as final as other settings
   return settings.settings;
 }
 
@@ -307,6 +349,39 @@ int64_t propose_release(const std::string &who, const std::string &self,
                          std::string(urgent ? "urgent release " : "release ") +
                              version + ", sha256 " + sha256);
   uploads::make_release(who, id, version, sha256);
+  return id;
+}
+
+int64_t propose_restore(const std::string &who, const std::string &self,
+                        int64_t upgrade) {
+  const std::string canister = jobs::restorable(upgrade);
+  const int64_t id =
+      add(who, self, "restore",
+          "restore the snapshot of job " + std::to_string(upgrade) + " on " +
+              canister + ", which loses the mail that came in since",
+          canister);
+  run("UPDATE proposals SET upgrade = ? WHERE id = ?", upgrade, id);
+  return id;
+}
+
+int64_t propose_hand_back(const std::string &who, const std::string &self,
+                          const std::string &canister,
+                          const std::vector<std::string> &controllers) {
+  require(number("SELECT count(*) FROM deployments WHERE canister = ?",
+                 canister) != 0,
+          "it is not one of the deployments");
+  // The IC's most is 10. Without one, nobody could ever repair it.
+  const std::set<std::string> sorted(controllers.begin(), controllers.end());
+  require(!sorted.empty() && sorted.size() <= 10, "name 1 to 10 controllers");
+  std::string text = "hand the deployment " + canister + " back to";
+  for (const std::string &controller : sorted) {
+    require(!reserved(controller, self),
+            controller + " cannot be its controller");
+    text += " " + controller;
+  }
+  const int64_t id = add(who, self, "hand_back", text, canister);
+  for (const std::string &controller : sorted)
+    run("INSERT INTO controllers VALUES(?, ?)", id, controller);
   return id;
 }
 
@@ -353,6 +428,27 @@ void pause(const std::string &who, const std::string &why) {
   require(paused().empty(), "it is paused already: " + paused());
   set_state("paused", why);
   log(who, "paused: " + why);
+}
+
+void halt(const std::string &why) {
+  // Going on after an earlier pause is no answer to this failure
+  void_resumes();
+  const std::string before = paused();
+  std::string text = before.empty() ? why : why + "; before that: " + before;
+  if (text.size() > 500) {
+    size_t end = 500; // not in the middle of a character
+    while ((static_cast<uint8_t>(text[end]) & 0xC0) == 0x80)
+      --end;
+    text.resize(end);
+  }
+  set_state("paused", text);
+  log("", "paused: " + why);
+}
+
+void drop_proposals(const std::string &canister) {
+  run("UPDATE proposals SET state = 'void', ended_ns = ? "
+      "WHERE state = 'open' AND canister = ?",
+      now(), canister);
 }
 
 std::string paused() { return state("paused"); }

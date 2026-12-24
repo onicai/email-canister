@@ -31,6 +31,9 @@ service : () -> {
     // Calls a method of another canister, without an argument, and replies its
     // error, or "" when it had none
     "stub_forward" : (principal, text) -> (text);
+    // Replies only after a stub_wake, or when the canister stops
+    "stub_sleep" : () -> ();
+    "stub_wake" : () -> ();
     "stub_reset" : () -> ();
     "stub_stats" : () -> (Stats) query;
 }

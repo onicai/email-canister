@@ -160,6 +160,28 @@ IC_Async stub_forward_async() {
 
 void stub_forward() { stub_forward_async(); }
 
+namespace {
+bool g_wake = false;
+
+IC_Async stub_sleep_async() {
+  IC_API ic_api(CanisterUpdate{"stub_sleep"}, false);
+  ic_api.from_wire();
+  while (!g_wake) {
+    if (!co_await ic_api.yield_fresh_budget()) break;
+  }
+  ic_api.to_wire();
+}
+} // namespace
+
+void stub_sleep() { stub_sleep_async(); }
+
+void stub_wake() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  ic_api.from_wire();
+  g_wake = true;
+  ic_api.to_wire();
+}
+
 void stub_reset() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   ic_api.from_wire();

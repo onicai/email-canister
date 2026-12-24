@@ -184,13 +184,14 @@ jobs:
           persist-credentials: ${{ env.CHECKOUT_CREDENTIALS }}
       - uses: ./.github/actions/toolchain
       - name: build the test wasms
-        run: make build-test-all build-manager build-relay-stub
+        run: make build-test-all build-manager build-manager-test build-relay-stub
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: email-canister-test-wasms
           path: |
             build/email-canister-test.wasm
             build/manager.wasm
+            build/manager-test.wasm
             test/relay_stub/build/relay_stub.wasm
           if-no-files-found: error
           retention-days: 3
@@ -268,13 +269,15 @@ jobs:
         include:
           - part: outbox
             tests: test/canister/test_outbox.py
-          - part: check, export and manager
-            tests: test/canister/test_check.py test/canister/test_export.py test/canister/test_manager.py
+          - part: check and export
+            tests: test/canister/test_check.py test/canister/test_export.py
+          - part: manager
+            tests: test/canister/test_manager.py test/canister/test_manager_upgrades.py
           - part: the other modules
             tests: >-
               test/canister --ignore=test/canister/test_outbox.py
               --ignore=test/canister/test_check.py --ignore=test/canister/test_export.py
-              --ignore=test/canister/test_manager.py
+              --ignore=test/canister/test_manager.py --ignore=test/canister/test_manager_upgrades.py
     name: replica tests (${{ matrix.part }})
     env:
       # A dispatch that names its tests runs them in the last part alone: a
