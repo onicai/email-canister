@@ -208,7 +208,9 @@ void crash_at([[maybe_unused]] const char *point) {
 
 void arm() {
   int64_t due = 0;
-  if (store::outbox_next_due(due)) arm_at(static_cast<uint64_t>(due));
+  bool failed = false;
+  if (store::outbox_next_due(due, failed)) arm_at(static_cast<uint64_t>(due));
+  else if (failed) arm_at(IC_API::time() + g_retry_ns);
 }
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS

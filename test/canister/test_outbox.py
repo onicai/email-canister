@@ -31,8 +31,10 @@ from .support import (
     number,
     purge,
     text,
+    wait_until,
 )
 from .test_mailbox import NO_MAILBOX, NOBODY, USER_A, USER_B, USER_C, principal_of
+from .test_storage import nat
 
 # The mailbox each user sends from: carol is nobody's, then user C's
 MAILBOX = {USER_A: "alice", USER_B: "bob", NOBODY: "carol", USER_C: "carol"}
@@ -375,6 +377,29 @@ def test__sending_at_the_bridge_is_polled_until_it_finishes() -> None:
     stub("stub_finish", '("sent")')
     wait_for(message, SENT)
     assert stats()["sends"] == 1
+
+
+def test__mail_that_waits_outlasts_a_database_that_cannot_be_read() -> None:
+    stub("stub_set_mode", '("sending")')
+    timing(25 * RETRY_NS, DEADLINE_NS)
+    message = send()
+    wait_for(message, SENDING)  # its next try is 25 seconds away
+    timing(6 * RETRY_NS, DEADLINE_NS)
+    stub("stub_set_mode", '("sent")')
+    wait_for(send(USER_B), SENT, USER_B)
+    # The timer that this one left finds nothing to send, and then cannot read
+    # when there will be
+    reading = "SELECT min(max(outbox_due_ns"
+    call("dev_fail_statements", f'("{reading}")')
+    try:
+        wait_until(
+            lambda: nat(call("dev_fail_statements", f'("{reading}")')) > 0,
+            "a read that fails",
+        )
+    finally:
+        call("dev_fail_statements", '("")')
+    stub("stub_finish", '("sent")')
+    wait_for(message, SENT)
 
 
 def test__bridge_unknown_is_final_until_the_owner_decides() -> None:
