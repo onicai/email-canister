@@ -212,7 +212,7 @@ def test__the_same_wasm_is_each_deployments_webmail(
         pages.append(browser.page("/"))
         assert 'version = "' in ask("info") and text(ask("info"), "network") == "ic"
         assert backend in ask("info")
-        assert text(ask("info"), "mail_domain") == "example.com"
+        assert 'mail_domain = opt "example.com"' in ask("info")
     assert pages[0] == pages[1]
 
 
