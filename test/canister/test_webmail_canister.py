@@ -120,8 +120,15 @@ class Browser:
     certificate is wrong"""
 
     def __init__(self, identity: str) -> None:
-        status = json.loads(icp("network", "status", "--json", identity=identity))
-        self.port = int(status["gateway_url"].rstrip("/").rsplit(":", 1)[1])
+        status = subprocess.run(
+            ["icp", "network", "status", "--json", "--environment", "local"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        gateway = json.loads(status)["gateway_url"]
+        self.port = int(gateway.rstrip("/").rsplit(":", 1)[1])
         self.host = f"{canister_id(identity)}.localhost:{self.port}"
 
     def get(self, path: str) -> Answer:
