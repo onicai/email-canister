@@ -71,7 +71,7 @@ Each release on GitHub is a zip with the backend wasm, built reproducibly in Doc
   - `scripts/check-neutral.sh` passes. The repository is public and describes the product only, so files, commits and pull request text name no deployment, person or mail service; the script checks files and commit messages against a list of names kept outside the repository, and lets this repository's own address through, the words "onicai brand", which name the webmail's default look and are for nothing else, and that name alone, no other, in the look's own files (`webmail/brand/default-brand/`). CI skips it on a pull request from a fork, which gets no secrets, so a maintainer runs it before merging one;
   - CI passes. `main` takes changes only through a pull request, whose check `all checks` passes once every CI job passed or was skipped for its files. The check counts only for a run into `main`: a stacked pull request moved to `main` gets it with its next push, or when it is closed and reopened.
 
-  The pull request lists each review's findings and what was done about them.
+  The pull request lists each review's findings and what was done about them. A vulnerability in a released version stays out of it: see [Security vulnerabilities](README-Release-Guide.md#security-vulnerabilities).
 
 ## Licence
 

@@ -42,6 +42,19 @@ A release is a zip that a deployment vendors: the backend wasm built reproducibl
 5. Tags the commit and publishes the release.
 6. Announces a full release to the deployments: `scripts/announce-release.sh` puts its number, in a `version.txt`, on the branch `latest-release`, where each backend reads it once a day. Never delete that branch, and change it only with that script.
 
+## Security vulnerabilities
+
+A flaw in a **released** version that lets someone do what they should not gets a GitHub security advisory and a CVE, however it was found: by a review, a scan, a user or a report through [SECURITY.md](SECURITY.md). A flaw that was never in a release, hardening without a real attack, and what SECURITY.md leaves out get none.
+
+Until the advisory is published, the flaw stays private: no pull request, commit message, branch name, issue, release note or public comment says what it is or how to use it. Where a pull request lists what its reviews found, leave it out and record it in the draft advisory.
+
+1. **Confirm it.** Reproduce it, and find the first released version that has it. A published CVE cannot be taken back, only marked as rejected.
+2. **Draft the advisory** under Security > Advisories > New draft security advisory. A flaw in a dependency is reported privately to its own project, which gets the CVE; our advisory names it instead of requesting another. Fill in the affected versions, the severity (CVSS), the impact and a workaround if there is one, then click "Request CVE". This keeps the draft private. GitHub usually answers within 72 hours. Do not hold the fix or its release for the answer.
+3. **Fix it**, with a regression test, through a pull request in neutral words. GitHub's temporary private fork, opened from the advisory, runs no CI, so the fix always needs a public pull request. For a high or critical flaw, write and review the fix and its test in the private fork, and start the fail-first run and open the public pull request only when the release can follow right after them.
+4. **Release it.** Follow the steps above. The upgrade notes ask every deployment to upgrade, without saying how the flaw works.
+5. **Upgrade our own deployments** to the new release.
+6. **Publish the advisory.** Set the fixed version first, else users are told of the flaw with nothing to upgrade to. Tell users to upgrade their deployment. Then add the advisory's link and its CVE to the description of the GitHub release.
+
 ## If something goes wrong
 
 - A workflow that fails before its last step publishes nothing. Fix the cause on a branch, merge, and start it again.
