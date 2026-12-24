@@ -155,9 +155,10 @@ def test__a_message_being_sent_keeps_its_time_for_retries(
     stub("stub_set_mode", '("sending")')
     message = send(subject="Slow")
     wait_for(message, SENDING)
-    # Its 15 minutes for retries ended while the upgrades kept it waiting
-    long_ago = "UPDATE outbox SET first_attempt_ns = 1 WHERE state = 1"
-    call("dev_file_exec", f'("alice", "{long_ago}")')
+    # Its 15 minutes for retries ended while the upgrades kept it waiting, but
+    # not the day after which it is given up
+    earlier = f"SET first_attempt_ns = first_attempt_ns - {3600 * 10**9}"
+    call("dev_file_exec", f'("alice", "UPDATE outbox {earlier} WHERE state = 1")')
     assert upgrade(identity, args=held_argument(LONG)) == ""
     assert upgrade(identity, args=hold) == ""
     asked = bridge_stats()["calls"]
