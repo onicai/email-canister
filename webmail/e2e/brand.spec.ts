@@ -12,6 +12,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -97,29 +98,51 @@ const editBrand = (patch: Record<string, unknown>) =>
 const brandCss = (out: string) =>
   readFileSync(path.join(out, 'brand.css'), 'utf8')
 
-const settingsOf = (html: string) =>
-  JSON.parse(
-    /<script type="application\/json" id="settings">(.*?)<\/script>/.exec(
-      html
-    )![1]
-  )
+const settingsOf = (out: string) =>
+  JSON.parse(readFileSync(path.join(out, 'settings.json'), 'utf8'))
 
 test('the build itself is generic: no settings, brand or handoff file', () => {
   const html = readFileSync(path.join(dist, 'index.html'), 'utf8')
   expect(html).toContain('<title>Mail</title>')
-  expect(html).not.toContain('id="settings"')
+  // It reads the deployment's own files, which it does not hold
+  expect(html).toContain('href="/brand.css"')
+  expect(html).toContain('href="/settings.json"')
+  expect(html).not.toContain('vite-ignore')
+  expect(existsSync(path.join(dist, 'settings.json'))).toBe(false)
   expect(existsSync(path.join(dist, 'brand.css'))).toBe(false)
   expect(existsSync(path.join(dist, '.well-known'))).toBe(false)
+})
+
+test("serves the build's files unchanged, whatever the deployment", () => {
+  const files = readdirSync(dist, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path.relative(dist, path.join(entry.parentPath, entry.name))
+    )
+  expect(files).toContain('index.html')
+  for (const options of [
+    {},
+    { brand: 'e2e/brand', backend: 'rrkah-fqaaa-aaaaa-aaaaq-cai' },
+  ]) {
+    const { ok, output, out } = brand(options)
+    expect(ok, output).toBe(true)
+    for (const file of files)
+      expect(
+        readFileSync(path.join(out, file)).equals(
+          readFileSync(path.join(dist, file))
+        ),
+        file
+      ).toBe(true)
+  }
 })
 
 test('without a brand the webmail has the default look, with its files', () => {
   const { ok, output, out } = brand({})
   expect(ok, output).toBe(true)
   expect(output).not.toContain('below')
-  const html = readFileSync(path.join(out, 'index.html'), 'utf8')
   // The browser tab names the product; the sign-in page still says Mail
-  expect(html).toContain('<title>email-canister</title>')
-  const { logo, background, ...shown } = settingsOf(html).brand
+  const { logo, background, icons, appleTouch, ...shown } =
+    settingsOf(out).brand
   expect(shown).toEqual({
     name: 'email-canister',
     label: 'Mail',
@@ -134,17 +157,22 @@ test('without a brand the webmail has the default look, with its files', () => {
     )
   expect(background.fit).toBe('cover')
   const css = brandCss(out)
-  const links = [
-    ...html.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"/g),
+  const links: string[] = [
+    ...icons.map((icon: { href: string }) => icon.href),
+    appleTouch,
   ]
   expect(links).toHaveLength(3)
+  // Copies at the addresses browsers ask for by themselves: the PNG, not the SVG
+  const bytes = (file: string) => readFileSync(path.join(out, file))
+  expect(bytes('favicon.ico')).toEqual(bytes('brand/favicons/favicon-32.png'))
+  expect(bytes('apple-touch-icon.png')).toEqual(bytes(appleTouch))
   const font = /url\("([^"]+)"\)/.exec(css)![1]
   for (const file of [
     logo.light,
     logo.dark,
     background.light,
     background.dark,
-    ...links.map((link) => link[1]),
+    ...links,
     font,
     '/brand/fonts/OFL.txt',
   ])
@@ -153,7 +181,7 @@ test('without a brand the webmail has the default look, with its files', () => {
   const marks = [
     background.light,
     background.dark,
-    ...links.map((link) => link[1]).filter((file) => file.endsWith('.svg')),
+    ...links.filter((file) => file.endsWith('.svg')),
   ]
   expect(marks).toHaveLength(3)
   for (const file of marks) {
@@ -197,16 +225,21 @@ for (const [sets, roles, dark] of [
         colour
       ).toBe(1)
     }
-    const html = readFileSync(path.join(out, 'index.html'), 'utf8')
-    expect(html).toContain('<title>Mail</title>')
-    expect(html).not.toContain('rel="icon"')
-    expect(settingsOf(html)).toMatchObject({
+    expect(settingsOf(out)).toMatchObject({
       backend: 'aaaaa-aa',
       network: 'local',
-      brand: { name: 'Mail', logo: null, background: null, dark },
+      brand: {
+        name: 'Mail',
+        logo: null,
+        background: null,
+        dark,
+        icons: [],
+        appleTouch: null,
+      },
     })
     expect(css).not.toContain('@font-face')
-    expect(existsSync(path.join(out, 'brand'))).toBe(false)
+    for (const file of ['brand', 'favicon.ico', 'apple-touch-icon.png'])
+      expect(existsSync(path.join(out, file)), file).toBe(false)
     expect(
       readFileSync(path.join(out, '.well-known', 'ic-smtp-canister-id'), 'utf8')
     ).toBe('aaaaa-aa')
@@ -222,17 +255,13 @@ test('a brand with no dark theme stays light, and offers no choice of theme', ()
   expect(css).toContain('color-scheme: light;')
   expect(css).not.toContain('data-theme')
   expect(css).not.toContain('prefers-color-scheme')
-  const html = readFileSync(path.join(out, 'index.html'), 'utf8')
-  expect(settingsOf(html).brand.dark).toBe(false)
+  expect(settingsOf(out).brand.dark).toBe(false)
 })
 
-test("escapes the brand's name in the title and the settings", () => {
+test("keeps the brand's name as given in the settings", () => {
   const { ok, output, out } = brand({ brand: 'e2e/brand' })
   expect(ok, output).toBe(true)
-  const html = readFileSync(path.join(out, 'index.html'), 'utf8')
-  expect(html).toContain('<title>Test &lt;Mail&gt; &amp; Co</title>')
-  expect(html).not.toContain('Test <Mail>')
-  expect(settingsOf(html).brand.name).toBe('Test <Mail> & Co')
+  expect(settingsOf(out).brand.name).toBe('Test <Mail> & Co')
   expect(existsSync(path.join(out, 'brand', 'logo-dark.svg'))).toBe(true)
 })
 
@@ -274,10 +303,7 @@ test('writes the custom domains for the IC and Internet Identity, and nothing wi
     ],
   })
   // The origin, which fixes the principals, stays as given
-  expect(
-    settingsOf(readFileSync(path.join(run.out, 'index.html'), 'utf8'))
-      .derivationOrigin
-  ).toBe(origin)
+  expect(settingsOf(run.out).derivationOrigin).toBe(origin)
 
   const plain = brand({ network: 'ic', origin })
   expect(plain.ok).toBe(true)
@@ -391,10 +417,38 @@ test('refuses an output that is or overlaps the input, and deletes nothing', () 
   )
 })
 
+test("refuses another deployment's webmail as the build, so none of its files go along", () => {
+  const first = brand({
+    network: 'ic',
+    origin: CANISTER_ORIGIN,
+    customDomains: ['mail.example.com'],
+  })
+  expect(first.ok, first.output).toBe(true)
+  const again = (name: string) => {
+    const out = path.join(scratch, name)
+    const run = spawnSync(
+      process.execPath,
+      [
+        'brand/brand.mjs',
+        ...['--dist', first.out, '--out', out],
+        ...['--backend', 'aaaaa-aa', '--network', 'local'],
+      ],
+      { cwd: webmail, encoding: 'utf8' }
+    )
+    expect(run.status).toBe(1)
+    expect(existsSync(out)).toBe(false)
+    return run.stderr
+  }
+  expect(again('from-output')).toContain('it has .brand-output')
+  // Copied without the hidden marker
+  rmSync(path.join(first.out, '.brand-output'))
+  expect(again('from-copy')).toContain('it has settings.json')
+})
+
 test('a run that fails on its input leaves an earlier output in place', () => {
   const out = path.join(scratch, 'kept')
   expect(brand({ out }).ok).toBe(true)
-  const generic = path.join(scratch, 'no-placeholder')
+  const generic = path.join(scratch, 'older-build')
   cpSync(dist, generic, { recursive: true })
   writeFileSync(path.join(generic, 'index.html'), '<html><head></head></html>')
   const run = spawnSync(
@@ -415,10 +469,8 @@ test('a run that fails on its input leaves an earlier output in place', () => {
       encoding: 'utf8',
     }
   )
-  expect(run.stderr).toContain('has no <title>Mail</title>')
-  expect(readFileSync(path.join(out, 'index.html'), 'utf8')).toContain(
-    'id="settings"'
-  )
+  expect(run.stderr).toContain('reads no /settings.json')
+  expect(settingsOf(out).backend).toBe('aaaaa-aa')
   expect(brand({ out }).ok).toBe(true)
 })
 
@@ -452,12 +504,15 @@ test('keeps $ patterns in brand text literally, and refuses text that is not a s
     brand: editBrand({ tagline: "Save $' and $& and $$ now" }),
   })
   expect(ok, output).toBe(true)
-  expect(
-    settingsOf(readFileSync(path.join(out, 'index.html'), 'utf8')).brand.tagline
-  ).toBe("Save $' and $& and $$ now")
+  expect(settingsOf(out).brand.tagline).toBe("Save $' and $& and $$ now")
   expect(brand({ brand: editBrand({ tagline: 2026 }) }).output).toContain(
     'tagline must be text'
   )
+  expect(
+    brand({
+      brand: editBrand({ icons: [{ file: 'icon.svg', sizes: ['32x32'] }] }),
+    }).output
+  ).toContain('icon sizes must be text')
   expect(brand({ brand: editBrand({ name: 123 }) }).output).toContain(
     'name must be text'
   )
@@ -474,10 +529,7 @@ test('publishes the default background, and refuses an unknown fit or a file tha
     }),
   })
   expect(ok, output).toBe(true)
-  expect(
-    settingsOf(readFileSync(path.join(out, 'index.html'), 'utf8')).brand
-      .background
-  ).toEqual({
+  expect(settingsOf(out).brand.background).toEqual({
     light: '/brand/logo-light.svg',
     dark: '/brand/logo-dark.svg',
     fit: 'contain',
@@ -488,10 +540,7 @@ test('publishes the default background, and refuses an unknown fit or a file tha
     brand: editBrand({ background: { light: 'logo-light.svg' } }),
   })
   expect(light.ok, light.output).toBe(true)
-  expect(
-    settingsOf(readFileSync(path.join(light.out, 'index.html'), 'utf8')).brand
-      .background
-  ).toEqual({
+  expect(settingsOf(light.out).brand.background).toEqual({
     light: '/brand/logo-light.svg',
     dark: '/brand/logo-light.svg',
     fit: 'cover',
@@ -693,7 +742,7 @@ test('refuses an unknown role, a missing token, a path outside the brand and uns
   ).toBe(true)
 })
 
-test('the build deployed without settings says it is not configured', async ({
+test('the build deployed without settings says it is not configured, and one whose settings cannot be read tries again by itself', async ({
   page,
 }) => {
   const port = 4600 + Math.floor(Math.random() * 300)
@@ -723,6 +772,65 @@ test('the build deployed without settings says it is not configured', async ({
     await expect(
       page.getByRole('heading', { name: 'This webmail is not configured' })
     ).toBeVisible()
+
+    // The server busy, then no answer at all
+    let failing: 'busy' | 'cut' | null = 'busy'
+    await page.route('**/settings.json', (route) =>
+      failing === 'busy'
+        ? route.fulfill({ status: 503 })
+        : failing === 'cut'
+          ? route.abort()
+          : route.fulfill({
+              json: {
+                backend: 'aaaaa-aa',
+                network: 'local',
+                derivationOrigin: null,
+                brand: {
+                  name: 'Back <again>',
+                  label: 'Back again',
+                  tagline: '',
+                  logo: null,
+                  background: null,
+                  dark: false,
+                  icons: [
+                    { href: '/a.svg', type: 'image/svg+xml', sizes: 'any' },
+                  ],
+                  appleTouch: '/a.png',
+                },
+              },
+            })
+    )
+    const failed = page.getByRole('heading', {
+      name: 'The webmail could not load',
+    })
+    // The theme kept in this browser stays, as the brand is not known yet
+    const theme = () =>
+      page.evaluate(() => document.documentElement.dataset.theme)
+    await page.evaluate(() => window.localStorage.setItem('theme', 'dark'))
+    await page.reload()
+    await expect(failed).toBeVisible()
+    expect(await theme()).toBe('dark')
+    failing = 'cut'
+    const again = page.waitForEvent('framenavigated')
+    await page.getByRole('button', { name: 'Reload' }).click()
+    await again
+    await expect(failed).toBeVisible()
+    // Back, without a click
+    failing = null
+    await expect(
+      page.getByRole('heading', { name: 'Back again' })
+    ).toBeVisible()
+    await expect(page).toHaveTitle('Back <again>')
+    // This brand has no dark theme
+    expect(await theme()).toBeUndefined()
+    const icon = page.locator('link[rel="icon"]')
+    await expect(icon).toHaveAttribute('href', '/a.svg')
+    await expect(icon).toHaveAttribute('type', 'image/svg+xml')
+    await expect(icon).toHaveAttribute('sizes', 'any')
+    await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute(
+      'href',
+      '/a.png'
+    )
   } finally {
     server.kill()
   }

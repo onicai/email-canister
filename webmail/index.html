@@ -4,6 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mail</title>
+    <!-- The deployment's own files, beside this build: brand/brand.mjs writes them -->
+    <link rel="stylesheet" href="/brand.css" vite-ignore />
+    <link
+      rel="preload"
+      href="/settings.json"
+      as="fetch"
+      crossorigin
+      vite-ignore
+    />
   </head>
   <body>
     <div id="root"></div>

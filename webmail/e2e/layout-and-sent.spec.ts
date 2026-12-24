@@ -167,14 +167,11 @@ test('the navigation, beside the page, holds the folders, with the account at it
   await expect(logo).toHaveAttribute('alt', 'Test')
   // A logo with no alt of its own is named by the label
   const unnamed = await context.newPage()
-  await unnamed.route('**/*', async (route) => {
-    if (route.request().resourceType() !== 'document') return route.fallback()
-    const html = await (await route.fetch()).text()
-    expect(html).toContain('"alt":"Test"')
-    await route.fulfill({
-      contentType: 'text/html',
-      body: html.replace('"alt":"Test"', '"alt":""'),
-    })
+  await unnamed.route('**/settings.json', async (route) => {
+    const settings = await (await route.fetch()).json()
+    expect(settings.brand.logo.alt).toBe('Test')
+    settings.brand.logo.alt = ''
+    await route.fulfill({ json: settings })
   })
   await unnamed.goto(page.url())
   await expect(nav(unnamed).locator('.brand .logo')).toHaveAttribute(
@@ -2725,6 +2722,21 @@ test('a newer webmail deployed shows a banner when the page comes back into view
   await page.waitForTimeout(500)
   await expect(page.getByTestId('address')).toHaveText(`alice@${DOMAIN}`)
   await expect(banner).toHaveCount(0)
+
+  // The same build with other settings is a deploy too
+  await page.route('**/settings.json', async (route) => {
+    const response = await route.fetch()
+    const settings = await response.json()
+    settings.brand.tagline = 'Another tagline.'
+    await route.fulfill({ response, json: settings })
+  })
+  await backInView(page)
+  await expect(banner).toBeVisible()
+  await page.unrouteAll()
+  await markPage(page)
+  await banner.getByRole('button', { name: 'Reload' }).click()
+  await reloaded(page)
+  await expect(page.getByTestId('address')).toHaveText(`alice@${DOMAIN}`)
 
   // Closed, it leaves the page as it is
   await serveNewer(page)

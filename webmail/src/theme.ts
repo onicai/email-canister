@@ -36,8 +36,14 @@ export function applyTheme(theme: Theme): void {
   changed.forEach((listener) => listener())
 }
 
+// Set before the deployment's settings are read; startTheme then drops a choice
+// that the brand has no dark theme for
 const kept = stored(KEY)
-applyTheme(kept === 'light' || kept === 'dark' ? kept : 'system')
+if (kept === 'light' || kept === 'dark') {
+  current = kept
+  document.documentElement.dataset.theme = kept
+}
+export const startTheme = () => applyTheme(current)
 
 // Whether the page shows its dark theme now. As the system is set, a brand
 // with no dark theme still swaps its logo and picture, as it did before

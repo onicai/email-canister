@@ -7,17 +7,19 @@ export type Background = {
   dark: string
   fit: 'cover' | 'contain'
 }
+export type Icon = { href: string; type: string; sizes: string | null }
 export type Brand = {
   name: string
   label: string
   tagline: string
   logo: Logo | null
   background: Background | null
-  dark?: boolean // whether it has a dark theme, which a member can choose
+  dark: boolean // whether it has a dark theme, which a member can choose
+  icons: Icon[]
+  appleTouch: string | null
 }
 export type Loaded = {
   brand: Brand
-  links: string[]
   outputs: Map<string, Buffer | string>
   warnings: string[]
 }
@@ -29,7 +31,6 @@ export type Settings = {
 
 export class BrandError extends Error {}
 export const TYPES: Record<string, string>
-export function escapeHtml(text: string): string
 export function contrast(a: string, b: string): number | null
 export function loadBrand(folder: string | undefined): Loaded
 export function checkSettings(options: {
@@ -37,11 +38,7 @@ export function checkSettings(options: {
   network?: string
   origin?: string
 }): Settings
-export function applyToHtml(
-  html: string,
-  loaded: Loaded,
-  settings: Settings
-): string
+export function settingsJson(loaded: Loaded, settings: Settings): string
 export function writeWebmail(options: {
   dist: string
   out: string
