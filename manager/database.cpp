@@ -53,10 +53,16 @@ CREATE TABLE approvals(
   PRIMARY KEY(proposal, principal)
 ) WITHOUT ROWID;
 
+-- The ones that count: of whoever is an approver by the present settings
+CREATE VIEW present_approvals AS
+  SELECT a.proposal, a.principal, a.at_ns FROM state s
+  JOIN approvers p ON p.settings = CAST(s.value AS INTEGER)
+  JOIN approvals a ON a.principal = p.principal
+  WHERE s.name = 'settings';
+
 CREATE TABLE uploads(
   principal TEXT PRIMARY KEY,
-  size INTEGER NOT NULL,
-  pieces INTEGER NOT NULL DEFAULT 0 -- those that came
+  size INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE upload_pieces(
   principal TEXT NOT NULL,

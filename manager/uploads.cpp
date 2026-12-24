@@ -34,7 +34,9 @@ void start(const std::string &who, uint64_t size) {
 
 int64_t add(const std::string &who, uint64_t number,
             const std::vector<uint8_t> &data) {
-  Query row("SELECT size, pieces FROM uploads WHERE principal = ?", who);
+  Query row("SELECT size, (SELECT count(*) FROM upload_pieces p WHERE "
+            "p.principal = uploads.principal) FROM uploads WHERE principal = ?",
+            who);
   if (!row.next()) IC_API::trap("start the upload first");
   const auto size = static_cast<uint64_t>(row.integer(0));
   const auto next = static_cast<uint64_t>(row.integer(1));
@@ -46,7 +48,6 @@ int64_t add(const std::string &who, uint64_t number,
     IC_API::trap("piece " + std::to_string(next) + " has " +
                  std::to_string(wanted) + " bytes");
   run("INSERT INTO upload_pieces VALUES(?, ?, ?)", who, number, data);
-  run("UPDATE uploads SET pieces = ? WHERE principal = ?", next + 1, who);
   return static_cast<int64_t>(pieces_of(size) - next - 1);
 }
 
@@ -69,15 +70,10 @@ bool is_version(const std::string &text) {
 
 void make_release(const std::string &who, int64_t proposal,
                   const std::string &version, const std::string &sha256) {
+  const int64_t size =
+      database::number("SELECT size FROM uploads WHERE principal = ?", who);
   std::vector<uint8_t> wasm;
-  {
-    Query upload("SELECT size, pieces FROM uploads WHERE principal = ?", who);
-    if (!upload.next() ||
-        static_cast<uint64_t>(upload.integer(1)) !=
-            pieces_of(static_cast<uint64_t>(upload.integer(0))))
-      IC_API::trap("upload the whole wasm first");
-    wasm.reserve(static_cast<size_t>(upload.integer(0)));
-  }
+  wasm.reserve(static_cast<size_t>(size));
   Query piece("SELECT data FROM upload_pieces WHERE principal = ? "
               "ORDER BY number",
               who);
@@ -85,6 +81,8 @@ void make_release(const std::string &who, int64_t proposal,
     const std::vector<uint8_t> data = piece.blob(0);
     wasm.insert(wasm.end(), data.begin(), data.end());
   }
+  if (wasm.empty() || wasm.size() != static_cast<size_t>(size))
+    IC_API::trap("upload the whole wasm first");
   const std::string found = sha256_hex(wasm.data(), wasm.size());
   if (found != sha256) IC_API::trap("your upload has the sha256 " + found);
   run("INSERT INTO releases(proposal, version, sha256, size) "
@@ -102,11 +100,11 @@ void drop_release(int64_t proposal) {
 }
 
 void drop_strangers(int64_t settings) {
-  const char *const strangers =
-      " WHERE principal NOT IN "
-      "(SELECT principal FROM approvers WHERE settings = ?)";
-  run((std::string("DELETE FROM uploads") + strangers).c_str(), settings);
-  run((std::string("DELETE FROM upload_pieces") + strangers).c_str(), settings);
+  run("DELETE FROM uploads WHERE principal NOT IN "
+      "(SELECT principal FROM approvers WHERE settings = ?)",
+      settings);
+  run("DELETE FROM upload_pieces WHERE principal NOT IN "
+      "(SELECT principal FROM uploads)");
 }
 
 } // namespace uploads

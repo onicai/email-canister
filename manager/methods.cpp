@@ -2,7 +2,6 @@
 // caller: the inspection of a call runs on one node, and not for a call from
 // another canister.
 
-#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,6 +42,13 @@ std::string require_approver(IC_API &ic_api) {
   std::string caller = ic_api.get_caller().get_text();
   if (!rules::is_approver(caller)) IC_API::trap(k_approvers_only);
   return caller;
+}
+
+// The same, for the methods that decide something. What is due comes first, as
+// it may change who the approvers are.
+std::string deciding_approver(IC_API &ic_api) {
+  rules::settle();
+  return require_approver(ic_api);
 }
 
 CandidTypeRecord level(rules::Level &level) {
@@ -118,8 +124,7 @@ void upload_chunk() {
 
 void propose() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  rules::settle(); // first: it may change who the approvers are
-  const std::string who = require_approver(ic_api);
+  const std::string who = deciding_approver(ic_api);
 
   std::string kind;
   std::string canister;
@@ -150,8 +155,7 @@ void propose() {
 
 void approve() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  rules::settle();
-  const std::string who = require_approver(ic_api);
+  const std::string who = deciding_approver(ic_api);
   uint64_t id = 0;
   std::string hash;
   CandidArgs args;
@@ -164,8 +168,7 @@ void approve() {
 
 void cancel() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  rules::settle();
-  const std::string who = require_approver(ic_api);
+  const std::string who = deciding_approver(ic_api);
   uint64_t id = 0;
   ic_api.from_wire(CandidTypeNat64{&id});
   rules::cancel(who, static_cast<int64_t>(id));
@@ -174,8 +177,7 @@ void cancel() {
 
 void pause_upgrades() {
   IC_API ic_api(CanisterUpdate{"pause"}, false);
-  rules::settle();
-  const std::string who = require_approver(ic_api);
+  const std::string who = deciding_approver(ic_api);
   std::string why;
   ic_api.from_wire(CandidTypeText{&why});
   rules::pause(who, why);

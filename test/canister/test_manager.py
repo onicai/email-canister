@@ -111,6 +111,10 @@ def fresh(identity: str, four: Dict[str, str]) -> None:
     assert 'version = "0.1.0"' in ask("status")
 
 
+def canister_id(identity: str) -> str:
+    return icp("canister", "status", MANAGER, "--id-only", identity=identity).strip()
+
+
 def new_id(output: str) -> int:
     found = re.fullmatch(r"\s*\(([\d_]+)\s*:\s*nat64\)\s*", output)
     assert found, output
@@ -189,7 +193,7 @@ def test__only_approvers_may_use_it(identity: str) -> None:
     assert APPROVERS_ONLY in ask("work", "()", NOBODY)
     # Another canister's call is not inspected: each method checks it itself
     icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
-    this = icp("canister", "status", MANAGER, "--id-only", identity=identity).strip()
+    this = canister_id(identity)
 
     def forwarded(method: str) -> str:
         return call_canister_api(
@@ -340,7 +344,7 @@ def test__adding_a_deployment_takes_two(identity: str) -> None:
     assert canister in ask("deployments")
     again = f'(variant {{ add_deployment = principal "{canister}" }})'
     assert "has this deployment already" in ask("propose", again, USER_A)
-    this = icp("canister", "status", MANAGER, "--id-only", identity=identity).strip()
+    this = canister_id(identity)
     itself = f'(variant {{ add_deployment = principal "{this}" }})'
     assert "no deployment's backend" in ask("propose", itself, USER_A)
 

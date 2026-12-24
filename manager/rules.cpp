@@ -1,6 +1,5 @@
 #include "rules.h"
 
-#include <algorithm>
 #include <set>
 
 #include "database.h"
@@ -23,6 +22,13 @@ const int64_t k_second_ns = 1'000'000'000;
 
 void require(bool ok, const std::string &refused) {
   if (!ok) IC_API::trap(refused);
+}
+
+// Principals that are no approver and no deployment: everyone, the IC itself,
+// and this canister
+bool reserved(const std::string &principal, const std::string &self) {
+  return principal == "2vxsx-fae" || principal == "aaaaa-aa" ||
+         principal == self;
 }
 
 std::string state(const char *name) {
@@ -59,9 +65,7 @@ void require_valid(const rules::Settings &s, const std::string &self) {
           "there are 1 to 20 approvers");
   std::set<std::string> known;
   for (const std::string &approver : s.approvers) {
-    require(approver != "2vxsx-fae" && approver != "aaaaa-aa" &&
-                approver != self,
-            approver + " cannot be an approver");
+    require(!reserved(approver, self), approver + " cannot be an approver");
     require(known.insert(approver).second, approver + " is named twice");
   }
   for (const rules::Level &level :
@@ -81,7 +85,7 @@ void require_valid(const rules::Settings &s, const std::string &self) {
           "a proposal expires after a minute to 60 days");
 }
 
-int64_t store(rules::Settings settings) {
+int64_t store(const rules::Settings &settings) {
   run("INSERT INTO settings(routine_approvals, routine_wait, "
       "release_approvals, release_wait, urgent_approvals, urgent_wait, "
       "settings_approvals, settings_wait, expire) "
@@ -185,10 +189,8 @@ int64_t next_due() {
   std::vector<Open> open;
   {
     Query row("SELECT id, present, created_ns, ready_ns, (SELECT count(*) FROM "
-              "approvals a JOIN approvers p ON p.principal = a.principal "
-              "WHERE a.proposal = proposals.id AND p.settings = ?), kind "
-              "FROM proposals WHERE state = 'open' ORDER BY id",
-              present);
+              "present_approvals WHERE proposal = proposals.id), kind "
+              "FROM proposals WHERE state = 'open' ORDER BY id");
     while (row.next())
       open.push_back({row.integer(0), row.integer(1), row.integer(2),
                       row.integer(3), row.integer(4), row.text(5)});
@@ -218,11 +220,10 @@ int64_t next_due() {
     const int64_t ready_ns = p.ready_ns != 0 ? p.ready_ns : now();
     if (p.ready_ns == 0)
       run("UPDATE proposals SET ready_ns = ? WHERE id = ?", ready_ns, p.id);
-    const int64_t due_ns =
-        ready_ns + static_cast<int64_t>(level.wait_seconds) * k_second_ns;
-    if (due_ns <= now() && (first == 0 || due_ns < first_ns)) {
+    const int64_t due = rules::due_ns(level, ready_ns);
+    if (due <= now() && (first == 0 || due < first_ns)) {
       first = p.id;
-      first_ns = due_ns;
+      first_ns = due;
     }
   }
   return first;
@@ -253,10 +254,13 @@ const Level &level_of(const Settings &settings, const std::string &kind) {
   return settings.settings;
 }
 
+int64_t due_ns(const Level &level, int64_t ready_ns) {
+  return ready_ns + static_cast<int64_t>(level.wait_seconds) * k_second_ns;
+}
+
 int64_t propose_deployment(const std::string &who, const std::string &self,
                            const std::string &canister) {
-  require(canister != self && canister != "aaaaa-aa" && canister != "2vxsx-fae",
-          "this is no deployment's backend");
+  require(!reserved(canister, self), "this is no deployment's backend");
   require(number("SELECT count(*) FROM deployments WHERE canister = ?",
                  canister) == 0,
           "the manager has this deployment already");
@@ -293,7 +297,6 @@ int64_t propose_settings(const std::string &who, const std::string &self,
 }
 
 void approve(const std::string &who, int64_t id, const std::string &hash) {
-  settle();
   Query row("SELECT state, hash FROM proposals WHERE id = ?", id);
   require(row.next(), "no such proposal");
   require(row.text(0) == "open", "the proposal is " + row.text(0));
@@ -306,7 +309,6 @@ void approve(const std::string &who, int64_t id, const std::string &hash) {
 }
 
 void cancel(const std::string &who, int64_t id) {
-  settle();
   Query row("SELECT state, kind, settings FROM proposals WHERE id = ?", id);
   require(row.next(), "no such proposal");
   const std::string kind = row.text(1);
@@ -325,7 +327,6 @@ void cancel(const std::string &who, int64_t id) {
 }
 
 void pause(const std::string &who, const std::string &why) {
-  settle();
   require(!why.empty() && why.size() <= 500, "say why, in 1 to 500 characters");
   require(paused().empty(), "it is paused already: " + paused());
   set_state("paused", why);

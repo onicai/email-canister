@@ -176,12 +176,9 @@ void proposals() {
     p.state = row.text(7);
     p.ended_ns = row.integer(8);
     if (p.state == "open" && row.integer(6) != 0)
-      p.due_ns = row.integer(6) +
-                 static_cast<int64_t>(level.wait_seconds) * 1'000'000'000;
-    Query by("SELECT a.principal FROM approvals a JOIN approvers p "
-             "ON p.principal = a.principal JOIN state s "
-             "ON s.name = 'settings' AND p.settings = CAST(s.value AS INTEGER) "
-             "WHERE a.proposal = ? ORDER BY a.at_ns",
+      p.due_ns = rules::due_ns(level, row.integer(6));
+    Query by("SELECT principal FROM present_approvals WHERE proposal = ? "
+             "ORDER BY at_ns",
              p.id);
     while (by.next())
       p.approvals.push_back(by.text(0));

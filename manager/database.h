@@ -42,7 +42,6 @@ public:
 
   std::string text(int column) { return m_stmt.column_text(column); }
   int64_t integer(int column) { return m_stmt.column_integer(column); }
-  bool null(int column) { return m_stmt.column_is_null(column); }
   std::vector<uint8_t> blob(int column);
 
 private:

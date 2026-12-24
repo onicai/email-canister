@@ -47,10 +47,14 @@ void pause(const std::string &who, const std::string &why);
 std::string paused(); // why, or empty
 
 // Carries out what is due, and ends what expired. Every method that decides
-// something calls it first, so that it decides on what holds now.
+// something calls it first, before it looks who the approvers are, so that it
+// decides on what holds now.
 void settle();
 
 // The approvals a proposal of this kind needs and its wait, by `settings`
 const Level &level_of(const Settings &settings, const std::string &kind);
+
+// When a proposal that has them since `ready_ns` takes effect
+int64_t due_ns(const Level &level, int64_t ready_ns);
 
 } // namespace rules
