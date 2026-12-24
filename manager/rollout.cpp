@@ -191,9 +191,7 @@ void try_again(const std::string &who, const std::string &canister) {
 
 bool tried(const Job &job) {
   return number("SELECT count(*) FROM jobs WHERE canister = ?1 AND "
-                "proposal = ?2 AND kind = 'upgrade' AND id < ?3 AND "
-                "created_ns >= (SELECT added_ns FROM deployments WHERE "
-                "canister = ?1)",
+                "proposal = ?2 AND kind = 'upgrade' AND id < ?3",
                 job.canister, job.proposal, job.id) != 0;
 }
 

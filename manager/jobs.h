@@ -81,8 +81,8 @@ struct Snapshot {
   std::string id;
 };
 std::optional<Snapshot> old_snapshot();
-// One of this canister that is kept for some more time
-std::optional<Snapshot> kept_snapshot(const std::string &canister);
+// Those of this canister that are kept for some more time
+std::vector<Snapshot> kept_snapshots(const std::string &canister);
 void snapshot_deleted(int64_t job);
 void keep_snapshot(int64_t job, int64_t seconds);
 

@@ -56,20 +56,23 @@ std::optional<jobs::Job> one(const std::string &where, const Args &...args) {
   return read(row);
 }
 
-// A snapshot to delete some day, but not one that a proposal asks to go back to
+// The snapshots to delete some day, but not one that a proposal asks to go back
+// to
 template <class T>
-std::optional<jobs::Snapshot> snapshot_with(const std::string &condition,
-                                            const T &value) {
+std::vector<jobs::Snapshot> snapshots_with(const std::string &condition,
+                                           const T &value) {
   const std::string sql =
       "SELECT id, canister, snapshot FROM jobs WHERE delete_ns != 0 AND " +
       condition +
       " AND NOT EXISTS (SELECT 1 FROM proposals WHERE state = 'open' AND "
       "kind = 'restore' AND upgrade = jobs.id) AND NOT EXISTS (SELECT 1 FROM "
       "jobs r WHERE r.of = jobs.id AND r.ended_ns = 0) "
-      "ORDER BY delete_ns LIMIT 1";
+      "ORDER BY delete_ns";
   Query row(sql.c_str(), value);
-  if (!row.next()) return std::nullopt;
-  return jobs::Snapshot{row.integer(0), row.text(1), row.text(2)};
+  std::vector<jobs::Snapshot> found;
+  while (row.next())
+    found.push_back({row.integer(0), row.text(1), row.text(2)});
+  return found;
 }
 
 std::string name_of(const jobs::Job &job) {
@@ -234,11 +237,13 @@ void handed_back(Job &job) {
 }
 
 std::optional<Snapshot> old_snapshot() {
-  return snapshot_with("delete_ns <= ?", now());
+  const std::vector<Snapshot> found = snapshots_with("delete_ns <= ?", now());
+  if (found.empty()) return std::nullopt;
+  return found.front();
 }
 
-std::optional<Snapshot> kept_snapshot(const std::string &canister) {
-  return snapshot_with("canister = ?", canister);
+std::vector<Snapshot> kept_snapshots(const std::string &canister) {
+  return snapshots_with("canister = ?", canister);
 }
 
 void snapshot_deleted(int64_t job) {

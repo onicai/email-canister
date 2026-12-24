@@ -169,6 +169,70 @@ def test__trying_again_checks_what_runs_there(group: Group) -> None:
     assert taken in group.snapshots(NEAR)
 
 
+def test__a_corrected_release_can_have_the_same_version(group: Group) -> None:
+    put_old(group)
+    group.groups([NEAR])
+    version = group.next_version()
+    before = group.newest()
+    group.approve(backend(version), version)
+    group.began(before + 1)
+    assert group.ended() == "done"
+    group.withdraw()
+    corrected = backend(version)  # another end of the hold: another wasm
+    group.approve(corrected, version)
+    group.began(before + 2)
+    assert group.ended() == "done" and sha(corrected) in group.runs(NEAR)
+
+
+def test__one_that_is_added_again_is_still_checked(group: Group) -> None:
+    put_old(group)
+    group.groups([NEAR])
+    version = group.next_version()
+    new = backend(version, held_until_ns=None, problems=["a table is broken"])
+    before = group.newest()
+    group.approve(new, version)
+    group.began(before + 1)
+    assert group.ended() == "failed"
+    group.settle("resume")
+    controllers = ("canister", "settings", "update", NEAR)
+    group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
+    group.fail("", "", grace=5)
+    group.try_again(NEAR)
+    assert group.ended() == "failed" and group.ended_at(NEAR)
+    group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
+    group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
+    group.settle("resume")
+    group.began(before + 3)
+    assert group.ended() == "failed" and "a table is broken" in group.note()
+    assert not waits(group)
+
+
+def test__one_that_is_back_is_in_hand_again(group: Group) -> None:
+    put_old(group)
+    group.groups([NEAR])
+    version = group.next_version()
+    group.fail("undo_load", " ".join(["refuse"] * 100), grace=5)
+    before = group.newest()
+    broken = ["a table is broken"]
+    group.approve(backend(version, problems=broken), version)
+    group.began(before + 1)
+    wait_until(lambda: "undo_load: " in group.note(), "the refusal")
+    group.fail("status", " ".join(["vanish"] * 500), grace=5)
+
+    def aside() -> bool:
+        group.ask("wake")
+        return "aside = true" in group.job()
+
+    wait_until(aside, "that it is set aside")
+    group.fail("status", "", grace=5)
+    # It is in the middle of a restore, which goes before all others
+    wait_until(lambda: not aside(), "that it is in hand")
+    assert "ended_ns = null" in group.job()
+    assert "idle = false" in group.ask("status")
+    group.fail("", "")
+    assert group.ended() == "restored"
+
+
 def test__a_restore_that_changed_nothing_takes_nothing_away(group: Group) -> None:
     put_old(group)
     group.groups([NEAR])

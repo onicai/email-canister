@@ -153,15 +153,23 @@ def test__a_deployment_without_room_for_a_snapshot_is_not_touched(
     assert sha(old) in group.runs(NEAR) and len(group.snapshots(NEAR)) == 10
 
 
-def test__the_managers_own_old_snapshot_leaves_room(group: Group) -> None:
+def test__the_managers_own_old_snapshots_leave_room(group: Group) -> None:
     put_old(group)
-    for _ in range(2):
+    # The snapshot of an upgrade that failed goes with that of the next one
+    for answer in ({"held_until_ns": None}, {}, {}):
         version = group.next_version()
-        group.approve(backend(version), version)
+        group.approve(backend(version, **answer), version)
         group.start(version, NEAR)
-        assert group.ended() == "done", group.note()
+        assert group.ended() == ("failed" if answer else "done"), group.note()
+        if answer:
+            group.settle("resume")
+            continue
+        if len(group.snapshots(NEAR)) == 2:
+            gone = text(group.job(1), "snapshot")
+            assert gone in group.snapshots(NEAR)
+            group.run("canister", "snapshot", "delete", NEAR, gone)
         group.run("canister", "stop", NEAR)
-        for _ in range(9 - len(group.snapshots(NEAR)) + 1):
+        for _ in range(10 - len(group.snapshots(NEAR))):
             group.run("canister", "snapshot", "create", NEAR)
         group.run("canister", "start", NEAR)
         assert len(group.snapshots(NEAR)) == 10
@@ -379,7 +387,7 @@ def test__only_a_known_older_release_is_upgraded(group: Group) -> None:
     assert sha(unknown) in group.runs(NEAR)
     group.install(NEAR, newer)
     group.try_again(NEAR)
-    assert group.ended() == "done" and "which is not older" in group.note()
+    assert group.ended() == "done" and "which is newer" in group.note()
     assert sha(newer) in group.runs(NEAR) and not group.paused()
 
     old = put_old(group)

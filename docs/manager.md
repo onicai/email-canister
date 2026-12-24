@@ -54,13 +54,13 @@ The settings name the deployments of group 1, such as a test deployment, and of 
 
 The manager upgrades one deployment at a time, and writes each step down before it asks for it. In groups 1 and 2, the next one waits for the last look at the one before. In group 3 it does not.
 
-1. **Look.** The deployment has to run an older release that was approved here once, and only its controllers may be able to read its snapshots. So approve the release that your deployments run today first.
+1. **Look.** The deployment has to run a release that was approved here once, and no newer one, and only its controllers may be able to read its snapshots. So approve the release that your deployments run today first.
 2. **Reserve.** A snapshot counts as storage, so it can double the cycles that the IC wants the deployment to keep. While there is one, the manager lowers a freezing threshold of more than 30 days to 30 days. It also deletes the snapshot of the upgrade before, if that one went well.
 3. **Send** the wasm in pieces to the deployment's own store, while it still runs. This works on any subnet.
 4. **Stop** it, and take a **snapshot**.
 5. **Install** the release as an upgrade, with the argument that makes the backend refuse mail for a while (`hold_seconds`): senders try again later, so no mail is lost.
 6. **Start** it, and **check** it with `upgrade_health`: the version, whether mail is still refused, the databases, and whether every mailbox file is converted.
-7. **Finish**: mail comes in. A last look follows after `look_again_seconds`. The snapshot is deleted after `keep_seconds`, and then the deployment gets its own freezing threshold back. The manager tries that each hour until it works; `deployments` shows it meanwhile.
+7. **Finish**: mail comes in. A last look follows after `look_again_seconds`. The snapshot is deleted after `keep_seconds`, and then the deployment gets its own freezing threshold back. The manager tries that each hour until it works, also when the deployment has too few cycles for it and so refuses mail until a top-up; `deployments` shows it meanwhile.
 
 What happens when something goes wrong:
 

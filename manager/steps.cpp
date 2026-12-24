@@ -277,8 +277,9 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
   Query known("SELECT version FROM known WHERE sha256 = ?", present);
   if (!known.next())
     return {"failed", "it runs a wasm that is no approved release: " + present};
-  if (uploads::order_of(known.text(0)) >= uploads::order_of(job.version))
-    return {"done", "it runs " + known.text(0) + ", which is not older"};
+  // A release with the same number can take the place of a withdrawn one
+  if (uploads::order_of(known.text(0)) > uploads::order_of(job.version))
+    return {"done", "it runs " + known.text(0) + ", which is newer"};
   if (status.settings.snapshot_visibility.kind !=
       IC_Visibility::Kind::Controllers)
     return {"failed", "others than its controllers can read its snapshots, and "
@@ -461,10 +462,14 @@ IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
   auto snapshots =
       co_await made(job.step, IC_Management::list_canister_snapshots(canister));
   if (gone(run)) co_return false;
-  // The next step deletes this one
-  const std::optional<jobs::Snapshot> old = jobs::kept_snapshot(job.canister);
-  const size_t room = old && snapshots && has(*snapshots, old->id) ? 1 : 0;
-  if (snapshots && snapshots->size() >= k_max_snapshots + room) {
+  // Without those that the next step deletes
+  const std::vector<jobs::Snapshot> old = jobs::kept_snapshots(job.canister);
+  if (snapshots && snapshots->size() >=
+                       k_max_snapshots +
+                           std::count_if(old.begin(), old.end(),
+                                         [&snapshots](const jobs::Snapshot &s) {
+                                           return has(*snapshots, s.id);
+                                         })) {
     job.note = "it has no room for a snapshot: delete one";
     jobs::end(job, "failed");
     co_return false;
@@ -510,16 +515,19 @@ IC_Task<IC_CallResult<void>> set_threshold(std::string canister,
 // Makes room for the snapshot: deletes the one of the release before, lowers
 // the reserve, and clears the store that the wasm goes to
 IC_Task<bool> reserve(Job job, IC_CanisterStatus status, uint64_t run) {
-  if (const auto old = jobs::kept_snapshot(job.canister)) {
+  if (const std::vector<jobs::Snapshot> kept =
+          jobs::kept_snapshots(job.canister);
+      !kept.empty()) {
+    const jobs::Snapshot &old = kept.front();
     // Counted before the call, as a trap undoes what follows it
     if (++job.tries > k_max_tries) {
-      job.note = "the snapshot of job " + std::to_string(old->job) +
+      job.note = "the snapshot of job " + std::to_string(old.job) +
                  " cannot be deleted";
       jobs::end(job, "failed");
       co_return false;
     }
     jobs::save(job);
-    const bool deleted = co_await delete_snapshot(*old, run);
+    const bool deleted = co_await delete_snapshot(old, run);
     if (gone(run)) co_return false;
     if (deleted) job.tries = 0;
     jobs::again(job, deleted ? 0 : soon(30));
@@ -992,7 +1000,9 @@ IC_Task<bool> raise(jobs::Reserve reserve, uint64_t run) {
       "status",
       IC_Management::canister_status(CandidTypePrincipal{reserve.canister}));
   if (gone(run) || !status) co_return false;
-  // Unless somebody else set another one meanwhile
+  // Unless somebody else set another one meanwhile. Also when it freezes the
+  // deployment: with so few cycles it would be frozen without the upgrade too,
+  // and that protects its mail.
   if (status->settings.freezing_threshold == k_low_reserve) {
     auto raised = co_await made(
         "raise", set_threshold(reserve.canister,
@@ -1070,8 +1080,9 @@ IC_Task<bool> step(uint64_t run) {
   if (job.unseen != 0) {
     job.unseen = 0;
     // Not when its start failed before that: only a start ends that trouble
-    if (job.step == "check" || job.step == "finish" || job.tries == 0)
-      job.trouble_ns = job.aside = 0;
+    const bool starting =
+        job.step == "start" || job.step == "undo_start" || job.step == "reopen";
+    if (!starting || job.tries == 0) job.trouble_ns = job.aside = 0;
     jobs::save(job);
   }
   // After the status, as a release can be withdrawn while that is under way
