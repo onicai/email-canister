@@ -3,7 +3,9 @@
 // upgraded between the call and its answer. So a command is only repeated or
 // given up when the facts say that it did not happen.
 //
-//   look, send        the deployment still runs, nothing was touched
+//   look, reserve, send
+//                     the deployment still runs. Its reserve of cycles is
+//                     lowered while it has a snapshot, as that counts double
 //   stop, snapshot    a failure starts the same version again (reopen)
 //   install           upgraded with a hold: it refuses mail for a while
 //   start, check      the new version runs, and still refuses mail
@@ -16,7 +18,6 @@
 #include <algorithm>
 #include <limits>
 #include <optional>
-#include <sstream>
 #include <vector>
 
 #include "api.h"
@@ -26,8 +27,10 @@
 #include "ic_async.h"
 #include "ic_management.h"
 #include "jobs.h"
+#include "rollout.h"
 #include "rules.h"
 #include "sha256.h"
+#include "uploads.h"
 
 using database::k_second_ns;
 using database::now;
@@ -41,7 +44,8 @@ const uint64_t k_every_ns = 60'000'000'000;
 
 // A call without an answer can still take effect: for so long, the manager
 // waits for that instead of deciding that it did not
-int64_t g_grace_ns = 600 * k_second_ns;
+const int64_t k_grace_ns = 600 * k_second_ns;
+int64_t g_grace_ns = k_grace_ns;
 // A run without a sign of life for so long has trapped. No call takes longer:
 // the IC answers a bounded one within 5 minutes.
 int64_t g_run_ns = 400 * k_second_ns;
@@ -61,6 +65,11 @@ const int64_t k_lost_undo = 30;
 const size_t k_max_snapshots = 10; // the IC's, for one canister
 const uint64_t k_health_seconds = 60;
 const __uint128_t k_trillion = 1'000'000'000'000;
+// The freezing threshold, in seconds, of a deployment with a snapshot: at more,
+// a snapshot would need cycles for twice that time
+const __uint128_t k_low_reserve = 30 * 86'400;
+// A deployment that cannot be reached or started for so long is set aside
+const int64_t k_aside_seconds = 1800;
 // For the upgrade in hand to end in any case. The freezing threshold in the
 // manager's own settings is the reserve below it.
 const __uint128_t k_own_cycles = k_trillion / 2;
@@ -125,6 +134,7 @@ bool not_ours(const IC_CallError &error) {
 
 // Between two tries, less in a test that waits less for an effect
 int64_t soon(int64_t seconds) {
+  if (g_grace_ns >= k_grace_ns) return seconds;
   return std::min(seconds, g_grace_ns / k_second_ns);
 }
 
@@ -137,9 +147,12 @@ void on_timer() { work(); }
 // What a test made of the next command of a step
 std::string g_fail_step;
 std::string g_fail_how;
+std::string g_in_hand; // the canister of the present step
 
 bool injected(const std::string &step, const char *how) {
-  if (step != g_fail_step || !g_fail_how.starts_with(how)) return false;
+  if (step != g_fail_step && step + " " + g_in_hand != g_fail_step)
+    return false;
+  if (!g_fail_how.starts_with(how)) return false;
   const size_t next = g_fail_how.find(' '); // what the command after it does
   g_fail_how = next == std::string::npos ? "" : g_fail_how.substr(next + 1);
   return true;
@@ -214,10 +227,12 @@ std::vector<IC_Blob> piece_hashes(int64_t release) {
   return hashes;
 }
 
-// The post_upgrade argument that makes a deployment refuse mail for a while
+// The post_upgrade argument: the deployment refuses mail for a while, and from
+// then on leaves its releases to the manager
 IC_Blob hold_argument() {
   CandidTypeRecord hold;
   hold.append("hold_seconds", CandidTypeNat64{rules::present().hold_seconds});
+  hold.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
   CandidArgs args;
   args.append(hold);
   return CandidSerialize(args).get_B().vec_uint8_t();
@@ -239,37 +254,46 @@ bool approved(const Job &job) {
                 job.proposal) != 0;
 }
 
-// X.Y.Z as one number, each part below 10,000
-int64_t order_of(const std::string &version) {
-  int64_t order = 0;
-  std::stringstream parts(version);
-  for (std::string part; std::getline(parts, part, '.');)
-    order = order * 10'000 + std::stoll(part);
-  return order;
-}
-
-// Why this deployment is not upgraded now, or empty
-std::string unfit(const Job &job, const IC_CanisterStatus &status) {
+// Why this deployment is not upgraded now, and how its job then ends: done or
+// failed. An empty `how` when it can be upgraded.
+struct Unfit {
+  std::string how;
+  std::string why;
+};
+Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
   const std::string present = runs(status);
-  if (present == job.sha256) return "it runs this release already";
+  if (present == job.sha256) return {"done", "it runs this release already"};
   Query known("SELECT version FROM known WHERE sha256 = ?", present);
   if (!known.next())
-    return "it runs a wasm that is no approved release: " + present;
-  if (order_of(known.text(0)) >= order_of(job.version))
-    return "it runs " + known.text(0) + ", which is not older";
+    return {"failed", "it runs a wasm that is no approved release: " + present};
+  if (uploads::order_of(known.text(0)) >= uploads::order_of(job.version))
+    return {"done", "it runs " + known.text(0) + ", which is not older"};
   if (status.status != IC_API::CanisterStatus::Running)
-    return "it is not running";
+    return {"failed", "it is not running"};
   if (status.settings.snapshot_visibility.kind !=
       IC_Visibility::Kind::Controllers)
-    return "others than its controllers can read its snapshots, and so its "
-           "mail";
-  // A snapshot can double what the canister pays for its memory
-  const __uint128_t frozen =
-      status.idle_cycles_burned_per_day * status.freezing_threshold / 86'400;
-  if (status.cycles < 2 * frozen + k_trillion) return "it has too few cycles";
+    return {"failed", "others than its controllers can read its snapshots, and "
+                      "so its mail"};
   if (g_own_cycles < k_own_cycles)
-    return "the manager has too few cycles itself";
-  return "";
+    return {"failed", "the manager has too few cycles itself"};
+  return {};
+}
+
+// Whether it can pay for the upgrade. A snapshot can double what the canister
+// pays for its memory. The reserve is the lowered one by then.
+bool enough_cycles(const IC_CanisterStatus &status) {
+  const __uint128_t frozen =
+      status.idle_cycles_burned_per_day *
+      std::min(status.settings.freezing_threshold, k_low_reserve) / 86'400;
+  return status.cycles >= 2 * frozen + k_trillion;
+}
+
+// Not upgraded now, which stops nobody else: it is looked at again in a day,
+// as people may have changed that
+void skip(Job &job, const std::string &why) {
+  job.note = why;
+  jobs::end(job, "skipped");
+  jobs::again(job, soon(86'400));
 }
 
 // Puts on record what went wrong. While a failure is being undone, that failure
@@ -407,9 +431,15 @@ std::string wrong(const Job &job, const Health &health) {
 // The steps of a job. Each replies whether to go on at once.
 
 IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
-  if (job.note = unfit(job, status); !job.note.empty()) {
-    jobs::end(job, "failed");
-    co_return false;
+  if (runs(status).empty()) {
+    skip(job, "it has no program: the IC removes it once the cycles are gone");
+    rollout::lost(job.canister);
+    co_return true;
+  }
+  if (const Unfit found = unfit(job, status); !found.how.empty()) {
+    job.note = found.why;
+    jobs::end(job, found.how);
+    co_return true;
   }
   const CandidTypePrincipal canister{job.canister};
   auto snapshots =
@@ -420,18 +450,90 @@ IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::end(job, "failed");
     co_return false;
   }
-  // The store holds 100 pieces, of whatever was sent before
-  std::optional<IC_CallError> error = error_of(snapshots);
-  if (!error) {
-    error = error_of(
-        co_await made(job.step, IC_Management::clear_chunk_store(canister)));
-    if (gone(run)) co_return false;
-  }
-  if (error) {
-    retry(job, *error);
+  if (!snapshots) {
+    retry(job, snapshots.error());
     co_return false;
   }
   job.old_sha256 = runs(status);
+  jobs::go(job, "reserve");
+  co_return true;
+}
+
+// Deletes a snapshot whose time is over, and replies whether it is gone
+IC_Task<bool> delete_snapshot(jobs::Snapshot old, uint64_t run) {
+  const CandidTypePrincipal canister{old.canister};
+  auto deleted = co_await made(
+      "delete",
+      IC_Management::delete_canister_snapshot(canister, from_hex(old.id)));
+  if (gone(run)) co_return false;
+  if (deleted) {
+    jobs::snapshot_deleted(old.job);
+    co_return true;
+  }
+  // Another controller may have deleted it
+  auto snapshots =
+      co_await made("delete", IC_Management::list_canister_snapshots(canister));
+  if (gone(run)) co_return false;
+  const bool there = !snapshots || has(*snapshots, old.id);
+  if (there) jobs::keep_snapshot(old.job, 86'400);
+  else jobs::snapshot_deleted(old.job);
+  co_return !there;
+}
+
+IC_Task<IC_CallResult<void>> set_threshold(std::string canister,
+                                           __uint128_t seconds) {
+  IC_CanisterSettings settings;
+  settings.freezing_threshold = seconds;
+  co_return co_await IC_Management::update_settings(
+      CandidTypePrincipal{canister}, std::move(settings));
+}
+
+// Makes room for the snapshot: deletes the one of the release before, lowers
+// the reserve, and clears the store that the wasm goes to
+IC_Task<bool> reserve(Job job, IC_CanisterStatus status, uint64_t run) {
+  if (const auto old = jobs::kept_snapshot(job.canister)) {
+    // Counted before the call, as a trap undoes what follows it
+    if (++job.tries > k_max_tries) {
+      job.note = "the snapshot of job " + std::to_string(old->job) +
+                 " cannot be deleted";
+      jobs::end(job, "failed");
+      co_return false;
+    }
+    jobs::save(job);
+    const bool deleted = co_await delete_snapshot(*old, run);
+    if (gone(run)) co_return false;
+    if (deleted) job.tries = 0;
+    jobs::again(job, deleted ? 0 : soon(30));
+    co_return deleted;
+  }
+  // Only now, as that snapshot cost it cycles as well
+  if (!enough_cycles(status)) {
+    skip(job, "it has too few cycles");
+    co_return true;
+  }
+  const __uint128_t present = status.settings.freezing_threshold;
+  if (present > k_low_reserve) {
+    // Written down first: whatever becomes of the answer, it is put back
+    jobs::set_reserve(job.canister,
+                      static_cast<int64_t>(std::min<__uint128_t>(
+                          present, std::numeric_limits<int64_t>::max())));
+    auto lowered =
+        co_await made(job.step, set_threshold(job.canister, k_low_reserve));
+    if (gone(run)) co_return false;
+    if (lowered) co_return true; // the next look at the facts goes on
+    retry(job, lowered.error());
+    co_return false;
+  }
+  // The store holds 100 pieces, of whatever was sent before
+  auto cleared = co_await made(
+      job.step,
+      IC_Management::clear_chunk_store(CandidTypePrincipal{job.canister}));
+  if (gone(run)) co_return false;
+  if (!cleared) {
+    retry(job, cleared.error());
+    co_return false;
+  }
+  job.note.clear();
   jobs::go(job, "send");
   co_return true;
 }
@@ -578,6 +680,25 @@ IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
   co_return true;
 }
 
+// Sets the job aside once its deployment gave trouble for long enough, and
+// pauses the queue. When people let it go on, the others do not wait for this
+// one any more, and the manager tries it between them.
+void set_aside(Job &job) {
+  if (job.trouble_ns == 0) job.trouble_ns = now();
+  if (job.aside != 0 ||
+      now() - job.trouble_ns < soon(k_aside_seconds) * k_second_ns)
+    return;
+  job.aside = 1;
+  const std::string what = job.canister + " is set aside, still trying";
+  if (rules::paused().empty()) rules::halt(what);
+  else database::log("", what);
+}
+
+// Until the next try of a deployment that gives trouble
+int64_t patience(const Job &job, int64_t seconds) {
+  return soon(job.aside != 0 ? 600 : seconds);
+}
+
 // Starts the canister: the new version, the restored one, or the one that a
 // failure stopped. A deployment that is down is the worst outcome, so this
 // one never gives up.
@@ -602,8 +723,9 @@ IC_Task<bool> start_it(Job job, IC_CanisterStatus status, uint64_t run) {
     }
     ++job.tries;
   }
-  if (job.tries == k_max_tries)
+  if (job.tries == k_max_tries && job.aside == 0)
     rules::halt(job.canister + " does not start, still trying: " + job.note);
+  if (job.tries != 0) set_aside(job);
   const bool again = job.tries != 0;
   asking(job, status);
   auto result = co_await made(job.step, IC_Management::start_canister(
@@ -611,7 +733,7 @@ IC_Task<bool> start_it(Job job, IC_CanisterStatus status, uint64_t run) {
   if (gone(run)) co_return false;
   answered(job, error_of(result));
   if (!result && again) {
-    jobs::again(job, 60);
+    jobs::again(job, patience(job, 60));
     co_return false;
   }
   co_return true;
@@ -746,7 +868,7 @@ IC_Task<bool> finish(Job job, uint64_t run) {
   jobs::go(job, "watch");
   jobs::again(job, static_cast<int64_t>(rules::present().look_again_seconds) +
                        std::max<int64_t>(held, 0) / k_second_ns);
-  co_return false;
+  co_return true; // the next deployment may not have to wait for the look
 }
 
 IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
@@ -815,6 +937,9 @@ IC_Task<bool> hand_back(Job job, uint64_t run) {
     while (row.next())
       settings.controllers->push_back(row.text(0));
   }
+  // As it was before the manager lowered it
+  if (const int64_t reserve = jobs::reserve_of(job.canister); reserve != 0)
+    settings.freezing_threshold = static_cast<__uint128_t>(reserve);
   job.asked_ns = now();
   jobs::save(job);
   auto updated = co_await made(
@@ -830,36 +955,47 @@ IC_Task<bool> hand_back(Job job, uint64_t run) {
   co_return false;
 }
 
-IC_Task<bool> delete_snapshot(jobs::Snapshot old, uint64_t run) {
-  const CandidTypePrincipal canister{old.canister};
-  auto deleted = co_await made(
-      "delete",
-      IC_Management::delete_canister_snapshot(canister, from_hex(old.id)));
-  if (gone(run)) co_return false;
-  if (deleted) {
-    jobs::snapshot_deleted(old.job);
-    co_return true;
+// Puts a deployment's own reserve back, and replies whether that is settled
+IC_Task<bool> raise(jobs::Reserve reserve, uint64_t run) {
+  // First, as a trap undoes what follows a call
+  jobs::keep_reserve(reserve.canister, soon(3600));
+  auto status = co_await made(
+      "status",
+      IC_Management::canister_status(CandidTypePrincipal{reserve.canister}));
+  if (gone(run) || !status) co_return false;
+  // Unless somebody else set another one meanwhile
+  if (status->settings.freezing_threshold == k_low_reserve) {
+    auto raised = co_await made(
+        "raise", set_threshold(reserve.canister,
+                               static_cast<__uint128_t>(reserve.seconds)));
+    if (gone(run) || !raised) co_return false;
+    database::log("", reserve.canister + " has its reserve of " +
+                          std::to_string(reserve.seconds) + " s again");
   }
-  // Another controller may have deleted it
-  auto snapshots =
-      co_await made("delete", IC_Management::list_canister_snapshots(canister));
-  if (gone(run)) co_return false;
-  const bool there = !snapshots || has(*snapshots, old.id);
-  if (there) jobs::keep_snapshot(old.job, 86'400);
-  else jobs::snapshot_deleted(old.job);
-  co_return !there;
+  jobs::set_reserve(reserve.canister, 0);
+  co_return true;
+}
+
+// What there is to do while no deployment is in hand
+IC_Task<bool> tidy(uint64_t run) {
+  if (const std::optional<jobs::Snapshot> old = jobs::old_snapshot())
+    co_return co_await delete_snapshot(*old, run);
+  // A command that lowered it and whose answer was lost has landed by then
+  if (const std::optional<jobs::Reserve> reserve = jobs::lowered(g_grace_ns))
+    co_return co_await raise(*reserve, run);
+  co_return false;
 }
 
 // Does the next thing there is to do, and replies whether to go on at once
 IC_Task<bool> step(uint64_t run) {
   std::optional<Job> found = jobs::next();
-  if (!found) {
-    std::optional<jobs::Snapshot> old = jobs::old_snapshot();
-    if (!old) co_return false;
-    co_return co_await delete_snapshot(*old, run);
-  }
+  if (!found || jobs::waits(*found)) co_return co_await tidy(run);
   Job job = *found;
+  if (job.id == 0) job.id = jobs::add(job);
   if (job.next_ns > now()) co_return false;
+#ifdef MANAGER_TEST_HOOKS
+  g_in_hand = job.canister;
+#endif
   if (job.step == "queued") {
     jobs::go(job, job.kind == jobs::k_upgrade   ? "look"
                   : job.kind == jobs::k_restore ? "look_back"
@@ -884,8 +1020,8 @@ IC_Task<bool> step(uint64_t run) {
                                  : status.error().to_string());
     if (job.unseen == 0) blame(job, why);
     const bool untouched = job.step == "look" || job.step == "look_back" ||
-                           job.step == "send" || job.step == "hand_back" ||
-                           job.step == "watch";
+                           job.step == "reserve" || job.step == "send" ||
+                           job.step == "hand_back" || job.step == "watch";
     if (++job.unseen >= k_max_tries && (untouched || dismissed)) {
       if (!job.note.starts_with("its status: "))
         job.note = plain(why + "; " + job.note);
@@ -893,24 +1029,36 @@ IC_Task<bool> step(uint64_t run) {
       co_return true;
     }
     // It may be down, so the manager goes on trying
-    if (job.unseen == k_max_tries)
+    if (job.unseen == k_max_tries && job.aside == 0)
       rules::halt(job.canister +
                   " cannot be reached, still trying: " + plain(why));
-    jobs::again(job, soon(30));
+    if (job.unseen >= k_max_tries) set_aside(job);
+    else if (job.trouble_ns == 0) job.trouble_ns = now();
+    jobs::again(job, patience(job, 30));
     co_return false;
   }
   if (job.unseen != 0) {
-    job.unseen = 0;
+    job.unseen = job.trouble_ns = job.aside = 0;
     jobs::save(job);
   }
   // After the status, as a release can be withdrawn while that is under way
-  if ((job.step == "look" || job.step == "send") && !approved(job)) {
+  if ((job.step == "look" || job.step == "reserve" || job.step == "send") &&
+      !approved(job)) {
     job.note = "the release was withdrawn";
     jobs::end(job, "cancelled");
     co_return true;
   }
+  if (job.step == "look") {
+    const std::optional<rollout::Release> present = rollout::present();
+    if (!present || present->proposal != job.proposal) {
+      job.note = "a newer release took its place";
+      jobs::end(job, "cancelled");
+      co_return true;
+    }
+  }
 
   if (job.step == "look") co_return co_await look(job, *status, run);
+  if (job.step == "reserve") co_return co_await reserve(job, *status, run);
   if (job.step == "send") co_return co_await send(job, run);
   if (job.step == "stop" || job.step == "undo_stop")
     co_return co_await stop(job, *status, run);
@@ -967,7 +1115,8 @@ void wake() { IC_API::set_timer(0, on_timer); }
 } // namespace steps
 
 #ifdef MANAGER_TEST_HOOKS
-// What becomes of the next commands of this step, a word for each: refuse,
+// What becomes of the next commands of this step, or of this step on one
+// canister ("start <its id>"), a word for each: refuse,
 // deny (refused, but its effect is there), vanish (no answer, no effect), lose
 // (no answer, but its effect), late (the run's time is over before it) or trap
 // (after its answer); and how long the manager waits for an effect and for a

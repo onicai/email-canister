@@ -32,6 +32,12 @@ CREATE TABLE approvers(
   principal TEXT NOT NULL,
   PRIMARY KEY(settings, principal)
 ) WITHOUT ROWID;
+CREATE TABLE groups( -- the deployments of group 1 and 2: rollout.h
+  settings INTEGER NOT NULL,
+  canister TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  PRIMARY KEY(settings, canister)
+) WITHOUT ROWID;
 
 CREATE TABLE proposals(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,7 +88,9 @@ CREATE TABLE releases(
   version TEXT NOT NULL UNIQUE,
   sha256 TEXT NOT NULL UNIQUE,
   size INTEGER NOT NULL,
-  approved_ns INTEGER NOT NULL DEFAULT 0
+  approved_ns INTEGER NOT NULL DEFAULT 0,
+  reached INTEGER NOT NULL DEFAULT 0, -- the last group it may go to
+  since_ns INTEGER NOT NULL DEFAULT 0 -- since when
 );
 CREATE TABLE release_pieces( -- 1 MiB each, as an install takes them
   proposal INTEGER NOT NULL,
@@ -98,7 +106,12 @@ CREATE TABLE known( -- every release ever approved, also one withdrawn since
 
 CREATE TABLE deployments(
   canister TEXT PRIMARY KEY,
-  added_ns INTEGER NOT NULL
+  added_ns INTEGER NOT NULL,
+  ended_ns INTEGER NOT NULL DEFAULT 0, -- it lost its program: see rollout.h
+  -- Its own freezing threshold in seconds, while the manager lowered it, and
+  -- when to try to put it back
+  reserve INTEGER NOT NULL DEFAULT 0,
+  reserve_next_ns INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
 CREATE TABLE jobs( -- see jobs.h
@@ -121,11 +134,15 @@ CREATE TABLE jobs( -- see jobs.h
   next_ns INTEGER NOT NULL DEFAULT 0,
   tries INTEGER NOT NULL DEFAULT 0,
   unseen INTEGER NOT NULL DEFAULT 0,
+  trouble_ns INTEGER NOT NULL DEFAULT 0,
+  aside INTEGER NOT NULL DEFAULT 0,
   created_ns INTEGER NOT NULL,
   ended_ns INTEGER NOT NULL DEFAULT 0,
   delete_ns INTEGER NOT NULL DEFAULT 0 -- when to delete the snapshot
 );
 CREATE INDEX jobs_open ON jobs(id) WHERE ended_ns = 0;
+CREATE INDEX jobs_canister ON jobs(canister, id);
+CREATE INDEX jobs_proposal ON jobs(proposal);
 CREATE INDEX jobs_snapshots ON jobs(delete_ns) WHERE delete_ns != 0;
 
 -- What happened. Nothing is ever changed or deleted here.

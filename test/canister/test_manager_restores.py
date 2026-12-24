@@ -23,7 +23,6 @@ from .manager_group import (
     backend,
     going_on,
     group,
-    one_approver,
     put_old,
     sha,
     while_it_checks,
@@ -101,24 +100,32 @@ def test__a_restore_is_one_also_when_the_old_wasm_runs(group: Group) -> None:
 def test__an_upgrade_can_be_undone_before_its_last_look(group: Group) -> None:
     old = put_old(group)
     put_old(group, FAR)
-    group.settle(f"settings = {one_approver(group.me, look_again=3600)}")
+    group.change(look_again=3600)
     version = group.next_version()
     group.approve(backend(version), version)
     group.start(version, NEAR, FAR)
-    wait_until(lambda: text(group.job(1), "step") == "watch", "the watch")
-    group.settle(f"settings = {one_approver(group.me)}")
+    wait_until(lambda: text(group.job(), "step") == "watch", "the watch")
+    group.change(look_again=1)
     # The other one waits for that look
+    undone = group.newest()
     group.ask("wake")
     time.sleep(3)
-    assert text(group.job(), "step") == "queued"
-    group.settle(f"restore = {group.newest() - 1} : nat64")
+    assert group.newest() == undone
+    group.settle(f"restore = {undone} : nat64")
     assert group.ended() == "restored"
     assert sha(old) in group.runs(NEAR)
-    assert text(group.job(2), "step") == "cancelled"
+    assert text(group.job(1), "step") == "cancelled"
     # Nor does it get what people just undid, until they say so
-    assert group.paused() and text(group.job(1), "step") == "queued"
+    group.ask("wake")
+    time.sleep(3)
+    assert group.paused() and group.newest() == undone + 1
     group.settle("resume")
-    assert group.ended(1) == "done"
+    group.began(undone + 2)
+    assert group.ended() == "done" and group.ids[FAR] in group.job()
+    # The one that was undone stays as people left it
+    group.ask("wake")
+    time.sleep(3)
+    assert group.newest() == undone + 2 and sha(old) in group.runs(NEAR)
 
 
 @pytest.mark.parametrize("snapshot", ["there", "gone"])
@@ -126,13 +133,16 @@ def test__going_back_further_ends_the_newest_upgrades_watch(
     group: Group, snapshot: str
 ) -> None:
     old = put_old(group)
-    for look_again, step in ((1, "done"), (3600, "watch")):
-        group.settle(f"settings = {one_approver(group.me, look_again=look_again)}")
+    # The snapshot of an upgrade that failed is kept when the next one begins
+    for answer, step in (({"held_until_ns": None}, "failed"), ({}, "watch")):
+        group.change(look_again=3600)
         version = group.next_version()
-        group.approve(backend(version), version)
+        group.approve(backend(version, **answer), version)
         group.start(version, NEAR)
         wait_until(partial(group.at, step), step)
-    group.settle(f"settings = {one_approver(group.me)}")
+        if group.paused():
+            group.settle("resume")
+    group.change(look_again=1)
     if snapshot == "gone":
         theirs = text(group.job(1), "snapshot")
         group.run("canister", "snapshot", "delete", NEAR, theirs)

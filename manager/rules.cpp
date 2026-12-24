@@ -6,6 +6,7 @@
 #include "database.h"
 #include "ic_api.h"
 #include "jobs.h"
+#include "rollout.h"
 #include "sha256.h"
 #include "uploads.h"
 
@@ -19,6 +20,7 @@ using database::run;
 namespace {
 
 const uint64_t k_max_approvers = 20;
+const uint64_t k_max_group = 100;
 const uint64_t k_max_wait_seconds = 30 * 86'400;
 const int64_t k_max_open = 5; // proposals of one approver
 
@@ -57,6 +59,14 @@ std::string text_of(const std::string &name, const rules::Level &level) {
          " approvals, then " + std::to_string(level.wait_seconds) + " s";
 }
 
+std::string text_of(const std::string &name,
+                    const std::vector<std::string> &canisters) {
+  std::string text = "; " + name + ":";
+  for (const std::string &canister : canisters)
+    text += " " + canister;
+  return canisters.empty() ? text + " none" : text;
+}
+
 std::string text_of(const std::string &name, uint64_t seconds) {
   return "; " + name + ": " + std::to_string(seconds) + " s";
 }
@@ -67,7 +77,8 @@ std::string text_of(const rules::Settings &s) {
   std::string text = "settings: approvers";
   for (const std::string &approver : s.approvers)
     text += " " + approver;
-  return text + text_of("routine", s.routine) + text_of("release", s.release) +
+  return text + text_of("group 1", s.first) + text_of("group 2", s.second) +
+         text_of("routine", s.routine) + text_of("release", s.release) +
          text_of("urgent", s.urgent) + text_of("restore", s.restore) +
          text_of("settings", s.settings) + text_of("expire", s.expire_seconds) +
          text_of("hold", s.hold_seconds) +
@@ -82,6 +93,14 @@ void require_valid(const rules::Settings &s, const std::string &self) {
   for (const std::string &approver : s.approvers) {
     require(!reserved(approver, self), approver + " cannot be an approver");
     require(known.insert(approver).second, approver + " is named twice");
+  }
+  std::set<std::string> placed;
+  for (const std::vector<std::string> &group : {s.first, s.second}) {
+    require(group.size() <= k_max_group, "a group names at most 100");
+    for (const std::string &canister : group) {
+      require(!reserved(canister, self), canister + " is no deployment");
+      require(placed.insert(canister).second, canister + " is in two groups");
+    }
   }
   for (const rules::Level &level :
        {s.routine, s.release, s.urgent, s.restore, s.settings}) {
@@ -128,6 +147,10 @@ int64_t store(const rules::Settings &settings) {
   const int64_t id = db::last_insert_id(database::connection());
   for (const std::string &approver : settings.approvers)
     run("INSERT INTO approvers VALUES(?, ?)", id, approver);
+  for (const std::string &canister : settings.first)
+    run("INSERT INTO groups VALUES(?, ?, 1)", id, canister);
+  for (const std::string &canister : settings.second)
+    run("INSERT INTO groups VALUES(?, ?, 2)", id, canister);
   return id;
 }
 
@@ -156,6 +179,11 @@ rules::Settings load(int64_t id) {
       id);
   while (approvers.next())
     s.approvers.push_back(approvers.text(0));
+  Query groups("SELECT canister, number FROM groups WHERE settings = ? "
+               "ORDER BY canister",
+               id);
+  while (groups.next())
+    (groups.integer(1) == 1 ? s.first : s.second).push_back(groups.text(0));
   return s;
 }
 
@@ -205,7 +233,8 @@ void carry_out(int64_t id) {
   run("UPDATE proposals SET needed = ? WHERE id = ?",
       rules::level_of(rules::present(), kind).approvals, id);
   if (kind == "deployment") {
-    run("INSERT OR IGNORE INTO deployments VALUES(?, ?)", row.text(1), now());
+    run("INSERT OR IGNORE INTO deployments(canister, added_ns) VALUES(?, ?)",
+        row.text(1), now());
   } else if (kind == "resume") {
     set_state("paused", "");
     // The others are for this pause too, not for the next one
@@ -216,6 +245,7 @@ void carry_out(int64_t id) {
     run("INSERT OR REPLACE INTO known SELECT sha256, version FROM releases "
         "WHERE proposal = ?",
         id);
+    rollout::begin(id);
   } else if (kind == "restore") {
     jobs::add_restore(id, row.integer(4));
     // The same once more would lose the mail that came in since the first

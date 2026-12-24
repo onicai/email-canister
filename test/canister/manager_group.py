@@ -11,7 +11,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterator, List, Sequence
 
 import pytest
 
@@ -52,7 +52,7 @@ def sha(wasm: bytes) -> str:
     return hashlib.sha256(wasm).hexdigest()
 
 
-def one_approver(me: str, keep: int = 3600, look_again: int = 1) -> str:
+def one_approver(me: str, keep: int = 3600, look_again: int = 1, **more: Any) -> str:
     """Settings where one person decides everything at once"""
     names = ("routine", "release", "urgent", "restore", "settings")
     return settings(
@@ -60,6 +60,7 @@ def one_approver(me: str, keep: int = 3600, look_again: int = 1) -> str:
         **{name: level(1, 0) for name in names},
         look_again_seconds=f"{look_again} : nat64",
         keep_seconds=f"{keep} : nat64",
+        **more,
     )
 
 
@@ -70,6 +71,7 @@ class Group:  # pylint: disable=too-many-public-methods
         self.folder, self.identity = folder, identity
         self.ids: Dict[str, str] = {}
         self.releases = 0
+        self.present: Dict[str, Any] = {}  # what the settings have of their own
         self.me = self.run("identity", "principal").strip().splitlines()[-1]
 
     def run(self, *args: str, ok: bool = True) -> str:
@@ -169,9 +171,64 @@ class Group:  # pylint: disable=too-many-public-methods
         self.releases += 1
         return f"2.0.{self.releases}"
 
-    def start(self, version: str, *canisters: str) -> None:
-        named = "; ".join(f'principal "{self.ids[c]}"' for c in canisters)
-        self.ask("start_upgrades", f'("{version}", vec {{ {named} }})')
+    def change(self, **changed: Any) -> None:
+        """New settings: those named here change, the others stay"""
+        self.present.update(changed)
+        self.settle(f"settings = {one_approver(self.me, **self.present)}")
+
+    def groups(self, first: Sequence[str] = (), second: Sequence[str] = ()) -> None:
+        """Who is in group 1 and 2; all others are in group 3"""
+
+        def named(canisters: Sequence[str]) -> str:
+            who = "; ".join(f'principal "{self.ids[c]}"' for c in canisters)
+            return f"vec {{ {who} }}"
+
+        self.change(group_1=named(first), group_2=named(second))
+
+    def group_reached(self) -> int:
+        """The last group that the release may go to"""
+        return number(self.ask("status"), "group")
+
+    def confirm(self, version: str, group: int) -> None:
+        self.ask("confirm_check", f'("{version}", {group} : nat64)')
+
+    def start(self, version: str, *canisters: str, begins: bool = True) -> None:
+        """Lets the release go to these alone: they are group 2, and it waits
+        for a check of group 1, which is empty in these tests"""
+        before = self.newest()
+        self.groups(second=canisters)
+        if self.group_reached() == 1:
+            self.confirm(version, 1)
+        if begins:
+            self.began(before + 1)
+
+    def began(self, job: int) -> None:
+        def there() -> bool:
+            self.ask("wake")
+            return self.newest() >= job
+
+        wait_until(there, f"job {job}")
+
+    def try_again(self, canister: str) -> None:
+        self.ask("try_again", f'(principal "{self.ids[canister]}")')
+
+    def reserve(self, canister: str) -> int:
+        """Its freezing threshold, in seconds"""
+        status = self.run("canister", "status", canister)
+        found = re.search(r"reezing threshold: ([\d_,]+)", status)
+        assert found, status
+        return int(re.sub("[_,]", "", found.group(1)))
+
+    def set_reserve(self, canister: str, days: int) -> None:
+        self.run(
+            *("canister", "settings", "update", canister),
+            *("--freezing-threshold", f"{days}d", "-f"),
+        )
+
+    def withdraw(self) -> None:
+        """The newest release"""
+        proposal = number(self.ask("releases"), "proposal")
+        self.ask("cancel", f"({proposal} : nat64)")
 
     def job(self, back: int = 0) -> str:
         """The newest job, or an earlier one"""
@@ -184,7 +241,9 @@ class Group:  # pylint: disable=too-many-public-methods
         return text(self.job(), "step") == step
 
     def newest(self) -> int:
-        return number(self.ask("upgrades", PAGE), "id")
+        """The id of the newest job, 0 before the first"""
+        output = self.ask("upgrades", PAGE)
+        return number(output, "id") if "id = " in output else 0
 
     def ended(self, back: int = 0, seconds: float = 240) -> str:
         """How the newest job ended"""

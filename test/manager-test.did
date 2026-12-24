@@ -8,6 +8,10 @@ type Level = record { approvals : nat64; wait_seconds : nat64 };
 
 type Settings = record {
   approvers : vec principal; // 1 to 20
+  // The deployments that get a release first, and those after them, up to 100
+  // each; all others are group 3
+  group_1 : vec principal;
+  group_2 : vec principal;
   routine : Level; // adding a deployment, and going on after a pause
   release : Level;
   // The next three need at least release's approvals
@@ -58,10 +62,20 @@ type Release = record {
   approved_ns : opt nat64; // null while its proposal is open
 };
 
-type Deployment = record { canister : principal; added_ns : nat64 };
+type Deployment = record {
+  canister : principal;
+  added_ns : nat64;
+  group : nat64; // 1, 2 or 3
+  // When the manager saw that its program is gone, as its cycles ran out: it
+  // gets no release any more
+  ended_ns : opt nat64;
+  // Its own freezing threshold, while it is lowered to 30 days: from an upgrade
+  // until the snapshot is deleted
+  lowered_from_seconds : opt nat64;
+};
 
-// One canister at a time, one step after the other: queued, look, send, stop,
-// snapshot, install, start, check, finish, watch. After a failure undo_stop,
+// One canister at a time, one step after the other: queued, look, reserve,
+// send, stop, snapshot, install, start, check, finish, watch. After a failure undo_stop,
 // undo_load and undo_start restore the snapshot, and reopen starts what is
 // there. A restore: look_back, then the undo steps.
 type Upgrade = record {
@@ -69,9 +83,14 @@ type Upgrade = record {
   kind : text; // upgrade, restore or hand_back
   canister : principal;
   version : text; // of the release
-  step : text; // a step, or how it ended: done, restored, cancelled or failed
+  // A step, or how it ended: done, restored, cancelled, failed, or skipped: it
+  // has too few cycles, and is looked at again the next day
+  step : text;
   note : text; // what went wrong
   snapshot : text; // its id in hex, from before the upgrade; empty without one
+  // It could not be reached or started for 30 minutes: the others go on
+  // without it, and the manager still tries
+  aside : bool;
   created_ns : nat64;
   ended_ns : opt nat64;
 };
@@ -83,10 +102,20 @@ type Event = record {
   what : text;
 };
 
+// The approved release that goes out
+type Rollout = record {
+  version : opt text; // null before the first, or when it was withdrawn
+  group : nat64; // the last group it may go to
+  // Since when all of these deployments have it and it waits for confirm_check;
+  // null while they do not, and in group 3
+  waits_since_ns : opt nat64;
+};
+
 type Status = record {
   version : text;
   paused : opt text; // since when and why no upgrade starts
   idle : bool; // no canister is in hand: the time to upgrade the manager
+  rollout : Rollout;
   settings : Settings;
   open_proposals : nat64;
   cycles : nat;
@@ -113,9 +142,14 @@ service : (Settings) -> {
     // Ends an open proposal, or withdraws a release that was approved. Whoever
     // a proposal takes off the approvers cannot cancel it.
     "cancel" : (nat64) -> ();
-    // Upgrades these deployments to an approved release, one after the other.
-    // The first failure pauses the rest.
-    "start_upgrades" : (text, vec principal) -> ();
+    // An approved release goes to group 1 by itself, one deployment after the
+    // other; the first failure pauses the rest. Once all of a group have it,
+    // it waits: an approver looks at them by hand and names the version and the
+    // group, 1 or 2, and the release goes on to the next one.
+    "confirm_check" : (text, nat64) -> ();
+    // The same release once more for one deployment where it failed, was undone
+    // or was skipped
+    "try_again" : (principal) -> ();
     "pause" : (text) -> (); // no upgrade starts any more; says why
     "wake" : () -> (); // looks at once for what is due
     // The database, an SQLite file, from the offset on, up to 1.9 MB. The mark
