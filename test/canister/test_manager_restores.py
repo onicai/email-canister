@@ -1,0 +1,281 @@
+"""How the manager goes back to a snapshot, and when it does not, on a local
+network of its own (manager_group.py).
+
+$ make build-manager-test
+$ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_manager_restores.py
+"""
+
+# pylint: disable=missing-function-docstring, redefined-outer-name, unused-import
+
+import time
+from functools import partial
+from typing import Any, Dict
+
+import pytest
+
+from .fake_backend import module
+from .manager_group import (
+    FAR,
+    NEAR,
+    PAGE,
+    Group,
+    backend,
+    going_on,
+    group,
+    one_approver,
+    put_old,
+    sha,
+    while_it_checks,
+    while_it_sends,
+)
+from .support import number, text, wait_until
+from .test_manager import new_id
+
+
+@pytest.mark.parametrize("how", ["", "lose"])
+def test__only_its_own_snapshot_is_restored(group: Group, how: str) -> None:
+    old = put_old(group)
+    version = group.next_version()
+    group.approve(backend(version, problems=["a table is broken"]), version)
+    while_it_sends(group, version)
+    # Mail can still come in after this one
+    group.run("canister", "stop", NEAR)
+    group.run("canister", "snapshot", "create", NEAR)
+    group.run("canister", "start", NEAR)
+    [theirs] = group.snapshots(NEAR)
+    group.fail("snapshot", how)
+    assert group.ended() == "restored" and sha(old) in group.runs(NEAR)
+    [taken] = set(group.snapshots(NEAR)) - {theirs}
+    assert text(group.job(), "snapshot") == taken
+
+
+def test__a_wasm_that_somebody_else_installed_is_not_undone(group: Group) -> None:
+    put_old(group)
+    version = group.next_version()
+    group.approve(backend(version, waiting=3), version)
+    while_it_checks(group, version)
+    theirs = module(f"theirs after {version}", {})
+    group.upgrade_by_hand(theirs)
+    assert group.ended() == "failed"
+    assert "installed another wasm" in group.note()
+    assert sha(theirs) in group.runs(NEAR)
+
+
+def test__a_version_that_gives_no_answer_any_more_is_undone(group: Group) -> None:
+    old = put_old(group)
+    version = group.next_version()
+    group.approve(backend(version, waiting=3), version)
+    while_it_checks(group, version)
+    # Its status cannot be had for a while: that says nothing about the version
+    group.fail("status", " ".join(["vanish"] * 6), grace=5)
+    wait_until(group.paused, "the alarm")
+    for _ in range(5):
+        group.ask("wake")
+        time.sleep(3)
+    assert "ended_ns = null" in group.job()
+    group.run("canister", "stop", NEAR)
+    assert group.ended() == "restored" and "no answer any more" in group.note()
+    assert sha(old) in group.runs(NEAR)
+
+
+def test__a_restore_is_one_also_when_the_old_wasm_runs(group: Group) -> None:
+    put_old(group)
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.fail("install", "refuse")
+    group.start(version, NEAR)
+    assert group.ended() == "failed"
+    group.fail("undo_load", "refuse refuse")
+    group.settle(f"restore = {group.newest()} : nat64")
+    wait_until(lambda: "undo_load: " in group.note(), "the first try")
+    # Another change of the canister is no sign that the snapshot was loaded
+    limit = ("--freezing-threshold", "31d", "-f")
+    group.run("canister", "settings", "update", NEAR, *limit)
+    assert group.ended() == "restored"
+    since = group.events().split(f"restore of {group.ids[NEAR]}: undo_load")[0]
+    assert since.count("undo_load: ") == 1  # the first one is in the note
+
+
+def test__an_upgrade_can_be_undone_before_its_last_look(group: Group) -> None:
+    old = put_old(group)
+    put_old(group, FAR)
+    group.settle(f"settings = {one_approver(group.me, look_again=3600)}")
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.start(version, NEAR, FAR)
+    wait_until(lambda: text(group.job(1), "step") == "watch", "the watch")
+    group.settle(f"settings = {one_approver(group.me)}")
+    # The other one waits for that look
+    group.ask("wake")
+    time.sleep(3)
+    assert text(group.job(), "step") == "queued"
+    group.settle(f"restore = {group.newest() - 1} : nat64")
+    assert group.ended() == "restored"
+    assert sha(old) in group.runs(NEAR)
+    assert text(group.job(2), "step") == "cancelled"
+    # Nor does it get what people just undid, until they say so
+    assert group.paused() and text(group.job(1), "step") == "queued"
+    group.settle("resume")
+    assert group.ended(1) == "done"
+
+
+@pytest.mark.parametrize("snapshot", ["there", "gone"])
+def test__going_back_further_ends_the_newest_upgrades_watch(
+    group: Group, snapshot: str
+) -> None:
+    old = put_old(group)
+    for look_again, step in ((1, "done"), (3600, "watch")):
+        group.settle(f"settings = {one_approver(group.me, look_again=look_again)}")
+        version = group.next_version()
+        group.approve(backend(version), version)
+        group.start(version, NEAR)
+        wait_until(partial(group.at, step), step)
+    group.settle(f"settings = {one_approver(group.me)}")
+    if snapshot == "gone":
+        theirs = text(group.job(1), "snapshot")
+        group.run("canister", "snapshot", "delete", NEAR, theirs)
+    group.settle(f"restore = {group.newest() - 1} : nat64")
+    if snapshot == "gone":
+        # The newest version stays, and so does the last look at it
+        assert group.ended() == "failed" and "snapshot is gone" in group.note()
+        assert text(group.job(1), "step") == "watch"
+        group.settle(f"restore = {group.newest() - 1} : nat64")
+        assert group.ended() == "restored"
+    else:
+        assert group.ended() == "restored" and sha(old) in group.runs(NEAR)
+    assert text(group.job(2 if snapshot == "gone" else 1), "step") == "cancelled"
+
+
+def test__a_failure_during_a_pause_needs_its_own_going_on(group: Group) -> None:
+    put_old(group)
+    version = group.next_version()
+    group.approve(backend(version, problems=["a table is broken"]), version)
+    while_it_sends(group, version)
+    # Four bytes each: the text that is kept ends after a whole one
+    group.ask("pause", f'("a holiday {"🎄" * 120}")')
+    waits = new_id(group.ask("propose", "(variant { resume })"))
+    assert group.ended() == "restored" and group.state(waits) == "void"
+    paused = group.ask("status")
+    assert "a table is broken" in paused and "a holiday" in paused
+
+
+@pytest.mark.parametrize("how", ["refuse refuse refuse", "vanish"])
+def test__a_wasm_installed_during_a_restore_stays(group: Group, how: str) -> None:
+    put_old(group)
+    version = group.next_version()
+    group.approve(backend(version, problems=["a table is broken"]), version)
+    group.fail("undo_load", how, grace=30)
+    group.start(version, NEAR)
+    wait_until(lambda: group.at("undo_load"), "the restore")
+    theirs = module(f"theirs during {version}", {})
+    group.upgrade_by_hand(theirs)
+    if how == "vanish":
+        # The load could still land: only after that it is decided
+        assert group.at("undo_load")
+    assert group.ended() == "failed" and sha(theirs) in group.runs(NEAR)
+    assert "installed another wasm" in group.note()
+
+
+def test__mailboxes_that_are_never_converted_undo_the_upgrade(group: Group) -> None:
+    old = put_old(group)
+    version = group.next_version()
+    # Four minutes before the hold ends, it is time to go back
+    until = time.time_ns() + 285 * 10**9
+    group.approve(backend(version, waiting=3, held_until_ns=until), version)
+    group.start(version, NEAR)
+    assert group.ended() == "restored"
+    assert "wait for their conversion: 3" in group.note()
+    assert sha(old) in group.runs(NEAR)
+
+
+@pytest.mark.parametrize(
+    "step, how",
+    [
+        ("", ""),
+        ("undo_stop", "lose"),
+        ("undo_load", "lose"),
+        ("undo_start", "lose"),
+        ("undo_stop", "refuse refuse"),
+        ("undo_stop", "vanish"),
+        ("undo_start", "refuse refuse"),
+    ],
+)
+def test__a_failed_check_restores_the_snapshot(
+    group: Group, step: str, how: str
+) -> None:
+    old = put_old(group, FAR)
+    version = group.next_version()
+    group.approve(backend(version, problems=["a table is broken"]), version)
+    group.fail(step, how, grace=5)
+    group.start(version, FAR)
+    assert group.ended() == "restored"
+    assert sha(old) in group.runs(FAR)
+    assert "a table is broken" in group.note() and group.paused()
+
+
+def test__a_wrong_version_restores_the_snapshot(group: Group) -> None:
+    old = put_old(group)
+    version = group.next_version()
+    group.approve(backend("9.9.9"), version)
+    # As the IC does for a while after a big install
+    group.fail("undo_load", " ".join(["refuse"] * 6))
+    group.start(version, NEAR)
+    wait_until(lambda: text(group.job(), "step") == "undo_load", "the restore")
+    # Nor does it matter that somebody starts it meanwhile
+    group.run("canister", "start", NEAR)
+    assert group.ended() == "restored"
+    assert sha(old) in group.runs(NEAR) and "version 9.9.9" in group.note()
+
+
+@pytest.mark.parametrize(
+    "answer, why",
+    [
+        ({"held_until_ns": None}, "mail came in"),
+        ({"held_until_ns": 1}, "mail came in"),
+        # Less than two minutes are left
+        ({"held_until_ns": 100}, "too late to restore by itself"),
+        ({"held_until_ns": 40, "problems": [], "waiting": 3}, "too late to restore"),
+    ],
+)
+def test__nothing_is_restored_once_mail_can_have_come_in(
+    group: Group, answer: Dict[str, Any], why: str
+) -> None:
+    put_old(group)
+    version = group.next_version()
+    told: Dict[str, Any] = {"problems": ["a table is broken"], **answer}
+    if told["held_until_ns"]:
+        told["held_until_ns"] = time.time_ns() + told["held_until_ns"] * 10**9
+    new = backend(version, **told)
+    group.approve(new, version)
+    group.start(version, NEAR)
+    assert group.ended() == "failed"
+    assert why in group.note()
+    # The new version stays, and people decide
+    assert sha(new) in group.runs(NEAR) and group.paused()
+
+
+@pytest.mark.parametrize("answer", [None, b"DIDL\0\1\x71\2no", b"no Candid"])
+def test__a_release_that_gives_no_answer_stays_for_people(
+    group: Group, answer: Any
+) -> None:
+    old = put_old(group)
+    version = group.next_version()
+    replies = {} if answer is None else {"upgrade_health": answer}
+    new = module(version, replies)
+    group.approve(new, version)
+    group.fail("", "", run=5)  # an answer it cannot read traps
+    group.start(version, NEAR)
+    assert group.ended() == "failed"
+    assert "gives no answer" in group.note()
+    assert sha(new) in group.runs(NEAR) and group.paused()
+
+    # Three people, here one, can decide to go back all the same
+    undone = group.newest()
+    action = f"restore = {undone} : nat64"
+    twice = new_id(group.ask("propose", f"(variant {{ {action} }})"))
+    group.settle(action)
+    assert group.ended() == "restored"
+    # Once: a second time would lose what came in since
+    assert group.state(twice) == "void"
+    assert number(group.ask("upgrades", PAGE), "id") == undone + 1
+    assert sha(old) in group.runs(NEAR)

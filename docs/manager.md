@@ -73,4 +73,4 @@ Everything is in one SQLite file in stable memory, which survives the manager's 
 
 ## Build and test
 
-`make build-manager` builds `build/manager.wasm`, after `make build-all`. The rules' tests are in `test/canister/test_manager.py`. Those of the upgrades, in `test/canister/test_manager_upgrades.py`, make every step fail once, and need `make build-manager-test`.
+`make build-manager` builds `build/manager.wasm`, after `make build-all`. The rules' tests are in `test/canister/test_manager.py`. Those of the upgrades and the restores, in `test_manager_upgrades.py` and `test_manager_restores.py` next to it, make every step fail once, and need `make build-manager-test`.
