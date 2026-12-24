@@ -54,8 +54,8 @@ void confirm(const std::string &who, const std::string &version, int64_t group);
 // undone or was skipped
 void try_again(const std::string &who, const std::string &canister);
 
-// Whether the job's release was sent to its deployment before, also when that
-// was added again since
+// Whether the job's wasm was sent to its deployment before, also when either
+// was withdrawn and added again since
 bool tried(const jobs::Job &job);
 
 // The deployment is out of the manager's hands, as its program or the manager's

@@ -191,8 +191,8 @@ void try_again(const std::string &who, const std::string &canister) {
 
 bool tried(const Job &job) {
   return number("SELECT count(*) FROM jobs WHERE canister = ?1 AND "
-                "proposal = ?2 AND kind = 'upgrade' AND id < ?3",
-                job.canister, job.proposal, job.id) != 0;
+                "sha256 = ?2 AND kind = 'upgrade' AND id < ?3",
+                job.canister, job.sha256, job.id) != 0;
 }
 
 void leave(const std::string &canister, const std::string &why) {
