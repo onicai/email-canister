@@ -55,6 +55,8 @@ def stored() -> str:
 
 @pytest.fixture(scope="module", autouse=True)
 def canister(network: str, identity: str) -> None:
+    for user in (USER_A, USER_B):
+        principal_of(user)  # which creates the identity
     reinstall(identity)
     icp("canister", "top-up", "--amount", "20t", CANISTER_NAME, identity=identity)
 
