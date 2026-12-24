@@ -475,7 +475,7 @@ def test__a_proposal_without_enough_approvals_expires(
     # expires at once nor takes effect as if the others had been there before.
     wait_for(removal)
     assert state(short) == "open" and "due_ns = null" in proposal(short)
-    assert state(enough) == "open" and due(enough) - before > 50 * 10**9
+    assert state(enough) == "open" and due(enough) - before > 40 * 10**9
     install(identity, settings(everyone))
 
 

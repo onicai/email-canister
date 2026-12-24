@@ -130,25 +130,25 @@ def test__every_file_names_the_version_in_version_txt() -> None:
 def test__the_manager_makes_only_these_calls() -> None:
     # Whoever controls a deployment could also read, erase or replace it. The
     # manager's limit is that it has no such call: a new one goes in here too,
-    # and in docs/manager.md
-    config = tomllib.loads((ROOT / "icpp-manager.toml").read_text())
-    assert config["build-wasm"]["c_paths"] == []
-    paths = [p for path in config["build-wasm"]["cpp_paths"] for p in ROOT.glob(path)]
-    paths += [p.with_suffix(".h") for p in paths] + list(ROOT.glob("manager/*.h"))
+    # and in docs/manager.md. It finds a slip, not someone who hides a call.
+    config = tomllib.loads((ROOT / "icpp-manager.toml").read_text())["build-wasm"]
+    assert config["c_paths"] == []
+    folders = [f for f in config["cpp_include_dirs"] if f != "vendor/sqlite3"]
+    paths = [p for path in config["cpp_paths"] for p in ROOT.glob(path)]
+    paths += [p for f in [*folders, "manager"] for p in (ROOT / f).glob("*.h")]
     sources = [
-        p.read_text()
-        for p in set(paths)
-        if p.exists() and not p.name.startswith("._")  # macOS
+        p.read_text() for p in set(paths) if not p.name.startswith("._")  # macOS
     ]
     assert len(sources) > 8
-    code = "\n".join(re.sub(r"//[^\n]*", "", text) for text in sources)
+    # Not the // of an address in a string
+    code = "\n".join(re.sub(r"(?<!:)//[^\n]*", "", text) for text in sources)
     # No other way to write it either, such as an alias
     assert "IC_Management" not in code
     calls = re.findall(r"IC_Call::\w+\(([^;]*?)\)\s*\.", code)
     assert calls == ['CandidTypePrincipal{g_self}, "work"']
     assert len(calls) == len(re.findall(r"\bIC_Call\b", code))
     # Nor through the system API itself
-    assert "ic0_" not in code
+    assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
 
 
 def test__only_the_store_opens_database_files() -> None:
