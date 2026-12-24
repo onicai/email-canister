@@ -545,7 +545,7 @@ def test__a_hand_back_leaves_the_reserve_as_it_has_to(group: Group, what: str) -
     if what == "another reserve":
         group.set_reserve(NEAR, 40)
     else:
-        group.run(*memory, "40gib", "-f")  # 90 days of that take 40 T
+        group.run(*memory, "15gib", "-f")  # 90 days of that take 37 T
     group.settle(
         f'hand_back = record {{ canister = principal "{group.ids[NEAR]}"; '
         f'controllers = vec {{ principal "{group.me}" }} }}'

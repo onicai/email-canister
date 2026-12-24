@@ -359,10 +359,11 @@ def backend(says: str, **changed: Any) -> bytes:
 
 
 def put_old(group: Group, canister: str = NEAR) -> bytes:
-    """Installs a release that the manager knows"""
+    """Installs a release that the manager knows, but that goes out no more"""
     version = group.next_version()
     wasm = backend(version)
     group.approve(wasm, version)
+    group.withdraw()
     group.install(canister, wasm)
     return wasm
 

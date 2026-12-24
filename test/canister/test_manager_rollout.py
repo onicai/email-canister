@@ -98,7 +98,9 @@ def test__it_also_stops_at_empty_groups(group: Group) -> None:
         assert group.group_reached() == empty
         group.nothing_begins()
         group.confirm(version, empty)
-    group.began(before + 1)
+    group.began(before + 3)
+    for back in range(3):
+        assert group.ended(back) == "done"
 
 
 def test__a_newer_release_takes_the_place_of_the_one_before(group: Group) -> None:
@@ -204,10 +206,10 @@ def test__one_without_cycles_is_caught_up_with_later(group: Group) -> None:
     group.set_reserve(FAR, 30)
     group.set_reserve(NEAR, 90)
     memory = ("canister", "settings", "update")
-    # 20 T of cycles for memory at 11 G a day for each GiB: enough for 45 days
-    # here, and for about 100 there. Both need 60, and 90 would need 180.
-    group.run(*memory, FAR, "--memory-allocation", "40gib", "-f")
-    group.run(*memory, NEAR, "--memory-allocation", "18gib", "-f")
+    # 21 T of cycles for memory at 27 G a day for each GiB: enough for 39 days
+    # here, and for 110 there. Both need 60, and 90 would need 180.
+    group.run(*memory, FAR, "--memory-allocation", "20gib", "-f")
+    group.run(*memory, NEAR, "--memory-allocation", "7gib", "-f")
     group.groups([NEAR, FAR])
     version = group.next_version()
     new = backend(version)

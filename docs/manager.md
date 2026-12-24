@@ -38,7 +38,7 @@ An approver uploads the wasm in pieces of 1 MiB, then proposes it with its versi
 
 ## From group to group
 
-The settings name the deployments of group 1, such as a test deployment, and of group 2, such as the operator's own. All others are group 3.
+The settings name the deployments of group 1, such as a test deployment, and of group 2, such as the operator's own. All others are group 3. A deployment that new settings move to a group that the release has reached gets it at once.
 
 1. A release that was approved goes to group 1 by itself.
 2. Once every deployment of the group has it, the last look included, the release waits. `status` says since when. An approver now checks those deployments by hand.
