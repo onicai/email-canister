@@ -319,6 +319,7 @@ bool is_font_list(const std::string &value) {
       ++at;
     } else {
       // Words, each a CSS identifier
+      if (value[at] == ',') return false;
       while (at < value.size() && value[at] != ',') {
         if (value[at] == '-') ++at;
         if (at == value.size() ||

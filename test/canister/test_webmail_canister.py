@@ -216,6 +216,18 @@ def test__the_same_wasm_is_each_deployments_webmail(
     assert pages[0] == pages[1]
 
 
+def test__brand_mjs_writes_a_number_and_a_new_folder(tmp_path: Path) -> None:
+    font = {"family": "A", "file": "a.woff2", "weight": 400}
+    (tmp_path / "a.woff2").write_bytes(b"x")
+    (tmp_path / "brand.json").write_text(json.dumps({"name": "A", "fonts": [font]}))
+    out = tmp_path / "new" / "look.did"
+    node(
+        *("webmail/brand/brand.mjs", "--canister-look", str(out)),
+        *("--brand", str(tmp_path)),
+    )
+    assert 'weight = "400"' in out.read_text()
+
+
 def test__it_answers_as_a_website(fresh: None, identity: str) -> None:
     browser = Browser(identity)
     status, headers, body = browser.get("/")
@@ -368,6 +380,7 @@ WRONG_LOOKS: Dict[str, Tuple[str, Dict[str, str]]] = {
         {"families": FAMILY.format("url(x)")},
     ),
     "an empty font": ("font family body", {"families": FAMILY.format("Inter,,x")}),
+    "an empty first font": ("font family body", {"families": FAMILY.format(",x")}),
     "a font's family": (
         "font family name",
         {"files": A_FONT, "fonts": FONT.format("a}", "a.woff2", "", "")},

@@ -500,8 +500,9 @@ export function settingsJson(loaded, settings) {
   return `${JSON.stringify({ ...settings, brand: loaded.brand }, null, 2)}\n`
 }
 
-// No escape for a control character, which the canister refuses
-const candidText = (text) => `"${text.replace(/["\\]/g, '\\$&')}"`
+// No escape for a control character, which the canister refuses. A brand.json
+// may have a number for a text, such as a font's weight.
+const candidText = (text) => `"${String(text).replace(/["\\]/g, '\\$&')}"`
 const candidList = (items, item) => `vec { ${items.map(item).join('; ')} }`
 const candidOpt = (value, item) => (value ? `opt ${item(value)}` : 'null')
 const candidTexts = (fields) =>
@@ -688,12 +689,16 @@ function run(args) {
       '--origin does not go with the webmail wasm: its origin is always its own address, https://<webmail id>.icp0.io'
     )
   const loaded = loadBrand(args.brand)
+  const write = (file, argument) => {
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, argument)
+  }
   if (settingsFile)
-    writeFileSync(
+    write(
       settingsFile,
       settingsArgument(loaded, { ...args, mailDomain: args['mail-domain'] })
     )
-  if (lookFile) writeFileSync(lookFile, `(${lookArgument(loaded)})\n`)
+  if (lookFile) write(lookFile, `(${lookArgument(loaded)})\n`)
   return loaded
 }
 
