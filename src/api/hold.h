@@ -13,12 +13,15 @@
 
 namespace hold {
 
-// From post_upgrade, once control.db is open and before the timers start: reads
-// its argument. Traps, which
-// refuses the upgrade, when it asks for something this release does not know.
+// From post_upgrade, once control.db is open and before the timers start:
+// reads its argument. Traps, which refuses the upgrade, when it asks for
+// something this release does not know.
 void begin(IC_API &ic_api);
 
 bool active();
+
+// When the last hold ended, or 0
+uint64_t ended_ns();
 
 // Traps while the deployment is held, unless the call is a query, which can
 // change nothing. For every method that changes something, once it knows that

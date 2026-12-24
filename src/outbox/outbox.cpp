@@ -168,9 +168,14 @@ IC_Async outbox_pump_async() {
       detail = result.error().to_string();
     }
   }
-  store::outbox_apply(request, outcome, detail,
-                      static_cast<int64_t>(IC_API::time()),
-                      static_cast<int64_t>(g_deadline_ns));
+  const uint64_t now = IC_API::time();
+  // A hold stopped the retries but not the clock: the messages it kept waiting
+  // get their time for retries after it
+  const bool just_held =
+      hold::ended_ns() != 0 && now - hold::ended_ns() < g_deadline_ns;
+  store::outbox_apply(request, outcome, detail, static_cast<int64_t>(now),
+                      just_held ? INT64_MAX
+                                : static_cast<int64_t>(g_deadline_ns));
   outbox::arm();
   ic_api.to_wire();
 }

@@ -37,7 +37,18 @@ from .support import (
     wait_until_drained,
 )
 from .test_mailbox import ADMIN_CALLS, DID, MAILBOX_CALLS, USER_A, principal_of
-from .test_outbox import QUEUED, SENT, STUB, crash, send, state, stub, wait_for
+from .test_outbox import (
+    QUEUED,
+    SENDING,
+    SENT,
+    STUB,
+    crash,
+    send,
+    state,
+    stub,
+    timing,
+    wait_for,
+)
 from .test_outbox import stats as bridge_stats
 from .test_storage import upgrade
 
@@ -135,6 +146,24 @@ def test__a_held_deployment_handles_no_mail_until_the_hold_ends(identity: str) -
     assert len(search("egret")) == 1
     wait_for(message, SENT)
     assert bridge_stats()["sends"] == 1
+
+
+def test__a_message_being_sent_keeps_its_time_for_retries(identity: str) -> None:
+    stub("stub_set_mode", '("sending")')
+    timing(10**9, 900 * 10**9)
+    message = send(subject="Slow")
+    wait_for(message, SENDING)
+    assert upgrade(identity, args=held_argument(LONG)) == ""
+    timing(10**9, 10 * 10**9)
+    asked = bridge_stats()["calls"]
+    time.sleep(11)  # past the deadline, with nothing asked
+    assert bridge_stats()["calls"] == asked
+    assert call("upgrade_finish") == "()"
+    wait_until(lambda: bridge_stats()["calls"] > asked, "the next try")
+    assert state(message) == SENDING
+    stub("stub_finish", '("sent")')
+    wait_for(message, SENT)
+    stub("stub_set_mode", '("sent")')
 
 
 def test__a_held_deployment_brings_its_files_up_to_date(identity: str) -> None:

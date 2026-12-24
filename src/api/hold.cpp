@@ -21,11 +21,13 @@ const uint64_t k_max_seconds = 1800;
 const size_t k_max_opened = 32;
 
 uint64_t g_until = 0; // when the hold ends by itself, 0 without one
+uint64_t g_ended = 0;
 // The mailboxes that needed repair before this release started
 std::set<int64_t> g_repair_before;
 
 void end() {
   if (g_until == 0) return;
+  g_ended = IC_API::time(); // from now on the outbox tries again
   g_until = 0;
   ingest::arm();
   outbox::arm();
@@ -60,6 +62,8 @@ void begin(IC_API &ic_api) {
 
 // By the time, not by the timer, which can run late
 bool active() { return IC_API::time() < g_until; }
+
+uint64_t ended_ns() { return g_ended; }
 
 void refuse() {
   if (active() && IC_API::in_replicated_execution())
