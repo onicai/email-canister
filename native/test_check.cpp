@@ -73,6 +73,27 @@ void test_check(MockIC &) {
         "(\"bob\", opt \"nope\")", CONTROLLER, "the file has no table nope");
   TRAPS("only the canister upgrades a file", ingest_upgrade_file, "(1)",
         CONTROLLER, "only this canister can call this method");
+  for (const std::string &caller : {USER_A, ANONYMOUS}) {
+    TRAPS("only a controller asks how an upgrade went", upgrade_health, "()",
+          caller, "controllers only");
+    TRAPS("only a controller ends a hold", upgrade_finish, "()", caller,
+          "controllers only");
+  }
+  {
+    const std::string test = "sound files have no problem, and nothing is held";
+    const std::string health = CALL(test, upgrade_health, "()", CONTROLLER);
+    expect(test, health, "problems = vec {}");
+    expect(test, health, "held_until_ns = null");
+    expect_equal(test, field(health, "need_repair"), "0");
+    CALL(test, upgrade_finish, "()", CONTROLLER); // without a hold: nothing
+  }
+  {
+    const std::string test = "a file that cannot be opened is a problem";
+    CALL(test, dev_hide_file, "(\"bob\", true)", CONTROLLER);
+    expect(test, CALL(test, upgrade_health, "()", CONTROLLER),
+           "its file cannot be opened");
+    CALL(test, dev_hide_file, "(\"bob\", false)", CONTROLLER);
+  }
   {
     const std::string test = "a sound mailbox checks ok";
     const std::string whole = inspect(test, "bob");
@@ -140,6 +161,9 @@ void test_check(MockIC &) {
     CALL(test, dev_schema_step, "(\"CREATE TABLE extra(x)\")", CONTROLLER);
     TRAPS("a mailbox waiting for its upgrade is busy", mail_list,
           in("alice", k_list), USER_A, "busy: the mailbox is being upgraded");
+    const std::string health = CALL(test, upgrade_health, "()", CONTROLLER);
+    expect_equal(test, field(health, "waiting"), field(health, "mailboxes"));
+    expect(test, health, "problems = vec {}");
     // Waiting is not damage
     expect(test, inspect(test, "alice"), "result = \"ok\"");
     // A file waiting for its upgrade, held for damage, is freed once repaired
@@ -152,6 +176,9 @@ void test_check(MockIC &) {
     // defer him, and the upgrade with him
     CALL(test, outbox_pump, "()", SELF);
     upgrade_every_file(test);
+    expect_equal(test,
+                 field(CALL(test, upgrade_health, "()", CONTROLLER), "waiting"),
+                 "0");
     CALL(test, mail_list, in("alice", k_list), USER_A);
     CALL(test, mail_list, in("bob", k_list), USER_B);
     file_exec(test, "alice", "INSERT INTO extra VALUES(1)");
@@ -213,6 +240,9 @@ void test_check(MockIC &) {
     later();
     upgrade_now(test); // the third
     expect(test, entry(test, "alice"), failed_step);
+    expect(test, CALL(test, upgrade_health, "()", CONTROLLER),
+           "a mailbox: the schema upgrade failed: the step to schema version " +
+               version(2));
     TRAPS("a failed upgrade refuses the owner", mail_list, in("alice", k_list),
           USER_A, "this mailbox needs repair");
     // A check of one table reports on that table only

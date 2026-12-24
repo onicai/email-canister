@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "allowlist.h"
+#include "hold.h"
 #include "ic_api.h"
 #include "mail_store.h"
 #include "outbox_store.h"
@@ -44,6 +45,7 @@ inline bool is_admin(IC_API &ic_api) {
 // For the admin methods. Read at every call, so a role taken away ends at once.
 inline void require_admin(IC_API &ic_api) {
   if (!is_admin(ic_api)) IC_API::trap(k_admins_only);
+  hold::refuse();
 }
 
 // A time in nanoseconds as an opt nat64, null when there is none
@@ -87,7 +89,17 @@ inline store::Entry require_mailbox(IC_API &ic_api, const std::string &local) {
                              entry)) {
     IC_API::trap(k_no_mailbox);
   }
+  hold::refuse();
   return entry;
+}
+
+// The caller, for a setting of their own: only a member of a mailbox keeps
+// one, and anyone else is told `refused`
+inline std::string require_member(IC_API &ic_api, const char *refused) {
+  const std::string caller = ic_api.get_caller().get_text();
+  if (!store::is_member(caller)) IC_API::trap(refused);
+  hold::refuse();
+  return caller;
 }
 
 // Reads a mailbox method's arguments, the mailbox's local part and then

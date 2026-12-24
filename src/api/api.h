@@ -9,6 +9,10 @@ void canister_post_upgrade() WASM_SYMBOL_EXPORTED("canister_post_upgrade");
 void canister_inspect_message()
     WASM_SYMBOL_EXPORTED("canister_inspect_message");
 
+// For whoever upgrades the canister: hold.h
+void upgrade_health() WASM_SYMBOL_EXPORTED("canister_update upgrade_health");
+void upgrade_finish() WASM_SYMBOL_EXPORTED("canister_update upgrade_finish");
+
 void smtp_request_validate()
     WASM_SYMBOL_EXPORTED("canister_query smtp_request_validate");
 void smtp_request() WASM_SYMBOL_EXPORTED("canister_update smtp_request");
@@ -134,6 +138,7 @@ void http_request_update()
     WASM_SYMBOL_EXPORTED("canister_update http_request_update");
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
+void dev_hold() WASM_SYMBOL_EXPORTED("canister_update dev_hold");
 void dev_pause() WASM_SYMBOL_EXPORTED("canister_update dev_pause");
 void dev_set_backlog_cap()
     WASM_SYMBOL_EXPORTED("canister_update dev_set_backlog_cap");

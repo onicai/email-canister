@@ -328,12 +328,13 @@ bool find_entry(const std::string &local, Entry &entry) {
   return true;
 }
 
-std::vector<Entry> list_entries() {
+std::vector<Entry> list_entries(bool *failed) {
   std::vector<Entry> entries;
   db::Stmt select(db::control(),
                   "SELECT " ENTRY_COLUMNS " FROM mailboxes ORDER BY local");
   while (select && select.row())
     entries.push_back(read_entry(select));
+  if (failed != nullptr) *failed = !select || select.failed();
   return entries;
 }
 

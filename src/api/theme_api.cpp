@@ -7,6 +7,7 @@
 #include "allowlist.h"
 #include "api.h"
 #include "ic_api.h"
+#include "owner.h"
 #include "theme_store.h"
 
 void mail_theme() {
@@ -25,9 +26,8 @@ void mail_theme_set() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   uint64_t theme = 0;
   ic_api.from_wire(CandidTypeNat64{&theme});
-  const std::string caller = ic_api.get_caller().get_text();
-  if (store::member_mailboxes(caller).empty())
-    IC_API::trap("only a member of a mailbox has a theme");
+  const std::string caller =
+      require_member(ic_api, "only a member of a mailbox has a theme");
   if (theme > static_cast<uint64_t>(store::Theme::k_dark))
     IC_API::trap("no such theme");
   if (!store::set_theme(caller, static_cast<store::Theme>(theme)))

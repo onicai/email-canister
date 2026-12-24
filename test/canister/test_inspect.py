@@ -63,6 +63,8 @@ RULES = {
     "mail_swipes": NO_MAILBOX,
     "mail_swipes_set": NO_MAILBOX,
     "mail_openchat_set": NO_MAILBOX,
+    "upgrade_health": CONTROLLERS,
+    "upgrade_finish": CONTROLLERS,
     "smtp_request": "unauthorized",
     "smtp_request_validate": "unauthorized",
     "outbox_pump": INTERNAL,

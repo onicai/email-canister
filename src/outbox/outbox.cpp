@@ -7,6 +7,7 @@
 #include "candid_decoder.h"
 #include "candid_type_graph.h"
 #include "candid_value.h"
+#include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
 #include "outbox_store.h"
@@ -43,6 +44,7 @@ void on_timer() {
 }
 
 void arm_at(uint64_t at_ns) {
+  if (hold::active()) return; // its end arms again
   if (g_timer_set) {
     if (g_timer_at <= at_ns) return;
     IC_API::cancel_timer(g_timer_id);
@@ -166,9 +168,13 @@ IC_Async outbox_pump_async() {
       detail = result.error().to_string();
     }
   }
-  store::outbox_apply(request, outcome, detail,
-                      static_cast<int64_t>(IC_API::time()),
-                      static_cast<int64_t>(g_deadline_ns));
+  const uint64_t now = IC_API::time();
+  // An upgrade and its hold stopped the retries but not the clock: the messages
+  // that waited get their whole time for retries after it
+  const uint64_t since = hold::free_since_ns();
+  const bool waited = since != 0 && now - since < g_deadline_ns;
+  store::outbox_apply(request, outcome, detail, static_cast<int64_t>(now),
+                      waited ? INT64_MAX : static_cast<int64_t>(g_deadline_ns));
   outbox::arm();
   ic_api.to_wire();
 }

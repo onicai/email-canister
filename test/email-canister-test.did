@@ -274,7 +274,32 @@ type HttpResponse = record {
     upgrade : opt bool;
 };
 
+type UpgradeHealth = record {
+  version : text; // the release, as version.txt names it
+  held_until_ns : opt nat64; // while it refuses mail: until when at most
+  // What is wrong with the registry, with the mailboxes held for repair since
+  // this release started, and with up to 32 mailboxes' files, which it opens;
+  // empty when fine. It checks the registry and opens files only once no file
+  // waits. Installing the same release again starts it anew: compare need_repair
+  // with its count before the first install then.
+  problems : vec text;
+  mailboxes : nat64;
+  // Whose file waits to be brought up to date. One that cannot be opened waits
+  // for good: a count that never gets to 0 is a failed upgrade too.
+  waiting : nat64;
+  need_repair : nat64; // held for repair, also from before the upgrade
+};
+
 service : () -> {
+    // For whoever upgrades the canister, a controller. An upgrade with the
+    // argument (record { hold_seconds : nat64 }), at most 1800, holds the
+    // deployment: it answers mail with 451 and every change with "busy:", and
+    // sends nothing, so that a snapshot from before the upgrade can still be
+    // restored. It only brings the mailboxes' files up to date. The hold ends
+    // with upgrade_finish, or by itself after that time.
+    "upgrade_health" : () -> (UpgradeHealth);
+    "upgrade_finish" : () -> ();
+
     "smtp_request_validate" : (SmtpRequest) -> (SmtpResponse) query;
     "smtp_request" : (SmtpRequest) -> (SmtpResponse);
 
@@ -449,6 +474,7 @@ service : () -> {
     "http_request_update" : (HttpUpdateRequest) -> (HttpResponse);
 
     // Test build only
+    "dev_hold" : (nat64) -> (); // seconds
     "dev_pause" : (bool) -> ();
     "dev_set_backlog_cap" : (nat64, nat64) -> ();
     "dev_set_dedupe_window" : (nat64) -> ();
