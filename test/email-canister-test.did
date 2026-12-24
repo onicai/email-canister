@@ -274,7 +274,27 @@ type HttpResponse = record {
     upgrade : opt bool;
 };
 
+type UpgradeHealth = record {
+  version : text; // the release, as version.txt names it
+  held_until_ns : opt nat64; // while it refuses mail: until when at most
+  // What is wrong with the registry, with files that could not be brought up to
+  // date, and with up to 32 mailboxes' files, which it opens; empty when fine
+  problems : vec text;
+  mailboxes : nat64;
+  waiting : nat64; // whose file waits to be brought up to date
+  need_repair : nat64; // held for repair, also from before the upgrade
+};
+
 service : () -> {
+    // For whoever upgrades the canister, a controller. An upgrade with the
+    // argument (record { hold_seconds : nat64 }), at most 1800, holds the
+    // deployment: it answers mail with 451 and every change with "busy:", and
+    // sends nothing, so that a snapshot from before the upgrade can still be
+    // restored. It only brings the mailboxes' files up to date. The hold ends
+    // with upgrade_finish, or by itself after that time.
+    "upgrade_health" : () -> (UpgradeHealth);
+    "upgrade_finish" : () -> ();
+
     "smtp_request_validate" : (SmtpRequest) -> (SmtpResponse) query;
     "smtp_request" : (SmtpRequest) -> (SmtpResponse);
 

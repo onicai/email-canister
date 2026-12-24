@@ -1,0 +1,29 @@
+// A deployment held after an upgrade: it refuses mail and every change until
+// whoever upgraded it has checked it, so that the snapshot taken before the
+// upgrade can be restored without losing anything.
+//
+// The argument of the upgrade asks for it, by how many seconds it may last.
+// It then ends when a controller calls upgrade_finish, or by itself after that
+// time, whatever became of the caller. It is on the heap: the next upgrade
+// ends it too.
+
+#pragma once
+
+#include <cstdint>
+
+#include "ic_api.h"
+
+namespace hold {
+
+// From post_upgrade, before the timers start: reads its argument. Traps, which
+// refuses the upgrade, when it asks for something this release does not know.
+void begin(IC_API &ic_api);
+
+bool active();
+
+// Traps while the deployment is held, unless the call is a query, which can
+// change nothing. For every method that changes something, once it knows that
+// the caller may call it.
+void refuse();
+
+} // namespace hold

@@ -52,6 +52,7 @@ void admin_set_domain() {
 void admin_set_bridge() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
+  hold::refuse();
   std::string bridge;
   ic_api.from_wire(CandidTypePrincipal{&bridge});
   if (!store::set_bridge(bridge)) IC_API::trap("could not store the bridge");

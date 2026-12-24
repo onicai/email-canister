@@ -11,6 +11,7 @@
 #include "api.h"
 #include "db.h"
 #include "dev_hooks.h"
+#include "hold.h"
 #include "ic_api.h"
 #include "ingest.h"
 #include "ingest_limits.h"
@@ -104,6 +105,7 @@ void smtp_request_validate() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   if (!caller_allowed(ic_api))
     return smtp_reply_err(ic_api, 530, "unauthorized");
+  if (hold::active()) return smtp_reply_err(ic_api, 451, "try again later");
 
   SmtpRequest request;
   std::string err;
@@ -138,6 +140,7 @@ void smtp_request() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   if (!caller_allowed(ic_api))
     return smtp_reply_err(ic_api, 530, "unauthorized");
+  if (hold::active()) return smtp_reply_err(ic_api, 451, "try again later");
 
   SmtpRequest request;
   std::string err;

@@ -10,6 +10,7 @@
 #include "dev_hooks.h"
 #include "dkim.h"
 #include "dkim_keys.h"
+#include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
 #include "ingest_limits.h"
@@ -224,7 +225,10 @@ IC_Async ingest_pump_async() {
   const auto rest = [&] {
     return g_upgrade_turn ? upgrade() || receive() : receive() || upgrade();
   };
-  if (g_clean_turn ? clean() || rest() : rest() || clean()) {
+  // A held deployment only upgrades its files: the hold's end arms the pump
+  // for the rest
+  const bool held = hold::active();
+  if (held ? upgrade() : g_clean_turn ? clean() || rest() : rest() || clean()) {
     // A cleanup leaves the upgrades' turn as it was: were it to hand it back,
     // upgrades and cleanups would take every turn between them
     if (work != Work::Clean) g_upgrade_turn = work != Work::Upgrade;
@@ -319,6 +323,8 @@ IC_Async ingest_pump_async() {
   if (claim != store::Claim::Empty) {
     // A call that never ran waits, like a failed claim, before the next try
     arm_after(claim == store::Claim::Failed || not_run ? k_retry_delay_ns : 0);
+  } else if (held) {
+    if (store::upgrade_pending()) arm_after(k_defer_ns);
   } else if (store::deferred_until(now, deferred_until)) {
     arm_after(
         static_cast<uint64_t>(std::max<int64_t>(0, deferred_until - now)));

@@ -1,6 +1,7 @@
 #include "api.h"
 #include "db.h"
 #include "dev_hooks.h"
+#include "hold.h"
 #include "ic_api.h"
 #include "ingest.h"
 #include "outbox.h"
@@ -20,7 +21,8 @@ void canister_init() {
 
 void canister_post_upgrade() {
   IC_API ic_api(CanisterPostUpgrade{std::string(__func__)}, false);
-  db::open(); // refuses a v0.1.x mail.db
+  hold::begin(ic_api); // before the pumps start
+  db::open();          // refuses a v0.1.x mail.db
   ingest::start(ic_api.get_canister_self().get_text());
   outbox::start(ic_api.get_canister_self().get_text());
   release::start();

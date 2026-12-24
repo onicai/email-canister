@@ -7,6 +7,7 @@
 #include "candid_decoder.h"
 #include "candid_type_graph.h"
 #include "candid_value.h"
+#include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
 #include "outbox_store.h"
@@ -43,6 +44,7 @@ void on_timer() {
 }
 
 void arm_at(uint64_t at_ns) {
+  if (hold::active()) return; // its end arms again
   if (g_timer_set) {
     if (g_timer_at <= at_ns) return;
     IC_API::cancel_timer(g_timer_id);

@@ -140,6 +140,7 @@ void mail_openchat_set() {
   const std::string caller = ic_api.get_caller().get_text();
   if (store::member_mailboxes(caller).empty())
     IC_API::trap("only a member of a mailbox has an OpenChat user id");
+  hold::refuse();
   if (!id.empty() && !store::valid_openchat_id(id))
     IC_API::trap("an OpenChat user id looks like abcde-fghij-...-cai");
   if (!store::set_openchat_id(caller, id))

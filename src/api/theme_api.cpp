@@ -6,6 +6,7 @@
 
 #include "allowlist.h"
 #include "api.h"
+#include "hold.h"
 #include "ic_api.h"
 #include "theme_store.h"
 
@@ -28,6 +29,7 @@ void mail_theme_set() {
   const std::string caller = ic_api.get_caller().get_text();
   if (store::member_mailboxes(caller).empty())
     IC_API::trap("only a member of a mailbox has a theme");
+  hold::refuse();
   if (theme > static_cast<uint64_t>(store::Theme::k_dark))
     IC_API::trap("no such theme");
   if (!store::set_theme(caller, static_cast<store::Theme>(theme)))

@@ -35,6 +35,7 @@ void mail_background_set() {
   const std::string caller = ic_api.get_caller().get_text();
   if (store::member_mailboxes(caller).empty())
     IC_API::trap("only a member of a mailbox has a background");
+  hold::refuse();
   if (kind > static_cast<uint64_t>(store::BackgroundKind::k_image))
     IC_API::trap("no such kind of background");
   b.kind = static_cast<store::BackgroundKind>(kind);
