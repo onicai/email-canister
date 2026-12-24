@@ -179,6 +179,7 @@ def test__the_manager_makes_only_these_calls() -> None:
     assert named == []
     # The one way it installs: neither install nor reinstall, which erases
     assert set(re.findall(r"IC_InstallMode::Kind::(\w+)", code)) == {"Upgrade"}
+    assert not re.search(r"\b(Install|Reinstall)\b", code)
     calls = re.findall(
         r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
     )
