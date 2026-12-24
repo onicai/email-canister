@@ -89,7 +89,8 @@ CREATE TABLE releases(
   sha256 TEXT NOT NULL UNIQUE,
   size INTEGER NOT NULL,
   approved_ns INTEGER NOT NULL DEFAULT 0,
-  reached INTEGER NOT NULL DEFAULT 0, -- the last group it may go to
+  -- The last group it may go to: 0 for all but the present one
+  reached INTEGER NOT NULL DEFAULT 0,
   since_ns INTEGER NOT NULL DEFAULT 0 -- since when
 );
 CREATE TABLE release_pieces( -- 1 MiB each, as an install takes them

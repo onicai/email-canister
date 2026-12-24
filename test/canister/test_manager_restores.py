@@ -108,23 +108,20 @@ def test__an_upgrade_can_be_undone_before_its_last_look(group: Group) -> None:
     group.change(look_again=1)
     # The other one waits for that look
     undone = group.newest()
-    group.ask("wake")
-    time.sleep(3)
+    group.nothing_begins()
     assert group.newest() == undone
     group.settle(f"restore = {undone} : nat64")
     assert group.ended() == "restored"
     assert sha(old) in group.runs(NEAR)
     assert text(group.job(1), "step") == "cancelled"
     # Nor does it get what people just undid, until they say so
-    group.ask("wake")
-    time.sleep(3)
+    group.nothing_begins()
     assert group.paused() and group.newest() == undone + 1
     group.settle("resume")
     group.began(undone + 2)
     assert group.ended() == "done" and group.ids[FAR] in group.job()
     # The one that was undone stays as people left it
-    group.ask("wake")
-    time.sleep(3)
+    group.nothing_begins()
     assert group.newest() == undone + 2 and sha(old) in group.runs(NEAR)
 
 

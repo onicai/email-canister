@@ -18,9 +18,9 @@ const char *const k_hand_back = "hand_back";
 struct Job {
   int64_t id{0};
   std::string kind;
-  std::string canister; // principal text
-  std::string step;     // queued, a step of steps.cpp, or how it ended
-  std::string note;     // what went wrong
+  std::string canister;       // principal text
+  std::string step{"queued"}; // queued, a step of steps.cpp, or how it ended
+  std::string note;           // what went wrong
   std::string version;
   std::string sha256;           // of the release's wasm
   std::string old_sha256;       // of the wasm that ran before

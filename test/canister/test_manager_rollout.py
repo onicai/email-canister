@@ -43,15 +43,6 @@ def waits(group: Group) -> bool:
     return "waits_since_ns = opt" in group.ask("status")
 
 
-def nothing_begins(group: Group) -> None:
-    before = group.newest()
-    group.ask("wake")
-    time.sleep(3)
-    group.ask("wake")
-    time.sleep(2)
-    assert group.newest() == before
-
-
 def refused(group: Group, version: str, checked: int) -> str:
     return group.call(MANAGER, "confirm_check", f'("{version}", {checked} : nat64)')
 
@@ -75,10 +66,10 @@ def test__a_release_waits_for_a_check_of_each_group(group: Group) -> None:
     group.began(before + 1)
     assert group.ended() == "done" and sha(new) in group.runs(NEAR)
     assert waits(group)
-    nothing_begins(group)
+    group.nothing_begins()
     # Also when the manager itself is upgraded
     group.upgrade_manager()
-    nothing_begins(group)
+    group.nothing_begins()
     assert sha(olds[FAR]) in group.runs(FAR)
     assert "not the release that goes out" in refused(group, "9.9.9", 1)
     assert "no check of this group" in refused(group, version, 2)
@@ -90,7 +81,7 @@ def test__a_release_waits_for_a_check_of_each_group(group: Group) -> None:
     assert group.ended() == "done" and sha(new) in group.runs(FAR)
     # A second click for group 1 is none for group 2
     assert "no check of this group" in refused(group, version, 1)
-    nothing_begins(group)
+    group.nothing_begins()
     assert waits(group) and sha(olds[MAILS]) in group.runs(MAILS)
     # Nor does it go on while people paused it
     group.ask("pause", '("a holiday")')
@@ -106,14 +97,13 @@ def test__a_release_waits_for_a_check_of_each_group(group: Group) -> None:
 def test__it_also_stops_at_empty_groups(group: Group) -> None:
     for canister in ALL:
         put_old(group, canister)
-    group.groups()
     version = group.next_version()
     before = group.newest()
     group.approve(backend(version), version)
     for empty in (1, 2):
         wait_until(lambda: waits(group), "the check")
         assert group.group_reached() == empty
-        nothing_begins(group)
+        group.nothing_begins()
         group.confirm(version, empty)
     group.began(before + 1)
 
@@ -151,11 +141,11 @@ def test__a_failure_is_only_repeated_when_asked(group: Group) -> None:
     group.approve(new, version)
     group.began(before + 1)
     assert group.ended() == "failed" and group.paused()
-    nothing_begins(group)
+    group.nothing_begins()
     group.settle("resume")
     group.began(before + 2)
     assert group.ended() == "done" and sha(new) in group.runs(FAR)
-    nothing_begins(group)
+    group.nothing_begins()
     # Without it, the group is not done
     assert not waits(group)
     assert "does not have the release yet" in refused(group, version, 1)
@@ -169,7 +159,6 @@ def test__a_failure_is_only_repeated_when_asked(group: Group) -> None:
 def test__the_last_group_does_not_wait_for_the_last_looks(group: Group) -> None:
     for canister in ALL:
         put_old(group, canister)
-    group.groups()
     group.change(look_again=120)
     version = group.next_version()
     group.approve(backend(version), version)
@@ -206,7 +195,7 @@ def test__one_without_cycles_is_caught_up_with_later(group: Group) -> None:
         # That is no failure
         assert not group.paused() and sha(old) in group.runs(FAR)
         assert group.snapshots(FAR) == [] and not waits(group)
-        nothing_begins(group)  # the next look is tomorrow
+        group.nothing_begins()  # the next look is tomorrow
     finally:
         for canister in (NEAR, FAR):
             group.run(*memory, canister, "--memory-allocation", "0", "-f")
@@ -233,7 +222,7 @@ def test__one_that_does_not_start_is_set_aside(group: Group) -> None:
 
     wait_until(aside, "that it is set aside")
     assert group.paused()
-    nothing_begins(group)
+    group.nothing_begins()
     # The others go on once people say so
     group.settle("resume")
     group.began(before + 2)

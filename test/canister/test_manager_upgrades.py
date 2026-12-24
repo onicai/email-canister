@@ -332,14 +332,12 @@ def test__a_release_that_refuses_the_upgrade_changes_nothing(group: Group) -> No
     assert sha(old) in group.runs(NEAR)
     # The next deployment is not touched
     last = group.newest()
-    group.ask("wake")
-    time.sleep(3)
+    group.nothing_begins()
     assert group.newest() == last and group.paused()
     # Nor is it once the release is withdrawn
     group.withdraw()
     group.settle("resume")
-    group.ask("wake")
-    time.sleep(3)
+    group.nothing_begins()
     assert group.newest() == last and not group.paused()
 
 

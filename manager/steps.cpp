@@ -254,13 +254,21 @@ bool approved(const Job &job) {
                 job.proposal) != 0;
 }
 
-// Why this deployment is not upgraded now, and how its job then ends: done or
-// failed. An empty `how` when it can be upgraded.
+// Whether nothing was done yet to the deployment that people would notice
+bool before_stop(const Job &job) {
+  return job.step == "look" || job.step == "reserve" || job.step == "send";
+}
+
+// Why this deployment is not upgraded now, and how its job then ends: done,
+// cancelled or failed. An empty `how` when it can be upgraded.
 struct Unfit {
   std::string how;
   std::string why;
 };
 Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
+  const std::optional<rollout::Release> release = rollout::present();
+  if (!release || release->proposal != job.proposal)
+    return {"cancelled", "a newer release took its place"};
   const std::string present = runs(status);
   if (present == job.sha256) return {"done", "it runs this release already"};
   Query known("SELECT version FROM known WHERE sha256 = ?", present);
@@ -1019,8 +1027,7 @@ IC_Task<bool> step(uint64_t run) {
         "its status: " + (status ? "the manager is no controller of it"
                                  : status.error().to_string());
     if (job.unseen == 0) blame(job, why);
-    const bool untouched = job.step == "look" || job.step == "look_back" ||
-                           job.step == "reserve" || job.step == "send" ||
+    const bool untouched = before_stop(job) || job.step == "look_back" ||
                            job.step == "hand_back" || job.step == "watch";
     if (++job.unseen >= k_max_tries && (untouched || dismissed)) {
       if (!job.note.starts_with("its status: "))
@@ -1042,21 +1049,11 @@ IC_Task<bool> step(uint64_t run) {
     jobs::save(job);
   }
   // After the status, as a release can be withdrawn while that is under way
-  if ((job.step == "look" || job.step == "reserve" || job.step == "send") &&
-      !approved(job)) {
+  if (before_stop(job) && !approved(job)) {
     job.note = "the release was withdrawn";
     jobs::end(job, "cancelled");
     co_return true;
   }
-  if (job.step == "look") {
-    const std::optional<rollout::Release> present = rollout::present();
-    if (!present || present->proposal != job.proposal) {
-      job.note = "a newer release took its place";
-      jobs::end(job, "cancelled");
-      co_return true;
-    }
-  }
-
   if (job.step == "look") co_return co_await look(job, *status, run);
   if (job.step == "reserve") co_return co_await reserve(job, *status, run);
   if (job.step == "send") co_return co_await send(job, run);

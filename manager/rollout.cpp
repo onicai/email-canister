@@ -21,13 +21,12 @@ namespace {
 struct Last {
   std::string kind; // empty when the release was never sent to it
   std::string step;
-  int64_t ended_ns{0};
   int64_t next_ns{0};
 };
 
 Last last_of(int64_t proposal, const std::string &canister) {
   // Not what happened before it was handed back and added again
-  Query row("SELECT kind, step, ended_ns, next_ns FROM jobs j "
+  Query row("SELECT kind, step, next_ns FROM jobs j "
             "WHERE canister = ?1 AND created_ns >= "
             "(SELECT added_ns FROM deployments WHERE canister = ?1) AND "
             "((kind = 'upgrade' AND proposal = ?2) OR "
@@ -37,7 +36,7 @@ Last last_of(int64_t proposal, const std::string &canister) {
             "ORDER BY id DESC LIMIT 1",
             canister, proposal);
   if (!row.next()) return {};
-  return {row.text(0), row.text(1), row.integer(2), row.integer(3)};
+  return {row.text(0), row.text(1), row.integer(2)};
 }
 
 bool has_it(const Last &last) {
@@ -49,26 +48,26 @@ bool busy(const std::string &canister) {
                 canister) != 0;
 }
 
-// The deployments of the group that are still there, in the order they came
-std::vector<std::string> members(const rules::Settings &settings,
-                                 int64_t group) {
+// The deployments that the release may go to by now, group by group, and in
+// each in the order they came
+std::vector<std::string> reached(const rollout::Release &release) {
+  const rules::Settings settings = rules::present();
   std::vector<std::string> found;
-  Query row("SELECT canister FROM deployments WHERE ended_ns = 0 "
-            "ORDER BY added_ns, canister");
-  while (row.next())
-    if (rollout::group_of(settings, row.text(0)) == group)
-      found.push_back(row.text(0));
+  for (int64_t group = 1; group <= release.group; ++group) {
+    Query row("SELECT canister FROM deployments WHERE ended_ns = 0 "
+              "ORDER BY added_ns, canister");
+    while (row.next())
+      if (rollout::group_of(settings, row.text(0)) == group)
+        found.push_back(row.text(0));
+  }
   return found;
 }
 
-// A deployment of this group, or of one before it, that does not have the
-// release, or empty
+// One of them that does not have the release, or empty
 std::string without_it(const rollout::Release &release) {
-  const rules::Settings settings = rules::present();
-  for (int64_t group = 1; group <= release.group; ++group)
-    for (const std::string &canister : members(settings, group))
-      if (busy(canister) || !has_it(last_of(release.proposal, canister)))
-        return canister;
+  for (const std::string &canister : reached(release))
+    if (busy(canister) || !has_it(last_of(release.proposal, canister)))
+      return canister;
   return "";
 }
 
@@ -106,17 +105,13 @@ void begin(int64_t proposal) {
                 before->version + " is newer");
     return;
   }
-  run("INSERT INTO state VALUES('rollout', ?1) ON CONFLICT(name) DO UPDATE SET "
-      "value = ?1",
-      std::to_string(proposal));
+  run("UPDATE releases SET reached = 0");
   go_to(release, 1);
 }
 
 std::optional<Release> present() {
-  Query row(
-      "SELECT proposal, version, sha256, reached, since_ns FROM releases "
-      "WHERE approved_ns != 0 AND proposal = "
-      "(SELECT CAST(value AS INTEGER) FROM state WHERE name = 'rollout')");
+  Query row("SELECT proposal, version, sha256, reached, since_ns FROM releases "
+            "WHERE approved_ns != 0 AND reached != 0");
   if (!row.next()) return std::nullopt;
   Release release;
   release.proposal = row.integer(0);
@@ -138,15 +133,11 @@ int64_t group_of(const rules::Settings &settings, const std::string &canister) {
 std::optional<Job> due() {
   const std::optional<Release> release = present();
   if (!release) return std::nullopt;
-  const rules::Settings settings = rules::present();
-  for (int64_t group = 1; group <= release->group; ++group) {
-    for (const std::string &canister : members(settings, group)) {
-      if (busy(canister)) continue;
-      const Last last = last_of(release->proposal, canister);
-      if (last.kind.empty() ||
-          (last.step == "skipped" && last.next_ns <= now()))
-        return upgrade_of(*release, canister);
-    }
+  for (const std::string &canister : reached(*release)) {
+    if (busy(canister)) continue;
+    const Last last = last_of(release->proposal, canister);
+    if (last.kind.empty() || (last.step == "skipped" && last.next_ns <= now()))
+      return upgrade_of(*release, canister);
   }
   return std::nullopt;
 }

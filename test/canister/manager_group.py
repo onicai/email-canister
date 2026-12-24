@@ -173,8 +173,10 @@ class Group:  # pylint: disable=too-many-public-methods
 
     def change(self, **changed: Any) -> None:
         """New settings: those named here change, the others stay"""
-        self.present.update(changed)
-        self.settle(f"settings = {one_approver(self.me, **self.present)}")
+        wanted = {**self.present, **changed}
+        if wanted != self.present:
+            self.settle(f"settings = {one_approver(self.me, **wanted)}")
+            self.present = wanted
 
     def groups(self, first: Sequence[str] = (), second: Sequence[str] = ()) -> None:
         """Who is in group 1 and 2; all others are in group 3"""
@@ -208,6 +210,12 @@ class Group:  # pylint: disable=too-many-public-methods
             return self.newest() >= job
 
         wait_until(there, f"job {job}")
+
+    def nothing_begins(self) -> None:
+        before = self.newest()
+        self.ask("wake")
+        time.sleep(3)
+        assert self.newest() == before
 
     def try_again(self, canister: str) -> None:
         self.ask("try_again", f'(principal "{self.ids[canister]}")')

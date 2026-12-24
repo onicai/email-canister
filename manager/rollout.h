@@ -4,9 +4,9 @@
 // groups before has it and an approver confirmed a check of them by hand. It
 // always stops there, also at a group without deployments.
 //
-// Nothing is queued ahead: which deployment comes next is worked out each time
-// from the release, its group and how its jobs ended. So a newer release takes
-// the place of the one on its way at once.
+// The rest of a group is not queued ahead: which deployment comes next is
+// worked out each time from the release, its group and how its jobs ended. So a
+// newer release takes the place of the one on its way at once.
 
 #pragma once
 
