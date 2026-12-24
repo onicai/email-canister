@@ -278,7 +278,8 @@ type UpgradeHealth = record {
   version : text; // the release, as version.txt names it
   held_until_ns : opt nat64; // while it refuses mail: until when at most
   // What is wrong with the registry, with files that could not be brought up to
-  // date, and with up to 32 mailboxes' files, which it opens; empty when fine
+  // date, and with up to 32 mailboxes' files, which it opens; empty when fine.
+  // It looks at the registry and opens files only once no file waits.
   problems : vec text;
   mailboxes : nat64;
   waiting : nat64; // whose file waits to be brought up to date

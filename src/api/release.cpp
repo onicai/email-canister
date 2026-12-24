@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "api.h"
-#include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
 #include "owner.h"
@@ -60,10 +59,6 @@ const uint64_t k_first_ns = 60'000'000'000;
 const uint64_t k_every_ns = 86'400'000'000'000;
 
 IC_Async check() {
-  if (hold::active()) { // asks nobody meanwhile
-    IC_API::set_timer(k_first_ns, [] { check(); });
-    co_return;
-  }
   const std::string found = co_await fetch(k_url);
   if (!found.empty()) g_latest = found;
 }

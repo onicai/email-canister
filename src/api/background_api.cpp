@@ -32,10 +32,8 @@ void mail_background_set() {
   in.append("mime", CandidTypeText{&b.mime});
   in.append("data", CandidTypeVecNat8{&b.data});
   ic_api.from_wire(in);
-  const std::string caller = ic_api.get_caller().get_text();
-  if (store::member_mailboxes(caller).empty())
-    IC_API::trap("only a member of a mailbox has a background");
-  hold::refuse();
+  const std::string caller =
+      require_member(ic_api, "only a member of a mailbox has a background");
   if (kind > static_cast<uint64_t>(store::BackgroundKind::k_image))
     IC_API::trap("no such kind of background");
   b.kind = static_cast<store::BackgroundKind>(kind);

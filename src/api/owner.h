@@ -93,6 +93,15 @@ inline store::Entry require_mailbox(IC_API &ic_api, const std::string &local) {
   return entry;
 }
 
+// The caller, for a setting of their own: only a member of a mailbox keeps
+// one, and anyone else is told `refused`
+inline std::string require_member(IC_API &ic_api, const char *refused) {
+  const std::string caller = ic_api.get_caller().get_text();
+  if (!store::is_member(caller)) IC_API::trap(refused);
+  hold::refuse();
+  return caller;
+}
+
 // Reads a mailbox method's arguments, the mailbox's local part and then
 // `rest`, and returns the mailbox once the caller is a member of it
 inline store::Entry read_mailbox(IC_API &ic_api,

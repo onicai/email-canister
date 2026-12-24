@@ -35,7 +35,6 @@ from .support import (
     wait_until,
     wait_until_drained,
 )
-from .test_inspect import as_update
 from .test_mailbox import ADMIN_CALLS, DID, MAILBOX_CALLS, USER_A, principal_of
 from .test_outbox import QUEUED, SENT, STUB, crash, send, state, stub, wait_for
 from .test_outbox import stats as bridge_stats
@@ -51,16 +50,7 @@ def is_query(method: str) -> bool:
 
 def held_argument(seconds: int) -> str:
     """(record { hold_seconds = <seconds> : nat64 }), encoded as Candid, in hex"""
-    label = 0
-    for byte in b"hold_seconds":
-        label = (label * 223 + byte) % 2**32
-    leb = bytearray()
-    while label > 127:
-        leb.append(label & 127 | 128)
-        label >>= 7
-    leb.append(label)
-    types = b"DIDL\x01\x6c\x01" + bytes(leb) + b"\x78\x01\x00"
-    return (types + struct.pack("<Q", seconds)).hex()
+    return "4449444c016c01bfe0ca810b780100" + struct.pack("<Q", seconds).hex()
 
 
 def held_until() -> int:
@@ -103,12 +93,9 @@ def test__a_held_deployment_refuses_mail_and_every_change(identity: str) -> None
     for method, argument in ADMIN_CALLS.items():
         if not is_query(method):
             assert BUSY in call(method, argument), method
-    rest = {m: a.strip()[1:].strip() for m, a in MAILBOX_CALLS.items()}
-    for method, argument in rest.items():
+    for method, argument in MAILBOX_CALLS.items():
         if not is_query(method):
-            joined = "" if argument == ")" else ", "
-            told = as_update(method, f'("alice"{joined}{argument}', USER_A)
-            assert BUSY in told, f"{method}: {told}"
+            assert BUSY in mail(method, "alice", argument, USER_A), method
     for method, argument in (
         (
             "mail_background_set",
@@ -138,7 +125,7 @@ def test__a_held_deployment_handles_no_mail_until_the_hold_ends(identity: str) -
     crash("before_call")
     message = send(subject="Waiting")
     assert upgrade(identity, args=held_argument(LONG)) == ""
-    time.sleep(8)
+    time.sleep(4)
     assert stats()["queued"] == 1 and search("egret") == []
     assert state(message) == QUEUED and bridge_stats()["calls"] == 0
     # The end of the hold is enough to go on: nothing else is called

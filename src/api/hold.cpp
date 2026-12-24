@@ -1,5 +1,6 @@
 #include "hold.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,7 +39,6 @@ bool no_argument(const std::vector<uint8_t> &bytes) {
 namespace hold {
 
 void begin(IC_API &ic_api) {
-  g_until = 0;
   if (no_argument(ic_api.get_B_in().vec_uint8_t())) return;
   uint64_t seconds = 0;
   CandidTypeRecord in;
@@ -54,7 +54,7 @@ void begin(IC_API &ic_api) {
 }
 
 // By the time, not by the timer, which can run late
-bool active() { return g_until != 0 && IC_API::time() < g_until; }
+bool active() { return IC_API::time() < g_until; }
 
 void refuse() {
   if (active() && IC_API::in_replicated_execution())
@@ -68,12 +68,11 @@ void upgrade_health() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
   ic_api.from_wire();
-  std::vector<std::string> problems =
-      db::quick_check(db::control(), std::nullopt);
+  std::vector<std::string> problems;
   uint64_t mailboxes = 0;
   uint64_t waiting = 0;
   uint64_t repair = 0;
-  size_t opened = 0;
+  std::vector<int64_t> current;
   for (const store::Entry &entry : store::list_entries()) {
     if (entry.vacant || entry.purging) continue;
     ++mailboxes;
@@ -86,9 +85,17 @@ void upgrade_health() {
       ++waiting;
     } else if (entry.schema > db::mailbox_version()) {
       problems.emplace_back("a mailbox: its file needs a newer release");
-    } else if (opened < k_max_opened) {
-      ++opened;
-      if (db::mailbox(entry.id) == nullptr)
+    } else {
+      current.push_back(entry.id);
+    }
+  }
+  // Read in full once only: a caller asks again until no file waits
+  if (waiting == 0) {
+    for (std::string &problem : db::quick_check(db::control(), std::nullopt))
+      problems.push_back(std::move(problem));
+    if (current.size() > k_max_opened) current.resize(k_max_opened);
+    for (const int64_t id : current) {
+      if (db::mailbox(id) == nullptr)
         problems.emplace_back("a mailbox: its file cannot be opened");
     }
   }

@@ -137,10 +137,8 @@ void mail_openchat_set() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   std::string id;
   ic_api.from_wire(CandidTypeText{&id});
-  const std::string caller = ic_api.get_caller().get_text();
-  if (store::member_mailboxes(caller).empty())
-    IC_API::trap("only a member of a mailbox has an OpenChat user id");
-  hold::refuse();
+  const std::string caller = require_member(
+      ic_api, "only a member of a mailbox has an OpenChat user id");
   if (!id.empty() && !store::valid_openchat_id(id))
     IC_API::trap("an OpenChat user id looks like abcde-fghij-...-cai");
   if (!store::set_openchat_id(caller, id))

@@ -9,8 +9,6 @@
 
 #pragma once
 
-#include <cstdint>
-
 #include "ic_api.h"
 
 namespace hold {

@@ -33,10 +33,8 @@ void mail_swipes_set() {
   in.append("left", CandidTypeNat64{&left});
   in.append("right", CandidTypeNat64{&right});
   ic_api.from_wire(in);
-  const std::string caller = ic_api.get_caller().get_text();
-  if (store::member_mailboxes(caller).empty())
-    IC_API::trap("only a member of a mailbox has swipe actions");
-  hold::refuse();
+  const std::string caller =
+      require_member(ic_api, "only a member of a mailbox has swipe actions");
   const auto last = static_cast<uint64_t>(store::k_last_swipe_action);
   if (left > last || right > last) IC_API::trap("no such swipe action");
   const store::Swipes swipes{static_cast<store::SwipeAction>(left),
