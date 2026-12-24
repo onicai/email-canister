@@ -103,12 +103,13 @@ test('a user signs in on the webmail that is one wasm', async ({ page }) => {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text())
   })
+  await page.goto(env.wasm_url)
+  await expect(page.getByRole('img', { name: 'email-canister' })).toBeVisible()
   await createIdentity(await openSignIn(page, env.wasm_url))
   await expect(
     page.getByRole('heading', { name: 'Not activated yet' })
   ).toBeVisible()
   await expect(page).toHaveTitle(/email-canister/)
-  await expect(page.getByRole('img', { name: 'email-canister' })).toBeVisible()
   await page.reload()
   await expect(page.getByTestId('principal')).toBeVisible()
   expect(errors.filter((text) => /policy|refused/i.test(text))).toEqual([])

@@ -46,11 +46,11 @@ def call(
     method: str,
     argument: str = "()",
     identity: Optional[str] = None,
-    canister: str = CANISTER_NAME,
+    canister: Optional[str] = None,
 ) -> str:
     return call_canister_api(
         icp_yaml_path=ICP_YAML_PATH,
-        canister_name=canister,
+        canister_name=canister or CANISTER_NAME,
         canister_method=method,
         canister_argument=argument,
         network="local",
