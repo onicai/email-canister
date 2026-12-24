@@ -175,6 +175,13 @@ def approved() -> bool:
     return "approved_ns = null" not in output
 
 
+def due(wanted: int) -> int:
+    """When the proposal takes effect, in ns"""
+    found = re.search(r"due_ns = opt \(([\d_]+)", proposal(wanted))
+    assert found, proposal(wanted)
+    return int(found.group(1).replace("_", ""))
+
+
 def wait_for(wanted: int, ended: str = "done", seconds: float = 30) -> None:
     """Until the proposal has that state, asking the manager to look"""
 
@@ -405,8 +412,12 @@ def test__settings_that_would_lock_everyone_out_are_refused(
         settings(everyone, routine=level(0, 1)): "an action needs 1 approval",
         settings(everyone, settings=level(3, 31 * 86_400)): "at most 30 days",
         settings(everyone, urgent=level(1, 1)): "at least the approvals of a release",
-        settings(everyone, settings=level(2, 12)): "approvals of every other action",
-        settings(everyone, settings=level(3, 11)): "as long as a release",
+        settings(
+            everyone, settings=level(2, 12)
+        ): "approvals and the wait of every other",
+        settings(
+            everyone, settings=level(3, 11)
+        ): "approvals and the wait of every other",
         settings(everyone, expire_seconds="0 : nat64"): "expires after a minute",
     }
     for argument, why in wrong.items():
@@ -420,15 +431,31 @@ def test__settings_that_would_lock_everyone_out_are_refused(
 def test__a_proposal_without_enough_approvals_expires(
     identity: str, four: Dict[str, str]
 ) -> None:
-    install(identity, settings(list(four.values()), expire_seconds="60 : nat64"))
-    wanted, ready = release(), propose(f'add_deployment = principal "{four[USER_A]}"')
+    waits = {"routine": level(2, 66), "settings": level(3, 66)}
+    everyone = list(four.values())
+    install(identity, settings(everyone, expire_seconds="60 : nat64", **waits))
+    others = [p for who, p in four.items() if who != USER_C]
+    wanted = release()
     approve(wanted, USER_A)
-    time.sleep(40)
-    ask("wake", "()", USER_A)
+    removal = propose(f"settings = {settings(others, **waits)}")
+    approve(removal, USER_A, USER_B, USER_C)
+    short, enough = (
+        propose(f'add_deployment = principal "{fake_principal(n)}"') for n in (8, 9)
+    )
+    approve(short, USER_B, USER_C)
+    approve(enough, USER_B, USER_C)
+    before = due(enough)
+    time.sleep(25)
+    approve(enough, USER_A)
     assert state(wanted) == "open"
-    wait_for(wanted, "expired")
+    wait_for(wanted, "expired", 60)
     assert "version" not in ask("releases")
-    assert state(ready) in ("open", "expired")
+    # USER_C leaves, and their approvals with them. What waited on one neither
+    # expires at once nor takes effect as if the others had been there before.
+    wait_for(removal)
+    assert state(short) == "open" and "due_ns = null" in proposal(short)
+    assert state(enough) == "open" and due(enough) - before > 50 * 10**9
+    install(identity, settings(everyone))
 
 
 def test__an_approver_has_at_most_five_open() -> None:

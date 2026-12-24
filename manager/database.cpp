@@ -41,7 +41,6 @@ CREATE TABLE proposals(
   hash TEXT NOT NULL,
   proposed_by TEXT NOT NULL,
   created_ns INTEGER NOT NULL,
-  ready_ns INTEGER NOT NULL DEFAULT 0, -- when it had the approvals it needs
   state TEXT NOT NULL DEFAULT 'open',
   ended_ns INTEGER NOT NULL DEFAULT 0
 );

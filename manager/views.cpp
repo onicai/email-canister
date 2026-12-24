@@ -160,7 +160,7 @@ void proposals() {
   const Page page = read_page(ic_api);
   const rules::Settings settings = rules::present();
   std::vector<CandidType> values;
-  Query row("SELECT id, text, hash, proposed_by, created_ns, kind, ready_ns, "
+  Query row("SELECT id, text, hash, proposed_by, created_ns, kind, "
             "state, ended_ns FROM proposals WHERE id < ? ORDER BY id DESC "
             "LIMIT ?",
             page.before, page.limit);
@@ -173,10 +173,9 @@ void proposals() {
     p.proposed_by = row.text(3);
     p.created_ns = row.integer(4);
     p.needed = level.approvals;
-    p.state = row.text(7);
-    p.ended_ns = row.integer(8);
-    if (p.state == "open" && row.integer(6) != 0)
-      p.due_ns = rules::due_ns(level, row.integer(6));
+    p.state = row.text(6);
+    p.ended_ns = row.integer(7);
+    if (p.state == "open") p.due_ns = rules::due_ns(p.id, level);
     Query by("SELECT principal FROM present_approvals WHERE proposal = ? "
              "ORDER BY at_ns",
              p.id);

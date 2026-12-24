@@ -1,5 +1,6 @@
 #include "rules.h"
 
+#include <algorithm>
 #include <set>
 
 #include "database.h"
@@ -44,6 +45,12 @@ void set_state(const char *name, const std::string &value) {
 
 int64_t present_id() { return std::stoll(state("settings")); }
 
+// Since when they hold, 0 for those of the installation
+int64_t settings_since() {
+  return number("SELECT coalesce(max(ended_ns), 0) FROM proposals "
+                "WHERE kind = 'settings' AND state = 'done'");
+}
+
 std::string text_of(const std::string &name, const rules::Level &level) {
   return "; " + name + ": " + std::to_string(level.approvals) +
          " approvals, then " + std::to_string(level.wait_seconds) + " s";
@@ -81,10 +88,10 @@ void require_valid(const rules::Settings &s, const std::string &self) {
           "an urgent release needs at least the approvals of a release");
   // Or new settings would be a way around the other numbers and waits
   for (const rules::Level &level : {s.routine, s.release, s.urgent})
-    require(s.settings.approvals >= level.approvals,
-            "new settings need at least the approvals of every other action");
-  require(s.settings.wait_seconds >= s.release.wait_seconds,
-          "new settings wait at least as long as a release");
+    require(s.settings.approvals >= level.approvals &&
+                s.settings.wait_seconds >= level.wait_seconds,
+            "new settings need at least the approvals and the wait of every "
+            "other action");
   require(s.expire_seconds >= 60 && s.expire_seconds <= 2 * k_max_wait_seconds,
           "a proposal expires after a minute to 60 days");
 }
@@ -191,17 +198,16 @@ int64_t next_due() {
   const int64_t present = present_id();
   const rules::Settings settings = load(present);
   struct Open {
-    int64_t id, made_by, created_ns, ready_ns, approvals;
+    int64_t id, made_by, created_ns;
     std::string kind;
   };
   std::vector<Open> open;
   {
-    Query row("SELECT id, present, created_ns, ready_ns, (SELECT count(*) FROM "
-              "present_approvals WHERE proposal = proposals.id), kind "
-              "FROM proposals WHERE state = 'open' ORDER BY id");
+    Query row("SELECT id, present, created_ns, kind FROM proposals "
+              "WHERE state = 'open' ORDER BY id");
     while (row.next())
-      open.push_back({row.integer(0), row.integer(1), row.integer(2),
-                      row.integer(3), row.integer(4), row.text(5)});
+      open.push_back(
+          {row.integer(0), row.integer(1), row.integer(2), row.text(3)});
   }
   int64_t first = 0;
   int64_t first_ns = 0;
@@ -214,21 +220,16 @@ int64_t next_due() {
       log("", name_of(p.id) + " is void: the settings changed since");
       continue;
     }
-    if (p.approvals < static_cast<int64_t>(level.approvals)) {
-      if (now() - p.created_ns >=
+    const int64_t due = rules::due_ns(p.id, level);
+    if (due == 0) {
+      // One whose approver left with the last settings gets the whole time
+      if (now() - std::max(p.created_ns, settings_since()) >=
           static_cast<int64_t>(settings.expire_seconds) * k_second_ns) {
         end(p.id, "expired");
         log("", name_of(p.id) + " expired without enough approvals");
-      } else if (p.ready_ns != 0) {
-        // An approver who left counts no longer: the wait starts anew
-        run("UPDATE proposals SET ready_ns = 0 WHERE id = ?", p.id);
       }
       continue;
     }
-    const int64_t ready_ns = p.ready_ns != 0 ? p.ready_ns : now();
-    if (p.ready_ns == 0)
-      run("UPDATE proposals SET ready_ns = ? WHERE id = ?", ready_ns, p.id);
-    const int64_t due = rules::due_ns(level, ready_ns);
     if (due <= now() && (first == 0 || due < first_ns)) {
       first = p.id;
       first_ns = due;
@@ -262,8 +263,13 @@ const Level &level_of(const Settings &settings, const std::string &kind) {
   return settings.settings;
 }
 
-int64_t due_ns(const Level &level, int64_t ready_ns) {
-  return ready_ns + static_cast<int64_t>(level.wait_seconds) * k_second_ns;
+int64_t due_ns(int64_t proposal, const Level &level) {
+  Query last("SELECT at_ns FROM present_approvals WHERE proposal = ? "
+             "ORDER BY at_ns LIMIT 1 OFFSET ?",
+             proposal, level.approvals - 1);
+  if (!last.next()) return 0;
+  return std::max(last.integer(0), settings_since()) +
+         static_cast<int64_t>(level.wait_seconds) * k_second_ns;
 }
 
 int64_t propose_deployment(const std::string &who, const std::string &self,

@@ -54,7 +54,8 @@ void settle();
 // The approvals a proposal of this kind needs and its wait, by `settings`
 const Level &level_of(const Settings &settings, const std::string &kind);
 
-// When a proposal that has them since `ready_ns` takes effect
-int64_t due_ns(const Level &level, int64_t ready_ns);
+// When the open proposal takes effect, or 0 without enough approvals: the wait
+// starts with the last approval it needs, and again when the settings change
+int64_t due_ns(int64_t proposal, const Level &level);
 
 } // namespace rules
