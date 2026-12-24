@@ -148,18 +148,23 @@ def test__a_held_deployment_handles_no_mail_until_the_hold_ends(identity: str) -
     assert bridge_stats()["sends"] == 1
 
 
-def test__a_message_being_sent_keeps_its_time_for_retries(identity: str) -> None:
+@pytest.mark.parametrize("hold", ["", held_argument(LONG)], ids=["free", "held"])
+def test__a_message_being_sent_keeps_its_time_for_retries(
+    identity: str, hold: str
+) -> None:
     stub("stub_set_mode", '("sending")')
-    timing(10**9, 900 * 10**9)
     message = send(subject="Slow")
     wait_for(message, SENDING)
+    # Its 15 minutes for retries ended while the upgrades kept it waiting
+    long_ago = "UPDATE outbox SET first_attempt_ns = 1 WHERE state = 1"
+    call("dev_file_exec", f'("alice", "{long_ago}")')
     assert upgrade(identity, args=held_argument(LONG)) == ""
-    timing(10**9, 10 * 10**9)
+    assert upgrade(identity, args=hold) == ""
     asked = bridge_stats()["calls"]
-    time.sleep(11)  # past the deadline, with nothing asked
-    assert bridge_stats()["calls"] == asked
     assert call("upgrade_finish") == "()"
+    timing(10**9, 900 * 10**9)
     wait_until(lambda: bridge_stats()["calls"] > asked, "the next try")
+    time.sleep(2)
     assert state(message) == SENDING
     stub("stub_finish", '("sent")')
     wait_for(message, SENT)
@@ -176,6 +181,16 @@ def test__a_held_deployment_brings_its_files_up_to_date(identity: str) -> None:
     health = call("upgrade_health")
     assert "problems = vec {}" in health and number(health, "mailboxes") == 1
     call("dev_file_exec", '("alice", "INSERT INTO held VALUES(1)")')
+
+
+def test__a_registry_that_cannot_be_read_is_a_problem() -> None:
+    call("dev_fail_statements", '("FROM mailboxes ORDER BY local")')
+    try:
+        health = call("upgrade_health")
+    finally:
+        call("dev_fail_statements", '("")')
+    assert "the list of mailboxes cannot be read" in health
+    assert "problems = vec {}" in call("upgrade_health")
 
 
 def test__a_hold_ends_by_itself(identity: str) -> None:

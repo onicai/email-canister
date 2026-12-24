@@ -21,13 +21,13 @@ const uint64_t k_max_seconds = 1800;
 const size_t k_max_opened = 32;
 
 uint64_t g_until = 0; // when the hold ends by itself, 0 without one
-uint64_t g_ended = 0;
+uint64_t g_free_since = 0;
 // The mailboxes that needed repair before this release started
 std::set<int64_t> g_repair_before;
 
 void end() {
   if (g_until == 0) return;
-  g_ended = IC_API::time(); // from now on the outbox tries again
+  g_free_since = IC_API::time();
   g_until = 0;
   ingest::arm();
   outbox::arm();
@@ -44,6 +44,7 @@ bool no_argument(const std::vector<uint8_t> &bytes) {
 namespace hold {
 
 void begin(IC_API &ic_api) {
+  g_free_since = IC_API::time();
   for (const store::Entry &entry : store::list_entries())
     if (!entry.needs_repair.empty()) g_repair_before.insert(entry.id);
   if (no_argument(ic_api.get_B_in().vec_uint8_t())) return;
@@ -63,7 +64,7 @@ void begin(IC_API &ic_api) {
 // By the time, not by the timer, which can run late
 bool active() { return IC_API::time() < g_until; }
 
-uint64_t ended_ns() { return g_ended; }
+uint64_t free_since_ns() { return g_free_since; }
 
 void refuse() {
   if (active() && IC_API::in_replicated_execution())
@@ -82,7 +83,10 @@ void upgrade_health() {
   uint64_t waiting = 0;
   uint64_t repair = 0;
   std::vector<int64_t> current;
-  for (const store::Entry &entry : store::list_entries()) {
+  bool failed = false;
+  const std::vector<store::Entry> entries = store::list_entries(&failed);
+  if (failed) problems.emplace_back("the list of mailboxes cannot be read");
+  for (const store::Entry &entry : entries) {
     if (entry.vacant || entry.purging) continue;
     ++mailboxes;
     if (!entry.needs_repair.empty()) {

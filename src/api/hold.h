@@ -20,8 +20,9 @@ void begin(IC_API &ic_api);
 
 bool active();
 
-// When the last hold ended, or 0
-uint64_t ended_ns();
+// Since when the deployment does its work: the end of the hold, or else the
+// upgrade, which can have followed on another hold. 0 before any upgrade.
+uint64_t free_since_ns();
 
 // Traps while the deployment is held, unless the call is a query, which can
 // change nothing. For every method that changes something, once it knows that

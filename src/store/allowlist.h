@@ -108,7 +108,8 @@ std::optional<std::vector<Person>> people(const std::string &caller);
 std::string set_disabled(const std::string &local, bool disabled);
 bool set_quota(const std::string &local, int64_t quota_bytes);
 bool find_entry(const std::string &local, Entry &entry);
-std::vector<Entry> list_entries();
+// `failed`, when given, tells an unreadable registry from an empty one
+std::vector<Entry> list_entries(bool *failed = nullptr);
 Totals storage_totals();
 
 // The mailbox `local`, when `principal` is a member and it is enabled. Access
