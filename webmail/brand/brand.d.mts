@@ -53,7 +53,12 @@ export function settingsJson(loaded: Loaded, settings: Settings): string
 export function lookArgument(loaded: Loaded): string
 export function settingsArgument(
   loaded: Loaded,
-  options: { backend?: string; network?: string; customDomains?: string[] }
+  options: {
+    backend?: string
+    network?: string
+    customDomains?: string[]
+    mailDomain?: string
+  }
 ): string
 export function writeWebmail(options: {
   dist: string

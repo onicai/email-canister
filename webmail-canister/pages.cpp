@@ -254,6 +254,9 @@ void add_webmail(CertifiedAssets &assets, const Settings &s,
               "{\"backend\":" + quoted(s.backend) + ",\"network\":" +
                   quoted(s.network) + ",\"derivationOrigin\":" + origin +
                   ",\"brand\":" + look.brand_json() + "}\n"});
+  assets.set_fallback({404,
+                       headers(k_webmail_policy, "text/plain; charset=utf-8"),
+                       "Not found\n"});
   if (s.domains.empty()) return;
   // Internet Identity gives a page on these domains the principals of the
   // address above, where it reads this list

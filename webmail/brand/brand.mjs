@@ -13,6 +13,7 @@
 //
 //   node brand.mjs --canister-settings <file> --backend <canister id>
 //                  [--network ic|local] [--brand <folder>] [--custom-domain <host>]...
+//                  [--mail-domain <domain>]
 //   node brand.mjs --canister-look <file> [--brand <folder>]
 //
 // --origin is the Internet Identity derivation origin. It decides every user's
@@ -21,6 +22,8 @@
 // principals; repeat it for more than one. Internet Identity reads the list
 // from the --origin host, so --origin must be this webmail's own address,
 // https://<webmail id>.icp0.io (or .ic0.app).
+// --mail-domain lets the backend change the wasm's look, and its addresses to
+// others under that domain.
 
 import { createHash } from 'node:crypto'
 import {
@@ -556,10 +559,11 @@ export function lookArgument({ brand, style, outputs }) {
 
 // The first installation's argument of the webmail wasm: the type Settings of
 // webmail.did. The canister checks it. It has no origin, as that is always
-// the canister's own address, https://<webmail id>.icp0.io.
+// the canister's own address, https://<webmail id>.icp0.io. With a mail domain,
+// the backend may change the look, and the addresses under that domain.
 export function settingsArgument(
   loaded,
-  { backend, network = 'ic', customDomains = [] }
+  { backend, network = 'ic', customDomains = [], mailDomain }
 ) {
   if (!backend || !PRINCIPAL.test(backend))
     fail(`--backend ${backend ?? ''}: give the backend canister's id`)
@@ -567,6 +571,7 @@ export function settingsArgument(
   backend = principal "${backend}";
   network = ${candidText(network)};
   domains = ${candidList(customDomains, candidText)};
+  mail_domain = ${candidOpt(mailDomain, candidText)};
   shows = variant { webmail = ${lookArgument(loaded)} };
 })\n`
 }
@@ -650,6 +655,7 @@ function parseArgs(argv) {
     'network',
     'origin',
     'custom-domain',
+    'mail-domain',
     'canister-settings',
     'canister-look',
   ])
@@ -669,6 +675,8 @@ function parseArgs(argv) {
 function run(args) {
   const settingsFile = args['canister-settings']
   const lookFile = args['canister-look']
+  if (args['mail-domain'] && !settingsFile)
+    fail('--mail-domain goes with --canister-settings only')
   if (!settingsFile && !lookFile) {
     if (!args.dist || !args.out) fail('--dist and --out are required')
     return writeWebmail(args)
@@ -680,7 +688,11 @@ function run(args) {
       '--origin does not go with the webmail wasm: its origin is always its own address, https://<webmail id>.icp0.io'
     )
   const loaded = loadBrand(args.brand)
-  if (settingsFile) writeFileSync(settingsFile, settingsArgument(loaded, args))
+  if (settingsFile)
+    writeFileSync(
+      settingsFile,
+      settingsArgument(loaded, { ...args, mailDomain: args['mail-domain'] })
+    )
   if (lookFile) writeFileSync(lookFile, `(${lookArgument(loaded)})\n`)
   return loaded
 }

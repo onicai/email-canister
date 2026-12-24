@@ -11,7 +11,7 @@ Both show users the same webmail. Choose the wasm when others should be able to 
 |-------------------------------|-------------------------------------------------------------|-------------------------------------------------------------|
 | What shows which webmail runs | Nothing on the IC itself: a list of files with their hashes | The canister's module hash, the same for every deployment   |
 | Who can change its program    | Controllers, and everyone they gave the right to upload     | Controllers, by installing another wasm. There is no upload |
-| Who can change its settings   | The same                                                    | Controllers                                                 |
+| Who can change its settings   | The same                                                    | Controllers, and the backend if you allow it                |
 | An upgrade                    | Copies files                                                | Installs one wasm: it works as a whole, or not at all       |
 | Its principals' origin        | What `--origin` says                                        | Always `https://<webmail id>.icp0.io`                       |
 
@@ -19,14 +19,15 @@ Both show users the same webmail. Choose the wasm when others should be able to 
 
 The settings are the argument of the first installation. An upgrade keeps them. The canister checks each one, and an installation or a change with a wrong one fails as a whole.
 
-| Setting                                                  | Who changes it later                     |
-|----------------------------------------------------------|------------------------------------------|
-| The backend's id, the network, the website               | Nobody. Only a reinstall sets them again |
-| The addresses it answers on, up to 10                    | A controller, with `set_domains`         |
-| The look: names, colours, sizes, fonts, pictures         | A controller, with `set_look`            |
-| The program, the page, the headers, the sign-in's origin | Nobody. They are in the wasm             |
+| Setting                                                     | Who changes it later                                                |
+|-------------------------------------------------------------|---------------------------------------------------------------------|
+| The backend's id, the network, the mail domain, the website | Nobody. Only a reinstall sets them again                            |
+| The addresses it answers on, up to 10                       | A controller, with `set_domains`; the backend under the mail domain |
+| The look: names, colours, sizes, fonts, pictures            | A controller, with `set_look`; the backend with a mail domain       |
+| The program, the page, the headers, the sign-in's origin    | Nobody. They are in the wasm                                        |
 
 - **An address on the list is as powerful as the webmail itself**: Internet Identity gives a page there the principals of your users. List only addresses of your own.
+- **With `--mail-domain example.com` in its settings, the backend may change the look too, and the addresses** to others under that domain, such as `mail.example.com`. So whoever takes over an administrator's sign-in could do that. To misuse an address, they would also need control of what your DNS says for it: remove DNS records under your domain that you no longer use. Without the option, only controllers change anything.
 - The look is data, never a style sheet. A colour or size is one value, and can use `rgb()`, `hsl()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `hwb()`, `color()`, `color-mix()`, `calc()`, `min()`, `max()` and `clamp()`. It cannot load anything.
 - Its files are pictures (`.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.ico`), fonts (`.woff2`, `.woff`) and their licences (`.txt`), 1.5 MB together, with names in which the ending is in lower case. A file opened by itself runs no script.
 - `info` tells everyone the release, the backend's id and the addresses. `webmail.did` has all methods.
@@ -114,7 +115,7 @@ The same wasm can be the domain canister of the setup guide's [step 6](setup-gui
 ```bash
 icp deploy domain --environment ic --args '(record {
   backend = principal "<backend id>"; network = "ic"; domains = vec { "example.com" };
-  shows = variant { website = "https://www.example.com" } })'
+  mail_domain = null;   shows = variant { website = "https://www.example.com" } })'
 ```
 
 **Whoever controls this canister decides where the domain's new mail goes.** Moving from an asset canister works as above.

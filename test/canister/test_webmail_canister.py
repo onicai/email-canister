@@ -75,6 +75,7 @@ def settings(**changed: str) -> str:
         "backend": f'principal "{BACKEND}"',
         "network": '"local"',
         "domains": "vec {}",
+        "mail_domain": "null",
         "shows": f"variant {{ webmail = {look()} }}",
         **changed,
     }
@@ -107,19 +108,24 @@ def fresh(network: str, identity: str, argument: Path) -> None:
 Answer = Tuple[int, Dict[str, str], bytes]
 
 
+def local_network() -> Dict[str, str]:
+    done = subprocess.run(
+        ["icp", "network", "status", "--json", "--environment", "local"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    status: Dict[str, str] = json.loads(done.stdout)
+    return status
+
+
 class Browser:
     """Asks the local network's gateway, which refuses an answer whose
     certificate is wrong"""
 
     def __init__(self, identity: str) -> None:
-        status = subprocess.run(
-            ["icp", "network", "status", "--json", "--environment", "local"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        gateway = json.loads(status)["gateway_url"]
+        gateway = local_network()["gateway_url"]
         self.port = int(gateway.rstrip("/").rsplit(":", 1)[1])
         self.host = f"{canister_id(WEBMAIL, identity)}.localhost:{self.port}"
 
@@ -162,6 +168,7 @@ def test__the_same_wasm_is_each_deployments_webmail(
         node(
             *("webmail/brand/brand.mjs", "--canister-settings", str(argument)),
             *(*options, *hosts, "--network", "ic"),
+            *("--mail-domain", "example.com"),
         )
         install(identity, argument)
         browser = Browser(identity)
@@ -205,6 +212,7 @@ def test__the_same_wasm_is_each_deployments_webmail(
         pages.append(browser.page("/"))
         assert 'version = "' in ask("info") and text(ask("info"), "network") == "ic"
         assert backend in ask("info")
+        assert text(ask("info"), "mail_domain") == "example.com"
     assert pages[0] == pages[1]
 
 
@@ -225,7 +233,10 @@ def test__it_answers_as_a_website(fresh: None, identity: str) -> None:
         *("/.well-known/ic-domains", "/.well-known/ii-alternative-origins"),
         "/.ic-assets.json5",
     ):
-        assert browser.get(path)[0] == 404, path
+        status, headers, _ = browser.get(path)
+        assert status == 404, path
+        assert headers["x-content-type-options"] == "nosniff"
+        assert "script-src 'self'" in headers["content-security-policy"]
     assert browser.page("/.well-known/ic-smtp-canister-id") == BACKEND
     assert json.loads(browser.page("/settings.json"))["derivationOrigin"] is None
 
@@ -241,6 +252,62 @@ def test__only_a_controller_changes_a_setting(fresh: None, identity: str) -> Non
     assert "domains = vec {}" in ask("info", "()", USER_A)
     assert ask("set_domains", domains, identity) == "()"
     assert '"mail.example.com"' in ask("info", "()", USER_A)
+
+
+def test__the_backend_changes_the_look_and_domains_under_its_own(
+    network: str, identity: str, argument: Path
+) -> None:
+    # The local network's proxy canister makes the calls, as the backend
+    proxy = local_network()["proxy_canister_principal"]
+
+    def by_proxy(method: str, value: str) -> str:
+        return icp_any(
+            *("canister", "call", WEBMAIL, method, value, "--proxy", proxy),
+            identity=identity,
+        )
+
+    def listed(*domains: str) -> str:
+        return f"(vec {{ {'; '.join(json.dumps(d) for d in domains)} }})"
+
+    mail_domain = 'opt "example.com"'
+    new_look = look(name='"Changed"')
+    changed = f"({new_look})"
+    # Without a mail domain, or for another canister: refused
+    for settings_of, why in (
+        ({"backend": f'principal "{proxy}"'}, CONTROLLERS_ONLY),
+        ({"mail_domain": mail_domain}, "controllers and the backend only"),
+    ):
+        argument.write_text(settings(**settings_of))
+        install(identity, argument)
+        before = ask("info")
+        assert why in by_proxy("set_look", changed)
+        assert why in by_proxy("set_domains", listed("mail.example.com"))
+        assert ask("info") == before
+
+    argument.write_text(
+        settings(backend=f'principal "{proxy}"', mail_domain=mail_domain)
+    )
+    install(identity, argument)
+    browser = Browser(identity)
+    by_proxy("set_look", changed)
+    assert json.loads(browser.page("/settings.json"))["brand"]["name"] == "Changed"
+    by_proxy("set_domains", listed("mail.example.com", "a.b.example.com"))
+    kept = "mail.example.com\na.b.example.com\n"
+    assert browser.page("/.well-known/ic-domains") == kept
+    for domain in (
+        *("example.com", "mail.example.org", "mailexample.com"),
+        "example.com.example.org",
+    ):
+        output = by_proxy("set_domains", listed("mail.example.com", domain))
+        assert "only choose domains under example.com" in output, domain
+    # The same checks as for a controller
+    wrong = look(roles=ROLE.format("url(//example.com/x)"))
+    assert "role surface" in by_proxy("set_look", f"({wrong})")
+    eleven = listed(*(f"mail{n}.example.com" for n in range(11)))
+    assert "at most 10 domains" in by_proxy("set_domains", eleven)
+    assert browser.page("/.well-known/ic-domains") == kept
+    # A controller may choose any
+    assert ask("set_domains", listed("mail.example.org"), identity) == "()"
 
 
 def test__an_upgrade_keeps_what_was_set(fresh: None, identity: str) -> None:
@@ -390,6 +457,15 @@ def test__a_wrong_domain_changes_nothing(
     [
         ("network x", {"network": '"x"'}),
         ("mail backend's canister id", {"backend": 'principal "2vxsx-fae"'}),
+        ("give one like example.com", {"mail_domain": 'opt "example"'}),
+        (
+            "only controllers change a bare domain",
+            {
+                "shows": website("https://www.example.com"),
+                "domains": 'vec { "example.com" }',
+                "mail_domain": 'opt "example.com"',
+            },
+        ),
         ("needs the domain", {"shows": website("https://www.example.com")}),
         *(
             (why, {"shows": website(address), "domains": 'vec { "example.com" }'})

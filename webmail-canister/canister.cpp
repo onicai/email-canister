@@ -27,9 +27,15 @@ void start(IC_API &ic_api) {
   g_settings.look.reset();
 }
 
-void require_controller(IC_API &ic_api) {
-  if (!ic_api.is_controller(ic_api.get_caller()))
-    settings::fail("controllers only");
+bool is_controller(IC_API &ic_api) {
+  return ic_api.is_controller(ic_api.get_caller());
+}
+
+void require_controller_or_backend(IC_API &ic_api) {
+  if (is_controller(ic_api)) return;
+  if (!g_settings.mail_domain) settings::fail("controllers only");
+  if (ic_api.get_caller().get_text() != g_settings.backend)
+    settings::fail("controllers and the backend only");
 }
 
 } // namespace
@@ -47,22 +53,26 @@ void canister_post_upgrade() {
 
 void canister_inspect_message() {
   IC_API ic_api(CanisterInspectMessage{std::string(__func__)}, false);
-  // Before a call costs anything. Everyone else only needs the queries.
-  require_controller(ic_api);
+  // Before a call costs anything. It is not asked for a call by a canister,
+  // such as the backend, and everyone else only needs the queries.
+  if (!is_controller(ic_api)) settings::fail("controllers only");
   ic_api.accept_message();
 }
 
 void set_domains() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  require_controller(ic_api);
+  require_controller_or_backend(ic_api);
   settings::keep_domains(ic_api.get_B_in());
   start(ic_api);
+  if (!is_controller(ic_api) && !settings::under_mail_domain(g_settings))
+    settings::fail("the backend may only choose domains under " +
+                   g_settings.mail_domain.value_or(""));
   ic_api.to_wire();
 }
 
 void set_look() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  require_controller(ic_api);
+  require_controller_or_backend(ic_api);
   settings::keep_look(ic_api.get_B_in());
   start(ic_api);
   ic_api.to_wire();
@@ -75,6 +85,7 @@ void info() {
   r.append("backend", CandidTypePrincipal{g_settings.backend});
   r.append("network", CandidTypeText{g_settings.network});
   r.append("domains", CandidTypeVecText{g_settings.domains});
+  r.append("mail_domain", CandidTypeOptText{g_settings.mail_domain});
   r.append("website", CandidTypeOptText{g_settings.website});
   ic_api.to_wire(r);
 }

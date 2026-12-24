@@ -50,6 +50,7 @@ struct Look {
 struct Settings {
   std::string backend, network;
   std::vector<std::string> domains;
+  std::optional<std::string> mail_domain;
   // One of the two
   std::optional<Look> look;
   std::optional<std::string> website;
@@ -72,5 +73,8 @@ void keep_look(const VecBytes &argument);
 // The settings in force. Fails when one is missing or wrong, so that the
 // installation, change or upgrade that asks for it fails.
 Settings read(const std::string &self);
+
+// Whether the backend may choose these domains: all are under the mail domain
+bool under_mail_domain(const Settings &s);
 
 } // namespace settings

@@ -522,6 +522,7 @@ Settings read(const std::string &self) {
   r.append("backend", CandidTypePrincipal{&s.backend});
   r.append("network", CandidTypeText{&s.network});
   r.append("domains", CandidTypeVecText{&s.domains});
+  r.append("mail_domain", CandidTypeOptText{&s.mail_domain});
   r.append("shows", shows_type);
   decode(*first, r);
   if (shows == "webmail") s.look = look.take();
@@ -543,9 +544,23 @@ Settings read(const std::string &self) {
   if (s.network != "ic" && s.network != "local")
     fail("network " + s.network + ": give ic or local");
   check_domains(s.domains);
-  if (s.look) LookCheck(*s.look).run();
-  else check_website(*s.website, s.domains);
+  if (s.mail_domain && !is_domain(*s.mail_domain))
+    fail("mail_domain " + *s.mail_domain + ": give one like example.com");
+  if (s.look) {
+    LookCheck(*s.look).run();
+  } else {
+    check_website(*s.website, s.domains);
+    if (s.mail_domain) fail("only controllers change a bare domain");
+  }
   return s;
+}
+
+bool under_mail_domain(const Settings &s) {
+  return s.mail_domain &&
+         std::all_of(s.domains.begin(), s.domains.end(),
+                     [&](const std::string &host) {
+                       return host.ends_with("." + *s.mail_domain);
+                     });
 }
 
 } // namespace settings

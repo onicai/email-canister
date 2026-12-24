@@ -39,6 +39,10 @@ type Settings = record {
     // The custom domains it answers on, up to 10. Internet Identity gives a page
     // on any of them its users' identities.
     domains : vec text;
+    // With the deployment's mail domain, example.com, the backend may change the
+    // look, and the domains to others under it, mail.example.com. Without it,
+    // only controllers change them. Only a reinstall changes it.
+    mail_domain : opt text;
     shows : Shows;
 };
 
@@ -47,6 +51,7 @@ type Info = record {
     backend : principal;
     network : text;
     domains : vec text;
+    mail_domain : opt text;
     website : opt text; // of a bare domain
 };
 
@@ -67,7 +72,8 @@ type HttpResponse = record {
 
 // An upgrade keeps the settings and reads no argument
 service : (Settings) -> {
-    // For controllers only. Each takes the place of all it had.
+    // For controllers, and for the backend when there is a mail_domain. Each
+    // takes the place of all it had.
     "set_domains" : (vec text) -> ();
     "set_look" : (Look) -> ();
 
