@@ -445,13 +445,17 @@ def test__settings_that_would_lock_everyone_out_are_refused(
 def test__a_proposal_without_enough_approvals_expires(
     identity: str, four: Dict[str, str]
 ) -> None:
-    waits = {"routine": level(2, 66), "settings": level(3, 66)}
+    times = {
+        "routine": level(2, 66),
+        "settings": level(3, 66),
+        "expire_seconds": "60 : nat64",
+    }
     everyone = list(four.values())
-    install(identity, settings(everyone, expire_seconds="60 : nat64", **waits))
+    install(identity, settings(everyone, **times))
     others = [p for who, p in four.items() if who != USER_C]
     wanted = release()
     approve(wanted, USER_A)
-    removal = propose(f"settings = {settings(others, **waits)}")
+    removal = propose(f"settings = {settings(others, **times)}")
     approve(removal, USER_A, USER_B, USER_C)
     short, enough = (
         propose(f'add_deployment = principal "{fake_principal(n)}"') for n in (8, 9)
