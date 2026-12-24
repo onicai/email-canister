@@ -109,12 +109,12 @@ The reinstall also ends every right to upload that the asset canister had given.
 
 ## The bare domain
 
-The same wasm can be the domain canister of the setup guide's [step 6](setup-guide.md#6-serve-the-bare-domain): it answers the SMTP gateway and the custom-domain service, and sends browsers on to the website. It then has a website in its settings and no look:
+The same wasm can be the domain canister of the setup guide's [step 6](setup-guide.md#6-serve-the-bare-domain): it answers the SMTP gateway and the custom-domain service, and sends browsers on to the website. Its settings then name the website, in place of a look:
 
 ```bash
 icp deploy domain --environment ic --args '(record {
   backend = principal "<backend id>"; network = "ic"; domains = vec { "example.com" };
-  website = opt "https://www.example.com"; look = null })'
+  shows = variant { website = "https://www.example.com" } })'
 ```
 
 **Whoever controls this canister decides where the domain's new mail goes.** Moving from an asset canister works as above.

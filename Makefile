@@ -35,32 +35,31 @@ build-all: build-test-all
 build:
 	icpp build-wasm --to-compile mine-no-lib
 
-# The manager (manager/), with the libraries built above. A build links every
-# object file in build/, so the backend's go first, and the manager's after,
+# Another canister beside the backend, by its config. A build links every
+# object file in build/, so the backend's go first, and this canister's after,
 # also when its build failed or was interrupted.
+build_beside = rm -f build/*.o; trap 'rm -f build/*.o' EXIT INT TERM; \
+	icpp build-wasm --to-compile mine-no-lib --config $(1)
+
+# The manager (manager/), with the libraries built above
 build-manager:
-	rm -f build/*.o
-	trap 'rm -f build/*.o' EXIT INT TERM; \
-	icpp build-wasm --to-compile mine-no-lib --config icpp-manager.toml
+	$(call build_beside,icpp-manager.toml)
 
 # Adds the hook that makes a step fail; never deploy it
 build-manager-test:
-	rm -f build/*.o
-	trap 'rm -f build/*.o' EXIT INT TERM; \
-	icpp build-wasm --to-compile mine-no-lib --config icpp-manager-test.toml
+	$(call build_beside,icpp-manager-test.toml)
 
 # The webmail as one wasm (webmail-canister/), with the normal webmail build
 # inside, or the one in WEBMAIL_DIST. It needs npm ci in webmail/ first. Not
 # from webmail/dist, which can hold the browser tests' build with its known keys.
 build-webmail:
+	mkdir -p build
 ifndef WEBMAIL_DIST
 	cd webmail && node node_modules/vite/bin/vite.js build --outDir ../build/webmail-dist --emptyOutDir
 endif
-	python vendor/certified-assets/tools/embed_assets.py $(or $(WEBMAIL_DIST),build/webmail-dist) webmail-canister/files.cpp \
+	python vendor/certified-assets/tools/embed_assets.py $(or $(WEBMAIL_DIST),build/webmail-dist) build/webmail_files.cpp \
 	  --name webmail_files --exclude .ic-assets.json5
-	rm -f build/*.o
-	trap 'rm -f build/*.o' EXIT INT TERM; \
-	icpp build-wasm --to-compile mine-no-lib --config icpp-webmail.toml --generate-bindings no
+	$(call build_beside,icpp-webmail.toml --generate-bindings no)
 
 # The test build adds hooks that inject failures; never deploy it
 build-test:
@@ -134,11 +133,11 @@ check-neutral:
 #   make all-static     formats in place, then lints: before a commit
 #   make check-static   changes nothing and fails on any finding, as CI does
 # clang-format comes with the toolchain's wasi-sdk. libetpan's code in shims/
-# and the generated files keep their own layout.
+# and the generated charset tables keep their own layout.
 ifndef CLANG_FORMAT
 CLANG_FORMAT := $(shell python -c "from icpp import config_default as c; print(c.WASI_SDK_COMPILER_ROOT / 'bin/clang-format')")
 endif
-CPP_FILES := $(filter-out shims/charset_tables.% shims/mailmime_helpers.c webmail-canister/files.cpp, \
+CPP_FILES := $(filter-out shims/charset_tables.% shims/mailmime_helpers.c, \
 	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h manager/*.cpp manager/*.h webmail-canister/*.cpp webmail-canister/*.h \
 	  test/relay_stub/*.cpp shims/*.c shims/*.h))
 PYTHON_DIRS := test tools
@@ -204,12 +203,14 @@ export SOURCE_COMMIT := $(shell git rev-parse HEAD)$(shell git diff --quiet HEAD
 VERIFY_CANISTER ?=
 VERIFY_NETWORK ?= ic
 
-.PHONY: docker-build-base docker-build docker-build-wasm docker-build-webmail docker-build-webmail-wasm docker-verify-wasm docker-shell release-zip
+.PHONY: docker-build-base docker-build docker-build-wasm docker-build-webmail docker-verify-wasm docker-shell release-zip
 
 docker-build-base:
 	$(COMPOSE) build base
 
-docker-build: docker-build-webmail-wasm
+# The webmail's wasm last, in the image of the first one: it takes in the webmail
+docker-build: docker-build-wasm docker-build-webmail
+	$(COMPOSE) run --rm wasm bash scripts/build_webmail_wasm_docker.sh
 
 docker-build-wasm:
 	@# Docker's bind mount tags out/ with an extended attribute; on a drive
@@ -222,10 +223,6 @@ docker-build-wasm:
 docker-build-webmail:
 	mkdir -p out
 	$(COMPOSE) run --rm webmail
-
-# In the image that docker-build-wasm makes
-docker-build-webmail-wasm: docker-build-wasm docker-build-webmail
-	$(COMPOSE) run --rm wasm bash scripts/build_webmail_wasm_docker.sh
 
 # Rebuilds the wasm and compares it with what a canister runs
 docker-verify-wasm: docker-build-wasm

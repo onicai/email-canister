@@ -307,8 +307,8 @@ export function loadBrand(folder) {
     }
   }
 
-  const fonts = []
-  const faces = (own.fonts ?? []).map((font) => {
+  const fonts = own.fonts ?? []
+  const faces = fonts.map((font) => {
     if (!/^[A-Za-z0-9 _-]+$/.test(font.family))
       fail(`font family name ${font.family}`)
     if (font.weight && !/^\d{3}( \d{3})?$/.test(font.weight))
@@ -318,7 +318,6 @@ export function loadBrand(folder) {
     const url = publish(font.file, FONTS)
     // A font's licence may ask to go with every copy of the font
     if (font.licence) publish(font.licence, ['.txt'])
-    fonts.push(font)
     const format =
       path.extname(font.file).toLowerCase() === '.woff2' ? 'woff2' : 'woff'
     return (
@@ -568,8 +567,7 @@ export function settingsArgument(
   backend = principal "${backend}";
   network = ${candidText(network)};
   domains = ${candidList(customDomains, candidText)};
-  website = null;
-  look = opt ${lookArgument(loaded)};
+  shows = variant { webmail = ${lookArgument(loaded)} };
 })\n`
 }
 

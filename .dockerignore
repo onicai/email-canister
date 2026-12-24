@@ -7,7 +7,6 @@ build-native
 out
 **/node_modules
 webmail/dist
-webmail-canister/files.cpp
 webmail/test-results
 webmail/playwright-report
 **/._*

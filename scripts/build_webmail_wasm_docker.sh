@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
 # Builds the webmail wasm inside the reproducible image, from the webmail that
 # `make docker-build-webmail` left in out/: the `wasm` service in
-# docker/docker-compose.yml, started by `make docker-build-webmail-wasm`. Do not
-# run it on a host.
+# docker/docker-compose.yml, started by `make docker-build`. Do not run it on
+# a host.
 set -euo pipefail
 # The link step's `*.o` order depends on the locale: keep it fixed
 export LC_ALL=C
 
 cd /app/email-canister
-# The files that go in are the ones the webmail's own hash names
-(cd out/webmail/dist && sha256sum --quiet -c ../dist.sha256sums)
-[[ "$(sha256sum out/webmail/dist.sha256sums | cut -d ' ' -f 1)" == "$(cat out/webmail/dist.sha256)" ]] ||
-  { echo "out/webmail/dist does not match its hash" >&2; exit 1; }
-
 make build-webmail WEBMAIL_DIST=out/webmail/dist
 
 cp build/webmail.wasm out/

@@ -18,32 +18,25 @@ import re
 import subprocess
 import urllib.error
 import urllib.request
+from functools import partial
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, Tuple
 
 import pytest
 
-from .support import ICP_YAML_PATH, ROOT, icp, icp_any, text
+from .support import ROOT, call, canister_id, icp, icp_any, text
 from .test_mailbox import USER_A, principal_of
-from .toolchain import call_canister_api
 
 WEBMAIL = "webmail-wasm"
 BACKEND = "rdmx6-jaaaa-aaaaa-aaadq-cai"  # any canister's id
 OTHER_BACKEND = "ryjl3-tyaaa-aaaaa-aaaba-cai"
 E2E_BRAND = ROOT / "webmail" / "e2e" / "brand"
 BRANDS = [None, E2E_BRAND]  # None: the default look
+NO_WEBSITE = "give one like https://www.example.com"
 CONTROLLERS_ONLY = "controllers only"
 
 
-def ask(method: str, argument: str = "()", identity: Optional[str] = None) -> str:
-    return call_canister_api(
-        icp_yaml_path=ICP_YAML_PATH,
-        canister_name=WEBMAIL,
-        canister_method=method,
-        canister_argument=argument,
-        network="local",
-        identity=identity,
-    )
+ask = partial(call, canister=WEBMAIL)
 
 
 def node(script: str, *args: str) -> None:
@@ -82,11 +75,14 @@ def settings(**changed: str) -> str:
         "backend": f'principal "{BACKEND}"',
         "network": '"local"',
         "domains": "vec {}",
-        "look": f"opt {look()}",
-        "website": "null",
+        "shows": f"variant {{ webmail = {look()} }}",
         **changed,
     }
     return f"(record {{ {'; '.join(f'{k} = {v}' for k, v in fields.items())} }})"
+
+
+def website(address: str) -> str:
+    return f'variant {{ website = "{address}" }}'
 
 
 def install(identity: str, argument: Path, ok: bool = True) -> str:
@@ -108,10 +104,6 @@ def fresh(network: str, identity: str, argument: Path) -> None:
     install(identity, argument)
 
 
-def canister_id(identity: str) -> str:
-    return icp("canister", "status", WEBMAIL, "--id-only", identity=identity).strip()
-
-
 Answer = Tuple[int, Dict[str, str], bytes]
 
 
@@ -129,7 +121,7 @@ class Browser:
         ).stdout
         gateway = json.loads(status)["gateway_url"]
         self.port = int(gateway.rstrip("/").rsplit(":", 1)[1])
-        self.host = f"{canister_id(identity)}.localhost:{self.port}"
+        self.host = f"{canister_id(WEBMAIL, identity)}.localhost:{self.port}"
 
     def get(self, path: str) -> Answer:
         request = urllib.request.Request(
@@ -173,7 +165,7 @@ def test__the_same_wasm_is_each_deployments_webmail(
         )
         install(identity, argument)
         browser = Browser(identity)
-        origin = f"https://{canister_id(identity)}.icp0.io"
+        origin = f"https://{canister_id(WEBMAIL, identity)}.icp0.io"
         out = tmp_path / f"out{number}"
         node(
             *("webmail/brand/brand.mjs", "--dist", str(dist), "--out", str(out)),
@@ -299,16 +291,16 @@ WRONG_LOOKS: Dict[str, Tuple[str, Dict[str, str]]] = {
         "unknown role x",
         {"roles": 'vec { record { name = "x"; light = "red"; dark = "red" } }'},
     ),
-    "an open quote": ("fonts of body", {"families": FAMILY.format('\\"Inter')}),
+    "an open quote": ("font family body", {"families": FAMILY.format('\\"Inter')}),
     "a font that ends the rule": (
-        "fonts of body",
+        "font family body",
         {"families": FAMILY.format('\\"a;}\\"')},
     ),
     "a font that is a function": (
-        "fonts of body",
+        "font family body",
         {"families": FAMILY.format("url(x)")},
     ),
-    "an empty font": ("fonts of body", {"families": FAMILY.format("Inter,,x")}),
+    "an empty font": ("font family body", {"families": FAMILY.format("Inter,,x")}),
     "a font's family": (
         "font family name",
         {"files": A_FONT, "fonts": FONT.format("a}", "a.woff2", "", "")},
@@ -398,36 +390,17 @@ def test__a_wrong_domain_changes_nothing(
     [
         ("network x", {"network": '"x"'}),
         ("mail backend's canister id", {"backend": 'principal "2vxsx-fae"'}),
-        ("a look or a website", {"look": "null"}),
-        ("a look or a website", {"website": 'opt "https://www.example.com"'}),
-        (
-            "needs the domain",
-            {"look": "null", "website": 'opt "https://www.example.com"'},
-        ),
+        ("needs the domain", {"shows": website("https://www.example.com")}),
         *(
-            (
-                "give one like https://www.example.com",
-                {
-                    "look": "null",
-                    "website": f'opt "{website}"',
-                    "domains": 'vec { "example.com" }',
-                },
+            (why, {"shows": website(address), "domains": 'vec { "example.com" }'})
+            for why, address in (
+                (NO_WEBSITE, "http://www.example.com"),
+                (NO_WEBSITE, "https://www.example.com/"),
+                (NO_WEBSITE, "https://www.example.com:8443"),
+                (NO_WEBSITE, "https://x@www.example.com"),
+                (NO_WEBSITE, 'https://www.example.com\\"'),
+                ("browsers would loop", "https://example.com"),
             )
-            for website in (
-                "http://www.example.com",
-                "https://www.example.com/",
-                "https://www.example.com:8443",
-                "https://x@www.example.com",
-                'https://www.example.com\\"',
-            )
-        ),
-        (
-            "browsers would loop",
-            {
-                "look": "null",
-                "website": 'opt "https://example.com"',
-                "domains": 'vec { "example.com" }',
-            },
         ),
     ],
 )
@@ -443,8 +416,7 @@ def test__a_bare_domain_sends_browsers_on(
 ) -> None:
     argument.write_text(
         settings(
-            look="null",
-            website='opt "https://www.example.com"',
+            shows=website("https://www.example.com"),
             domains='vec { "example.com" }',
         )
     )
@@ -468,4 +440,4 @@ def test__a_bare_domain_sends_browsers_on(
     assert "default-src 'none'; script-src 'self'" in headers["content-security-policy"]
     assert "website = opt" in ask("info")
     # It stays what it is
-    assert "a look or a website" in ask("set_look", f"({look()})", identity)
+    assert "a bare domain has no look" in ask("set_look", f"({look()})", identity)

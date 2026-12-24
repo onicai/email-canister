@@ -11,7 +11,7 @@ using certified_assets::Headers;
 using settings::Look;
 using settings::Settings;
 
-// Made from webmail/dist (make build-webmail)
+// Made from the webmail's build (make build-webmail)
 extern const std::span<const EmbeddedFile> webmail_files;
 
 namespace pages {
@@ -19,8 +19,7 @@ namespace pages {
 namespace {
 
 // The headers of the asset canister, from webmail/public/.ic-assets.json5 and
-// domain/domain.mjs, which say why. test/canister/test_webmail_canister.py
-// compares the answers.
+// domain/domain.mjs, which say why. webmail/e2e/wasm.spec.ts compares them.
 const char *const k_webmail_policy =
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: https:; font-src 'self'; connect-src 'self' "

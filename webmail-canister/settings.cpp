@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <initializer_list>
+#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -66,11 +67,6 @@ bool is_one_of(char c, std::string_view set) {
 // Part of a character outside ASCII. Candid's text is always valid UTF-8.
 bool is_wide(char c) { return static_cast<unsigned char>(c) >= 0x80; }
 
-bool ends_with(std::string_view text, std::string_view end) {
-  return text.size() >= end.size() &&
-         text.substr(text.size() - end.size()) == end;
-}
-
 // ---------------------------------------------------------------------------
 // Keeping them
 
@@ -123,32 +119,31 @@ public:
     r.append("label", CandidTypeText{&m_look.label});
     r.append("tagline", CandidTypeText{&m_look.tagline});
     r.append("dark", CandidTypeBool{&m_look.dark});
-    r.append("roles", list(m_role, m_look.roles, [this] {
-               return texts({{"name", &m_role.name},
-                             {"light", &m_role.light},
-                             {"dark", &m_role.dark}});
+    r.append("roles", list(m_look.roles, [](Role &role) {
+               return texts({{"name", &role.name},
+                             {"light", &role.light},
+                             {"dark", &role.dark}});
              }));
-    r.append("families", list(m_family, m_look.families, [this] {
-               return texts(
-                   {{"name", &m_family.name}, {"fonts", &m_family.fonts}});
+    r.append("families", list(m_look.families, [](Family &family) {
+               return texts({{"name", &family.name}, {"fonts", &family.fonts}});
              }));
-    r.append("fonts", list(m_font, m_look.fonts, [this] {
-               return texts({{"family", &m_font.family},
-                             {"file", &m_font.file},
-                             {"weight", &m_font.weight},
-                             {"style", &m_font.style}});
+    r.append("fonts", list(m_look.fonts, [](Font &font) {
+               return texts({{"family", &font.family},
+                             {"file", &font.file},
+                             {"weight", &font.weight},
+                             {"style", &font.style}});
              }));
     r.append("logo", CandidTypeOptRecord{&m_logo_type, &m_has_logo});
     r.append("background",
              CandidTypeOptRecord{&m_background_type, &m_has_background});
-    r.append("icons", list(m_icon, m_look.icons, [this] {
-               return texts({{"file", &m_icon.file}, {"sizes", &m_icon.sizes}});
+    r.append("icons", list(m_look.icons, [](Icon &icon) {
+               return texts({{"file", &icon.file}, {"sizes", &icon.sizes}});
              }));
     r.append("apple_touch", CandidTypeOptText{&m_look.apple_touch});
-    r.append("files", list(m_file, m_look.files, [this] {
-               CandidTypeRecord file = texts({{"name", &m_file.name}});
-               file.append("content", CandidTypeVecNat8{&m_file.content});
-               return file;
+    r.append("files", list(m_look.files, [](File &file) {
+               CandidTypeRecord type = texts({{"name", &file.name}});
+               type.append("content", CandidTypeVecNat8{&file.content});
+               return type;
              }));
     return r;
   }
@@ -169,28 +164,30 @@ private:
     return r;
   }
 
-  // A list whose items are read into `item`, one after the other
+  // A list whose items are read into one place, one after the other
   template <typename T, typename Type>
-  static CandidTypeVecOf list(T &item, std::vector<T> &items, Type type) {
+  static CandidTypeVecOf list(std::vector<T> &items, Type type) {
+    const auto item = std::make_shared<T>();
     return CandidTypeVecOf(
-        [&item, type]() -> CandidType {
-          item = {};
-          return type();
+        [item, type]() -> CandidType {
+          *item = {};
+          return type(*item);
         },
-        [&item, &items]() { items.push_back(std::move(item)); });
+        [item, &items]() { items.push_back(std::move(*item)); });
   }
 
   Look m_look;
-  Role m_role;
-  Family m_family;
-  Font m_font;
-  Icon m_icon;
-  File m_file;
   Logo m_logo;
   Background m_background;
   CandidTypeRecord m_logo_type, m_background_type;
   bool m_has_logo = false, m_has_background = false;
 };
+
+void decode(const VecBytes &argument, const CandidType &type) {
+  CandidArgs args;
+  args.append(type);
+  CandidDeserialize::decode(argument, args);
+}
 
 // ---------------------------------------------------------------------------
 // Checking the domains
@@ -220,7 +217,7 @@ bool is_domain(std::string_view name) {
 
 bool is_canister_address(std::string_view host) {
   for (const std::string_view domain : {"icp0.io", "ic0.app", "icp-api.io"}) {
-    if (host == domain || ends_with(host, "." + std::string(domain)))
+    if (host == domain || host.ends_with("." + std::string(domain)))
       return true;
   }
   return false;
@@ -397,8 +394,11 @@ public:
     check_text("tagline", m_look.tagline);
     if (m_look.name.empty()) fail("the look needs a name");
     check_files();
-    fill_roles();
-    fill_families();
+    fill(m_look.roles, k_roles, "role", [](const Role &role) {
+      return is_role_value(role.light) && is_role_value(role.dark);
+    });
+    fill(m_look.families, k_families, "font family",
+         [](const Family &family) { return is_font_list(family.fonts); });
     for (const Font &font : m_look.fonts) {
       if (font.family.empty() || font.family.size() > k_max_text ||
           !std::all_of(font.family.begin(), font.family.end(), [](char c) {
@@ -428,7 +428,7 @@ public:
       need(icon.file, is_image(icon.file));
     }
     if (m_look.apple_touch)
-      need(*m_look.apple_touch, ends_with(*m_look.apple_touch, ".png"));
+      need(*m_look.apple_touch, m_look.apple_touch->ends_with(".png"));
   }
 
 private:
@@ -462,34 +462,22 @@ private:
       fail("file " + file + " is missing");
   }
   void need_picture(const std::string &file) const {
-    need(file, is_image(file) && !ends_with(file, ".ico"));
+    need(file, is_image(file) && !file.ends_with(".ico"));
   }
 
-  void fill_roles() {
-    std::vector<Role> all = k_roles;
-    for (Role &given : m_look.roles) {
-      const auto role =
-          std::find_if(all.begin(), all.end(),
-                       [&](const Role &r) { return r.name == given.name; });
-      if (role == all.end()) fail("unknown role " + given.name);
-      if (!is_role_value(given.light)) fail("role " + given.name);
-      if (!is_role_value(given.dark)) fail("role " + given.name);
-      *role = std::move(given);
+  // The defaults, with the items given in their place
+  template <typename T, typename Right>
+  static void fill(std::vector<T> &given, std::vector<T> all,
+                   const std::string &what, Right right) {
+    for (T &item : given) {
+      const auto place = std::find_if(all.begin(), all.end(), [&](const T &t) {
+        return t.name == item.name;
+      });
+      if (place == all.end()) fail("unknown " + what + " " + item.name);
+      if (!right(item)) fail(what + " " + item.name);
+      *place = std::move(item);
     }
-    m_look.roles = std::move(all);
-  }
-
-  void fill_families() {
-    std::vector<Family> all = k_families;
-    for (Family &given : m_look.families) {
-      const auto family =
-          std::find_if(all.begin(), all.end(),
-                       [&](const Family &f) { return f.name == given.name; });
-      if (family == all.end()) fail("unknown font family " + given.name);
-      if (!is_font_list(given.fonts)) fail("fonts of " + given.name);
-      *family = std::move(given);
-    }
-    m_look.families = std::move(all);
+    given = std::move(all);
   }
 
   Look &m_look;
@@ -512,7 +500,7 @@ std::string content_type(const std::string &file) {
            {".woff2", "font/woff2"},
            {".woff", "font/woff"},
            {".txt", "text/plain; charset=utf-8"}}) {
-    if (ends_with(file, end)) return type;
+    if (file.ends_with(end)) return type;
   }
   return "";
 }
@@ -525,42 +513,36 @@ Settings read(const std::string &self) {
   const std::optional<VecBytes> first = kept(k_first);
   if (!first) fail("no settings: install it with them, do not upgrade to it");
   Settings s;
-  {
-    LookReader look;
-    CandidTypeRecord look_type = look.type();
-    bool has_look = false;
-    CandidTypeRecord r;
-    r.append("backend", CandidTypePrincipal{&s.backend});
-    r.append("network", CandidTypeText{&s.network});
-    r.append("domains", CandidTypeVecText{&s.domains});
-    r.append("look", CandidTypeOptRecord{&look_type, &has_look});
-    r.append("website", CandidTypeOptText{&s.website});
-    CandidArgs args;
-    args.append(r);
-    CandidDeserialize::decode(*first, args);
-    if (has_look) s.look = look.take();
-  }
+  LookReader look;
+  std::string shows, website;
+  CandidTypeVariant shows_type{&shows};
+  shows_type.append("webmail", look.type());
+  shows_type.append("website", CandidTypeText{&website});
+  CandidTypeRecord r;
+  r.append("backend", CandidTypePrincipal{&s.backend});
+  r.append("network", CandidTypeText{&s.network});
+  r.append("domains", CandidTypeVecText{&s.domains});
+  r.append("shows", shows_type);
+  decode(*first, r);
+  if (shows == "webmail") s.look = look.take();
+  else s.website = website;
+
   if (const std::optional<VecBytes> domains = kept(k_domains)) {
     s.domains.clear();
-    CandidArgs args;
-    args.append(CandidTypeVecText{&s.domains});
-    CandidDeserialize::decode(*domains, args);
+    decode(*domains, CandidTypeVecText{&s.domains});
   }
   if (const std::optional<VecBytes> own = kept(k_look)) {
-    LookReader look;
-    CandidArgs args;
-    args.append(look.type());
-    CandidDeserialize::decode(*own, args);
-    s.look = look.take();
+    if (s.website) fail("a bare domain has no look");
+    LookReader reader;
+    decode(*own, reader.type());
+    s.look = reader.take();
   }
 
-  if (s.backend == self || !ends_with(s.backend, "-cai"))
+  if (s.backend == self || !s.backend.ends_with("-cai"))
     fail("backend " + s.backend + ": give the mail backend's canister id");
   if (s.network != "ic" && s.network != "local")
     fail("network " + s.network + ": give ic or local");
   check_domains(s.domains);
-  if (s.look.has_value() == s.website.has_value())
-    fail("give a look or a website, and not both");
   if (s.look) LookCheck(*s.look).run();
   else check_website(*s.website, s.domains);
   return s;
