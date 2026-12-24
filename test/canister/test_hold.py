@@ -249,14 +249,12 @@ def test__only_a_repair_needed_since_the_upgrade_is_a_problem(identity: str) -> 
     health = call("upgrade_health")
     assert number(health, "need_repair") == 2
     assert "a mailbox: the file has schema version 9999" in health
-    # Nor is one that was repaired meanwhile hidden by what it needed before
+    # Nor is one that was repaired meanwhile hidden by what it needed before,
+    # even when the same is wrong with it again
     assert call("upgrade_finish") == "()"
-    mended = "UPDATE counters SET next_uid = next_uid - 5"
+    mended = broken.replace("+", "-")
     call("dev_file_exec", f'("carol", "{mended}")')
     assert 'result = "ok"' in call("admin_check", '("carol", null)')
-    call("dev_file_exec", '("carol", "PRAGMA user_version = 9998")')
-    call("dev_schema_step", '("CREATE TABLE most(x)")')
-    wait_until(
-        lambda: number(call("upgrade_health"), "waiting") == 0, "the last upgrade"
-    )
-    assert "a mailbox: the file has schema version 9998" in call("upgrade_health")
+    call("dev_file_exec", f'("carol", "{broken}")')
+    assert "next_uid" in call("admin_check", '("carol", null)')
+    assert "next_uid" in call("upgrade_health")

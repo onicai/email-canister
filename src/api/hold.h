@@ -24,6 +24,10 @@ bool active();
 // upgrade, which can have followed on another hold. 0 before any upgrade.
 uint64_t free_since_ns();
 
+// The mailbox was found sound or purged: what it needs from now on is a problem
+// of the present release
+void repaired(int64_t mailbox);
+
 // Traps while the deployment is held, unless the call is a query, which can
 // change nothing. For every method that changes something, once it knows that
 // the caller may call it.

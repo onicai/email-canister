@@ -265,7 +265,8 @@ type UpgradeHealth = record {
   // What is wrong with the registry, with the mailboxes held for repair since
   // this release started, and with up to 32 mailboxes' files, which it opens;
   // empty when fine. It checks the registry and opens files only once no file
-  // waits.
+  // waits. Installing the same release again starts it anew: compare need_repair
+  // with its count before the first install then.
   problems : vec text;
   mailboxes : nat64;
   // Whose file waits to be brought up to date. One that cannot be opened waits

@@ -243,6 +243,7 @@ void admin_purge() {
   if (!store::find_entry(lower(local), entry)) IC_API::trap("no such entry");
   if (!entry.disabled) IC_API::trap("disable the entry before purging it");
   const int64_t remaining = store::purge_step(entry.id);
+  hold::repaired(entry.id);
   if (remaining < 0) IC_API::trap("the purge failed");
   dev_record_cost(__func__);
   CandidTypeRecord result;
@@ -297,6 +298,7 @@ void admin_check() {
     if (!store::set_needs_repair(entry.id, found))
       IC_API::trap("cannot store the result");
     if (found.empty()) { // released: the pumps pick it up again
+      hold::repaired(entry.id);
       ingest::arm();
       outbox::arm();
     }
