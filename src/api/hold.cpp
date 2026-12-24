@@ -27,6 +27,7 @@ std::set<int64_t> g_repair_before;
 
 void end() {
   if (g_until == 0) return;
+  outbox::crash_at("hold_end");
   g_free_since = IC_API::time();
   g_until = 0;
   ingest::arm();

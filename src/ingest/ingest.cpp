@@ -107,6 +107,8 @@ IC_Task<void> fetch_key(dkim::KeyName name) {
   dkim::remember(name, record, static_cast<int64_t>(IC_API::time()));
 }
 
+// The pump is a call of its own rather than this callback: the watchdog has to
+// be set, and stay set, when the pump traps
 void on_timer() {
   g_armed = false;
   if (g_paused) return;
@@ -141,7 +143,9 @@ void schedule(uint64_t delay_ns) {
   }
   g_armed = true;
   g_armed_at = at;
-  g_timer_id = IC_API::set_timer(delay_ns, on_timer);
+  // on_timer cannot trap, so it needs no call around the one it makes
+  g_timer_id =
+      IC_API::set_timer(delay_ns, on_timer, IC_API::TimerCallback::Inline);
 }
 
 void disarm() {

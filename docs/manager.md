@@ -65,7 +65,9 @@ A release can only be installed this way when it knows the hold and `upgrade_hea
 3. Upload and approve the release that the deployment runs, then the new one.
 4. Start with a deployment of your own. Keep a controller of your own next to the manager until you trust it: `hand_back` replaces all the controllers of a deployment, the manager included.
 
-Upgrade the manager itself only when `status` says `idle = true`, and stop it first: it then waits for the answers to its calls.
+Upgrade the manager itself only when `status` says `idle = true`, and stop it first: it then waits for the answers to its calls. While it runs, it refuses an upgrade as long as one of its calls is open, and it calls itself each minute.
+
+It looks for work each minute, on a timer, and at once after an approval, a start of upgrades or `wake`. Each time is a call to itself, so a trap does not stop the timer. After a trap in the middle of a step, the manager waits up to 8 minutes, in case the step still runs, and then goes on.
 
 ## Its data
 

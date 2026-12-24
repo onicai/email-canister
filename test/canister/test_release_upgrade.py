@@ -61,6 +61,7 @@ from .support import (
     call,
     clean_due,
     deliver,
+    icp,
     mail,
     number,
     run_icp,
@@ -509,6 +510,7 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
 
     # Back to v1.0.0: refused, as it does not know control.db's version 9, and
     # this build goes on with the mail
+    icp("canister", "stop", CANISTER_NAME, identity=identity)
     refused = run_icp(
         "canister",
         "install",
@@ -520,6 +522,7 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
         str(production_wasm),
         identity=identity,
     )
+    icp("canister", "start", CANISTER_NAME, identity=identity)
     assert refused.returncode != 0
     assert "control.db is from a newer release" in refused.stdout + refused.stderr
     assert "Kept razorbill" in page(USER_A)

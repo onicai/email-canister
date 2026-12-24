@@ -407,18 +407,19 @@ bool outbox_defer(int64_t mailbox, int64_t due_ns) {
   return update && update.integer(1, due_ns).integer(2, mailbox).done();
 }
 
-bool outbox_next_due(int64_t &at_ns) {
+bool outbox_next_due(int64_t &at_ns, bool &failed) {
   db::Stmt due(
       db::control(),
       "SELECT min(max(outbox_due_ns, retry_after_ns)) FROM mailboxes "
       "WHERE outbox_due_ns > 0 AND disabled = 0 AND retry_after_ns < ? "
       "AND schema = ?");
-  if (!due ||
-      !due.integer(1, store::k_held_ns)
-           .integer(2, db::mailbox_version())
-           .row() ||
-      due.column_is_null(0))
+  if (!due || !due.integer(1, store::k_held_ns)
+                   .integer(2, db::mailbox_version())
+                   .row()) {
+    failed = true; // it always has a row
     return false;
+  }
+  if (due.column_is_null(0)) return false;
   at_ns = due.column_integer(0);
   return true;
 }

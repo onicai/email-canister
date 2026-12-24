@@ -32,15 +32,17 @@ std::string g_crash_point;
 
 void arm_at(uint64_t at_ns);
 
+// The pump is a call of its own rather than this callback: the watchdog has to
+// be set, and stay set, when the pump traps
 void on_timer() {
   g_timer_set = false;
   IC_CallResult<void> sent =
       IC_Call::bounded_wait(CandidTypePrincipal{g_self}, "outbox_pump")
           .oneway();
   (void)sent; // the watchdog below retries
-  // A pump can trap or never run: without this, nothing would wake the queue
-  int64_t due = 0;
-  if (store::outbox_next_due(due)) arm_at(IC_API::time() + g_retry_ns);
+  // A pump can trap or never run: without this, nothing would wake the queue.
+  // One that finds nothing to send ends it.
+  arm_at(IC_API::time() + g_retry_ns);
 }
 
 void arm_at(uint64_t at_ns) {
@@ -50,9 +52,16 @@ void arm_at(uint64_t at_ns) {
     IC_API::cancel_timer(g_timer_id);
   }
   const uint64_t now = IC_API::time();
-  g_timer_id = IC_API::set_timer(at_ns > now ? at_ns - now : 0, on_timer);
+  // on_timer cannot trap, so it needs no call around the one it makes
+  g_timer_id = IC_API::set_timer(at_ns > now ? at_ns - now : 0, on_timer,
+                                 IC_API::TimerCallback::Inline);
   g_timer_at = at_ns;
   g_timer_set = true;
+}
+
+void disarm() {
+  if (g_timer_set) IC_API::cancel_timer(g_timer_id);
+  g_timer_set = false;
 }
 
 uint32_t field_id(const char *name) {
@@ -139,6 +148,7 @@ IC_Async outbox_pump_async() {
                               static_cast<int64_t>(retry_at)))) {
       arm_at(retry_at);
     } else {
+      if (claim == store::Claim::Empty) disarm(); // the watchdog
       outbox::arm();
     }
     ic_api.to_wire();
@@ -198,7 +208,9 @@ void crash_at([[maybe_unused]] const char *point) {
 
 void arm() {
   int64_t due = 0;
-  if (store::outbox_next_due(due)) arm_at(static_cast<uint64_t>(due));
+  bool failed = false;
+  if (store::outbox_next_due(due, failed)) arm_at(static_cast<uint64_t>(due));
+  else if (failed) arm_at(IC_API::time() + g_retry_ns);
 }
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS

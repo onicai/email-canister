@@ -123,8 +123,9 @@ Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
 // failed holds up no other. Its next own write makes it due as before.
 bool outbox_defer(int64_t mailbox, int64_t due_ns);
 
-// The earliest time something is due, false when nothing is waiting
-bool outbox_next_due(int64_t &at_ns);
+// The earliest time something is due, false when nothing is waiting or, with
+// `failed` set, when that cannot be read
+bool outbox_next_due(int64_t &at_ns, bool &failed);
 
 enum class Outcome { Sent, Rejected, Unknown, Retry };
 

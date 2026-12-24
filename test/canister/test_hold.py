@@ -148,6 +148,20 @@ def test__a_held_deployment_handles_no_mail_until_the_hold_ends(identity: str) -
     assert bridge_stats()["sends"] == 1
 
 
+def test__a_timer_that_traps_stops_no_other_timer(identity: str) -> None:
+    assert upgrade(identity, args=held_argument(20)) == ""
+    crash("hold_end")
+    try:
+        wait_until(lambda: held_until() == 0, "the end of the hold")
+        time.sleep(3)  # its timer has trapped by now
+        # Another timer brings the mail in
+        assert re.search(OK, deliver("Timely curlew", "<curlew@sender.example>"))
+        wait_until_drained()
+        assert len(search("curlew")) == 1
+    finally:
+        crash("")
+
+
 @pytest.mark.parametrize("hold", ["", held_argument(LONG)], ids=["free", "held"])
 def test__a_message_being_sent_keeps_its_time_for_retries(
     identity: str, hold: str

@@ -24,8 +24,8 @@ ROOT = Path(__file__).parent.parent
 MAX_EXPORTS = 1100
 FUNCTION, MEMORY = 0, 2
 METHOD_TYPES = ("canister_query ", "canister_update ", "canister_composite_query ")
-# The async runtime's own method, which no .did names
-RUNTIME_METHODS = {"__icpp_yield"}
+# The toolchain's own methods, for coroutines and timers, which no .did names
+RUNTIME_METHODS = {"__icpp_yield", "__icpp_timer"}
 # Without canister_pre_upgrade, the guard that refuses an upgrade while calls
 # are in flight no longer runs, and without canister_inspect_message no update
 # call is checked before it is accepted

@@ -9,7 +9,7 @@ namespace steps {
 
 // `self` is this canister. Sets the timer that looks for work each minute.
 void start(const std::string &self);
-// Looks for work at once, with a new timer
+// Looks for work at once
 void wake();
 
 } // namespace steps
