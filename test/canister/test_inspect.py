@@ -82,7 +82,7 @@ RULES = {
     "http_request_update": "",
 }
 # In no .did
-UNLISTED = ["__icpp_yield", "no_such_method"]
+UNLISTED = ["__icpp_yield", "__icpp_timer", "no_such_method"]
 
 LARGE = 1_900_000
 # The IC's limit for an inspection
