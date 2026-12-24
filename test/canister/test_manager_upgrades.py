@@ -281,8 +281,9 @@ def test__a_deployment_taken_from_the_manager_does_not_block_it(
         group.settle("resume")
         group.start(version, FAR)
         wait_until(lambda: text(group.job(), "step") == "check", "the next one")
+        time.sleep(5)  # it answers once, so the manager knows of the hold
         group.run("canister", "stop", FAR)  # it then gives no answer any more
-        assert group.ended() == "restored"
+        group.went("restored")
         group.run("canister", "start", FAR)
     finally:
         group.run(*controllers, "--status-visibility", "controllers", "-f")
@@ -433,7 +434,7 @@ def test__an_upgrade_that_installed_nothing_leaves_nothing(group: Group) -> None
     group.change(keep=1)
     version = group.next_version()
     group.approve(backend(version), version)
-    group.fail("install", "refuse")
+    group.fail("install", "refuse", grace=5)
     group.start(version, NEAR)
     group.went("failed")
     assert sha(old) in group.runs(NEAR)

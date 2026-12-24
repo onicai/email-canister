@@ -740,8 +740,8 @@ IC_Task<bool> start_it(Job job, IC_CanisterStatus status, uint64_t run) {
     const bool withdrawn = job.kind == jobs::k_upgrade && !approved(job) &&
                            runs(status) != job.sha256;
     // Nothing was installed, so there is nothing to go back from
-    if (job.step == "reopen" && !job.snapshot.empty() &&
-        runs(status) == job.old_sha256)
+    if (job.kind == jobs::k_upgrade && job.step == "reopen" &&
+        !job.snapshot.empty() && runs(status) == job.old_sha256)
       jobs::keep_snapshot(job.id,
                           static_cast<int64_t>(rules::present().keep_seconds));
     if (job.step == "start") jobs::go(job, "check");
@@ -918,7 +918,11 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
     // The backend looks at its databases only once all of them are converted
     if (job.note.empty() && health->waiting != 0) {
       job.note = still_wait(*health);
-      if (job.tries < k_max_tries) {
+      if (job.asked_ns == 0) job.asked_ns = now(); // since when it waits
+      job.tries = 0;
+      // As long as it has during an upgrade
+      const auto most = static_cast<int64_t>(rules::present().hold_seconds);
+      if (now() - job.asked_ns < soon(most) * k_second_ns) {
         jobs::again(job, soon(20));
         co_return false;
       }

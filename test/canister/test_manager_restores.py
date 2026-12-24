@@ -61,6 +61,28 @@ def test__a_wasm_that_somebody_else_installed_is_not_undone(group: Group) -> Non
     assert sha(theirs) in group.runs(NEAR)
 
 
+def test__a_restore_that_fails_keeps_the_snapshot(group: Group) -> None:
+    old = put_old(group)
+    version = group.next_version()
+    group.approve(backend(version, held_until_ns=None), version)
+    group.start(version, NEAR)
+    group.went("failed")
+    taken = text(group.job(), "snapshot")
+    group.change(keep=1)
+    try:
+        # The old wasm is back, but not the mail
+        group.upgrade_by_hand(old)
+        group.fail("undo_load", " ".join(["refuse"] * 500), grace=5)
+        group.settle(f"restore = {group.newest()} : nat64")
+        group.went("failed")
+        for _ in range(5):
+            group.ask("wake")
+            time.sleep(2)
+        assert taken in group.snapshots(NEAR)
+    finally:
+        group.change(keep=3600)
+
+
 def test__a_version_that_gives_no_answer_any_more_is_undone(group: Group) -> None:
     old = put_old(group)
     version = group.next_version()

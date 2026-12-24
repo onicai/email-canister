@@ -398,3 +398,4 @@ def while_it_checks(group: Group, version: str) -> None:
     """Starts the upgrade, to a version whose mailboxes still wait"""
     group.start(version, NEAR)
     wait_until(lambda: text(group.job(), "step") == "check", "the check")
+    time.sleep(5)  # it answers once, so the manager knows of the hold

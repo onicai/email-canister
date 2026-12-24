@@ -202,6 +202,10 @@ void begins(const std::string &canister) {
 void goes_back(const std::string &canister) {
   run("UPDATE deployments SET passed = '', again = 0 WHERE canister = ?",
       canister);
+  // Nor is it looked at again each day
+  run("UPDATE jobs SET step = 'cancelled' WHERE canister = ? AND "
+      "step = 'skipped'",
+      canister);
 }
 
 void passes(const Job &job) {
@@ -210,9 +214,9 @@ void passes(const Job &job) {
 }
 
 void leave(const std::string &canister, const std::string &why) {
-  goes_back(canister);
-  run("UPDATE deployments SET ended_ns = ? WHERE canister = ?", now(),
-      canister);
+  run("UPDATE deployments SET ended_ns = ?, passed = '', again = 0 "
+      "WHERE canister = ?",
+      now(), canister);
   log("", canister + " gets no more releases: " + why);
 }
 

@@ -214,6 +214,35 @@ def test__a_restore_calls_off_the_next_try(group: Group) -> None:
     group.went("restored")
 
 
+def test__a_restore_also_ends_the_look_of_each_day(group: Group) -> None:
+    old = put_old(group, FAR)
+    group.groups([FAR])
+    version = group.next_version()
+    before = group.newest()
+    group.approve(backend(version, held_until_ns=None), version)
+    group.began(before + 1)
+    group.went("failed")
+    undone = group.newest()
+    group.settle("resume")
+    memory = ("canister", "settings", "update", FAR, "--memory-allocation")
+    group.run(*memory, "20gib", "-f")  # more than its cycles allow, as below
+    try:
+        group.fail("", "", grace=5)  # a day is 5 seconds here
+        version = group.next_version()
+        group.approve(backend(version), version)
+        group.began(undone + 1)
+        group.went("skipped")
+        group.settle(f"restore = {undone} : nat64")
+        wait_until(lambda: 'kind = "restore"' in group.job(), "the restore")
+        group.went("restored")
+    finally:
+        group.run(*memory, "0", "-f")
+    group.settle("resume")
+    time.sleep(5)
+    group.nothing_begins()
+    assert sha(old) in group.runs(FAR)
+
+
 def test__the_next_try_obeys_the_new_groups(group: Group) -> None:
     old = put_old(group)
     put_old(group, FAR)
