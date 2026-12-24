@@ -41,9 +41,10 @@ Setup, once:
 - a local identity without funds for the tests: `icp identity new email-canister-test --storage plaintext`
 
 ```bash
-make build-all build-manager build-relay-stub   # first build, including libraries (slow)
+make build-all                    # first build, including libraries (slow)
+make build-manager build-manager-test build-relay-stub
 make build build-test             # after changing src/
-make build-manager                # after changing manager/
+make build-manager build-manager-test   # after changing manager/
 icp network start -d              # a local replica, with Internet Identity at id.ai.localhost
                                   # (restart a network started before `ii: true` was in icp.yaml)
 make test                         # Python, replica and webmail end-to-end tests

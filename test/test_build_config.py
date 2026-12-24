@@ -160,6 +160,7 @@ def test__the_manager_makes_only_these_calls() -> None:
     assert len(sources) > 8
     # Not the // of an address in a string
     code = "\n".join(re.sub(r"(?<!:)//[^\n]*", "", text) for text in sources)
+    code = re.sub(r"\s*::\s*", "::", code)
     assert set(re.findall(r"IC_Management::(\w+)", code)) == {
         "canister_status",
         "stop_canister",

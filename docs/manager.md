@@ -52,7 +52,7 @@ What happens when something goes wrong:
 - **Before the install took effect**, the manager starts the old version again. It does the same when, meanwhile, the release was withdrawn, or another controller installed a wasm or started the deployment.
 - **When the check fails**, also because mailbox files are still not converted four minutes before the hold ends, it restores the snapshot, but only when the backend said that it still refuses mail, and stood still at least two minutes before that would have ended. Then no mail can be lost. It tries each step back for about 20 minutes, as the IC can refuse that for a while after an install.
 - **Otherwise the new version stays**, and people decide: with a `restore` proposal, or a new release. They can do so from when mail comes in, before the last look.
-- **When an answer is lost**, or the manager itself is upgraded halfway, it asks the IC how the deployment is, and goes on from there.
+- **When an answer is lost**, or the manager itself is upgraded halfway, it asks the IC how the deployment is, and goes on from there. If another controller takes a snapshot just then, it can take that one for its own: both hold the same, as the deployment is stopped.
 - **When the deployment cannot be reached or does not start**, the manager goes on trying, as it may be down. It gives up only when it is no longer a controller. Until then the others wait. Any other controller of that deployment can start it, or take the manager off. Those controllers are trusted: they can do more to it than the manager can.
 - **Every failure and every restore pauses the queue.** It also ends the open proposals to go on after an earlier pause. Going on takes the approvals of `routine`.
 

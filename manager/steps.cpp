@@ -75,6 +75,9 @@ __uint128_t g_own_cycles = 0;
 
 bool gone(uint64_t run) { return run != g_run; }
 
+// Gives the present run its time again: a step can make several slow calls
+void go_on() { g_run_until = now() + g_run_ns; }
+
 // For the log and the pages, whatever another canister said
 std::string plain(const std::string &text) {
   std::string out;
@@ -163,7 +166,13 @@ IC_Task<IC_CallResult<T>> made(std::string step,
     co_return injected_error(IC_RejectCode::CanisterReject);
   if (injected(step, "vanish"))
     co_return injected_error(IC_RejectCode::SysUnknown);
+  if (injected(step, "late")) {
+    // As if the calls before took all the time of this run
+    g_run_until = 0;
+    on_timer();
+  }
 #endif
+  if (step != "health") go_on(); // that one has less
   IC_CallResult<T> result = co_await std::move(call);
 #ifdef MANAGER_TEST_HOOKS
   if (injected(step, "trap")) {
@@ -173,6 +182,9 @@ IC_Task<IC_CallResult<T>> made(std::string step,
   }
   if (injected(step, "lose"))
     co_return injected_error(IC_RejectCode::SysUnknown);
+  // As if somebody else did the same right after a refusal
+  if (injected(step, "deny"))
+    co_return injected_error(IC_RejectCode::CanisterReject);
 #endif
   co_return result;
 }
@@ -384,7 +396,7 @@ IC_Task<std::optional<Health>> ask_health(Job &job, uint64_t run) {
   r.append("waiting", CandidTypeNat64{&health.waiting});
   r.append("need_repair", CandidTypeNat64{&need_repair});
   reply->decode(r);
-  g_run_until = now() + g_run_ns;
+  go_on();
   co_return health;
 }
 
@@ -522,9 +534,10 @@ IC_Task<bool> snapshot(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::again(job, soon(10));
     co_return false;
   }
-  // The answer was lost: a new one is the manager's
+  // The answer was lost: a new one is the manager's. After a refusal, it is
+  // somebody else's.
   for (const IC_Snapshot &found : *snapshots) {
-    if (job.asked_ns == 0 || contains(job.snapshots_before, hex(found.id)))
+    if (job.asked_ns <= 1 || contains(job.snapshots_before, hex(found.id)))
       continue;
     job.snapshot = hex(found.id);
     jobs::go(job, "install");
@@ -722,6 +735,7 @@ IC_Task<bool> load(Job job, IC_CanisterStatus status, uint64_t run) {
 }
 
 IC_Task<bool> finish(Job job, uint64_t run) {
+  go_on();
   auto finished = co_await IC_Call::bounded_wait(
       CandidTypePrincipal{job.canister}, "upgrade_finish");
   if (gone(run)) co_return false;
@@ -822,15 +836,17 @@ IC_Task<bool> hand_back(Job job, uint64_t run) {
 
 IC_Task<bool> delete_snapshot(jobs::Snapshot old, uint64_t run) {
   const CandidTypePrincipal canister{old.canister};
-  auto deleted = co_await IC_Management::delete_canister_snapshot(
-      canister, from_hex(old.id));
+  auto deleted = co_await made(
+      "delete",
+      IC_Management::delete_canister_snapshot(canister, from_hex(old.id)));
   if (gone(run)) co_return false;
   if (deleted) {
     jobs::snapshot_deleted(old.job);
     co_return true;
   }
   // Another controller may have deleted it
-  auto snapshots = co_await IC_Management::list_canister_snapshots(canister);
+  auto snapshots =
+      co_await made("delete", IC_Management::list_canister_snapshots(canister));
   if (gone(run)) co_return false;
   const bool there = !snapshots || has(*snapshots, old.id);
   if (there) jobs::keep_snapshot(old.job, 86'400);
@@ -923,7 +939,7 @@ IC_Async work_async() {
     const uint64_t run = ++g_run;
     bool more = true;
     while (more && !gone(run)) {
-      g_run_until = now() + g_run_ns;
+      go_on();
       g_own_cycles = ic_api.get_canister_liquid_cycle_balance();
       more = co_await step(run);
     }
@@ -960,7 +976,8 @@ void work() { work_async(); }
 
 #ifdef MANAGER_TEST_HOOKS
 // What becomes of the next commands of this step, a word for each: refuse,
-// vanish (no answer, no effect), lose (no answer, but its effect) or trap
+// deny (refused, but its effect is there), vanish (no answer, no effect), lose
+// (no answer, but its effect), late (the run's time is over before it) or trap
 // (after its answer); and how long the manager waits for an effect and for a
 // run, in seconds
 void dev_fail() {

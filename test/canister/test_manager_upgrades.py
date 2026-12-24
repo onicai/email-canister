@@ -159,6 +159,26 @@ def test__a_start_without_an_answer_is_soon_repeated(group: Group) -> None:
     assert group.ended() == "done" and not group.paused()
 
 
+def test__slow_calls_do_not_stop_a_step_from_ending(group: Group) -> None:
+    put_old(group)
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.fail("look", " ".join(["late"] * 1000))
+    group.start(version, NEAR)
+    assert group.ended() == "done"
+
+
+def test__somebody_elses_snapshot_is_not_taken_over(group: Group) -> None:
+    old = put_old(group)
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.fail("snapshot", "deny")
+    group.start(version, NEAR)
+    assert group.ended() == "failed" and "snapshot: " in group.note()
+    assert sha(old) in group.runs(NEAR)
+    assert text(group.job(), "snapshot") == ""
+
+
 def test__a_deployment_whose_snapshots_cannot_be_listed_goes_on(group: Group) -> None:
     old = put_old(group)
     version = group.next_version()

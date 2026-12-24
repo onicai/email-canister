@@ -1,8 +1,8 @@
 # Builds and tests. The toolchain is icpp-pro (see requirements.txt); its
 # commands appear only here and in the build files.
 #
-# First time:     make build-all build-manager build-relay-stub
-# Day to day:     make build build-test build-manager
+# First time:     make build-all build-manager build-manager-test build-relay-stub
+# Day to day:     make build build-test build-manager build-manager-test
 # After changing vendor/, shims/ or src/store/sqlite_vfs.c: make build-all
 
 SHELL := /bin/bash
