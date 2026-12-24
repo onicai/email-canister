@@ -367,12 +367,13 @@ export function loadBrand(folder) {
     ? { ...pictures(own.background), fit }
     : null
   const icons = (own.icons ?? []).map((icon) => {
-    if (icon.sizes && !/^(any|\d+x\d+( \d+x\d+)*)$/.test(icon.sizes))
-      fail(`icon sizes ${icon.sizes}`)
+    const sizes = text('icon sizes', icon.sizes, '')
+    if (sizes && !/^(any|\d+x\d+( \d+x\d+)*)$/.test(sizes))
+      fail(`icon sizes ${sizes}`)
     return {
       href: publish(icon.file, ICONS),
       type: TYPES[path.extname(icon.file).toLowerCase()],
-      sizes: icon.sizes || null,
+      sizes: sizes || null,
     }
   })
   const appleTouch = own.appleTouch ? publish(own.appleTouch, ['.png']) : null

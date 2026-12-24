@@ -508,6 +508,11 @@ test('keeps $ patterns in brand text literally, and refuses text that is not a s
   expect(brand({ brand: editBrand({ tagline: 2026 }) }).output).toContain(
     'tagline must be text'
   )
+  expect(
+    brand({
+      brand: editBrand({ icons: [{ file: 'icon.svg', sizes: ['32x32'] }] }),
+    }).output
+  ).toContain('icon sizes must be text')
   expect(brand({ brand: editBrand({ name: 123 }) }).output).toContain(
     'name must be text'
   )
