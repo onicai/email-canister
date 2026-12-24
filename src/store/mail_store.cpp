@@ -283,16 +283,10 @@ static bool file_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
 static std::optional<int64_t> cutoff(int64_t days, int64_t now_ns,
                                      int64_t since_ns = 0);
 
-std::string domain() {
-  db::Stmt select(db::control(),
-                  "SELECT value FROM settings WHERE key = 'domain'");
-  return select && select.row() ? select.column_text(0) : "";
-}
+std::string domain() { return db::setting("domain"); }
 
 bool set_domain(const std::string &domain) {
-  db::Stmt upsert(db::control(),
-                  "INSERT OR REPLACE INTO settings VALUES('domain', ?)");
-  return upsert && upsert.text(1, domain).done();
+  return db::set_setting("domain", domain);
 }
 
 Claim claim_parse(int64_t max_attempts, int64_t now_ns, int64_t defer_ns,

@@ -80,6 +80,8 @@ RULES = {
     # Sent as a query; the update call after it is refused for what it asks
     "http_request": CONTROLLERS,
     "http_request_update": "",
+    # Refused for a code that does not work
+    "claim_admin": "",
 }
 # In no .did
 UNLISTED = ["__icpp_yield", "__icpp_timer", "no_such_method"]
@@ -190,10 +192,10 @@ def test__a_caller_is_refused_the_methods_of_others(
 
 
 def test__what_anyone_may_call_takes_a_small_argument(callers: Dict[str, str]) -> None:
-    feed = "http_request_update"
-    assert refusals(callers["anonymous"], [feed], 16 * 1024) == {feed: ""}
-    past = refusals(callers["anonymous"], [feed], 16 * 1024 + 1)
-    assert past == {feed: "the request is too large"}
+    for method, most in (("http_request_update", 16 * 1024), ("claim_admin", 256)):
+        assert refusals(callers["anonymous"], [method], most) == {method: ""}
+        past = refusals(callers["anonymous"], [method], most + 1)
+        assert past == {method: "the request is too large"}
 
 
 def test__a_refused_call_is_not_accepted(identity: str) -> None:
@@ -209,6 +211,8 @@ def test__a_refused_call_is_not_accepted(identity: str) -> None:
             ("mail_me", "()", NO_MAILBOX),
             ("http_request_update", feed_request(LARGE), "too large"),
             ("http_request_update", feed_request(0), "no such calendar feed"),
+            ("claim_admin", f'("{large}")', "too large"),
+            ("claim_admin", '("a guess")', "this link does not work"),
         ):
             assert why in as_update(method, argument, caller), method
     # Only a call it accepts costs the canister cycles
