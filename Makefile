@@ -35,9 +35,12 @@ build-all: build-test-all
 build:
 	icpp build-wasm --to-compile mine-no-lib
 
-# The manager (manager/), with the libraries built above
+# The manager (manager/), with the libraries built above. A build links every
+# object file in build/, so the backend's go first, and the manager's after.
 build-manager:
+	rm -f build/*.o
 	icpp build-wasm --to-compile mine-no-lib --config icpp-manager.toml
+	rm -f build/*.o
 
 # The test build adds hooks that inject failures; never deploy it
 build-test:
