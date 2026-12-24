@@ -29,7 +29,7 @@ DEFAULT_BRAND="${OWN_ADDRESS%%/*} brand"
 DEFAULT_BRAND_DIRS=(webmail/brand/default-brand/ webmail/default-brand/)
 
 TOOLCHAIN_FILES=(
-  requirements.txt icpp.toml icpp-test.toml test/relay_stub/icpp.toml Makefile
+  requirements.txt icpp.toml icpp-test.toml icpp-manager.toml test/relay_stub/icpp.toml Makefile
   scripts/build_wasm_docker.sh scripts/check-neutral.sh
   test/canister/toolchain.py test/test_build_config.py
   BUILD-PROVENANCE.txt ROADMAP.md

@@ -1,0 +1,342 @@
+#include "rules.h"
+
+#include <algorithm>
+#include <set>
+
+#include "database.h"
+#include "ic_api.h"
+#include "sha256.h"
+#include "uploads.h"
+
+using database::log;
+using database::now;
+using database::number;
+using database::Query;
+using database::run;
+
+namespace {
+
+const uint64_t k_max_approvers = 20;
+const uint64_t k_max_wait_seconds = 30 * 86'400;
+const int64_t k_max_open = 5; // proposals of one approver
+const int64_t k_second_ns = 1'000'000'000;
+
+void require(bool ok, const std::string &refused) {
+  if (!ok) IC_API::trap(refused);
+}
+
+std::string state(const char *name) {
+  Query query("SELECT value FROM state WHERE name = ?", name);
+  return query.next() ? query.text(0) : "";
+}
+
+void set_state(const char *name, const std::string &value) {
+  run("INSERT INTO state VALUES(?1, ?2) ON CONFLICT(name) DO UPDATE SET "
+      "value = ?2",
+      name, value);
+}
+
+int64_t present_id() { return std::stoll(state("settings")); }
+
+std::string text_of(const std::string &name, const rules::Level &level) {
+  return "; " + name + ": " + std::to_string(level.approvals) +
+         " approvals, then " + std::to_string(level.wait_seconds) + " s";
+}
+
+// What the settings are, in full and in one order only: a proposal's hash
+// covers it
+std::string text_of(const rules::Settings &s) {
+  std::string text = "settings: approvers";
+  for (const std::string &approver : s.approvers)
+    text += " " + approver;
+  return text + text_of("routine", s.routine) + text_of("release", s.release) +
+         text_of("urgent", s.urgent) + text_of("settings", s.settings) +
+         "; expire: " + std::to_string(s.expire_seconds) + " s";
+}
+
+void require_valid(const rules::Settings &s, const std::string &self) {
+  require(!s.approvers.empty() && s.approvers.size() <= k_max_approvers,
+          "there are 1 to 20 approvers");
+  std::set<std::string> known;
+  for (const std::string &approver : s.approvers) {
+    require(approver != "2vxsx-fae" && approver != "aaaaa-aa" &&
+                approver != self,
+            approver + " cannot be an approver");
+    require(known.insert(approver).second, approver + " is named twice");
+  }
+  for (const rules::Level &level :
+       {s.routine, s.release, s.urgent, s.settings}) {
+    // More than there are would refuse everything for ever, these settings'
+    // own change included
+    require(level.approvals >= 1 && level.approvals <= s.approvers.size(),
+            "an action needs 1 approval up to every approver's");
+    require(level.wait_seconds <= k_max_wait_seconds,
+            "an action waits at most 30 days");
+  }
+  require(s.urgent.approvals >= s.release.approvals &&
+              s.settings.approvals >= s.release.approvals,
+          "an urgent release and new settings need at least the approvals of a "
+          "release");
+  require(s.expire_seconds >= 60 && s.expire_seconds <= 2 * k_max_wait_seconds,
+          "a proposal expires after a minute to 60 days");
+}
+
+int64_t store(rules::Settings settings) {
+  run("INSERT INTO settings(routine_approvals, routine_wait, "
+      "release_approvals, release_wait, urgent_approvals, urgent_wait, "
+      "settings_approvals, settings_wait, expire) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      settings.routine.approvals, settings.routine.wait_seconds,
+      settings.release.approvals, settings.release.wait_seconds,
+      settings.urgent.approvals, settings.urgent.wait_seconds,
+      settings.settings.approvals, settings.settings.wait_seconds,
+      settings.expire_seconds);
+  const int64_t id = db::last_insert_id(database::connection());
+  for (const std::string &approver : settings.approvers)
+    run("INSERT INTO approvers VALUES(?, ?)", id, approver);
+  return id;
+}
+
+rules::Settings load(int64_t id) {
+  Query row("SELECT routine_approvals, routine_wait, release_approvals, "
+            "release_wait, urgent_approvals, urgent_wait, settings_approvals, "
+            "settings_wait, expire FROM settings WHERE id = ?",
+            id);
+  require(row.next(), "no such settings");
+  const auto value = [&row](int column) {
+    return static_cast<uint64_t>(row.integer(column));
+  };
+  rules::Settings s;
+  s.routine = {value(0), value(1)};
+  s.release = {value(2), value(3)};
+  s.urgent = {value(4), value(5)};
+  s.settings = {value(6), value(7)};
+  s.expire_seconds = value(8);
+  Query approvers(
+      "SELECT principal FROM approvers WHERE settings = ? ORDER BY principal",
+      id);
+  while (approvers.next())
+    s.approvers.push_back(approvers.text(0));
+  return s;
+}
+
+std::string name_of(int64_t id) { return "proposal " + std::to_string(id); }
+
+int64_t add(const std::string &who, const std::string &self,
+            const std::string &kind, const std::string &text,
+            const std::string &canister = "", int64_t settings = 0) {
+  require(number("SELECT count(*) FROM proposals WHERE state = 'open' AND "
+                 "proposed_by = ?",
+                 who) < k_max_open,
+          "you have 5 proposals open: cancel one first");
+  run("INSERT INTO proposals(kind, canister, settings, present, text, hash, "
+      "proposed_by, created_ns) VALUES(?, ?, ?, ?, ?, '', ?, ?)",
+      kind, canister, settings, present_id(), text, who, now());
+  const int64_t id = db::last_insert_id(database::connection());
+  // The id and the canister too, so that an approval is for this one proposal
+  const std::string covered = self + "\n" + std::to_string(id) + "\n" + text;
+  run("UPDATE proposals SET hash = ? WHERE id = ?",
+      sha256_hex(reinterpret_cast<const uint8_t *>(covered.data()),
+                 covered.size()),
+      id);
+  log(who, "proposed " + name_of(id) + ": " + text);
+  return id;
+}
+
+void end(int64_t id, const char *state) {
+  run("UPDATE proposals SET state = ?, ended_ns = ? WHERE id = ?", state, now(),
+      id);
+  // A release that was not approved leaves nothing behind
+  if (std::string(state) != "done") uploads::drop_release(id);
+}
+
+void carry_out(int64_t id) {
+  Query row("SELECT kind, canister, settings, text FROM proposals "
+            "WHERE id = ?",
+            id);
+  require(row.next(), "no such proposal");
+  const std::string kind = row.text(0);
+  if (kind == "deployment") {
+    run("INSERT OR IGNORE INTO deployments VALUES(?, ?)", row.text(1), now());
+  } else if (kind == "resume") {
+    set_state("paused", "");
+  } else if (kind == "release" || kind == "urgent") {
+    run("UPDATE releases SET approved_ns = ? WHERE proposal = ?", now(), id);
+  } else if (kind == "settings") {
+    set_state("settings", std::to_string(row.integer(2)));
+    uploads::drop_strangers(row.integer(2));
+  } else {
+    IC_API::trap("no such kind of proposal: " + kind);
+  }
+  end(id, "done");
+  log("", name_of(id) + " took effect: " + row.text(3));
+}
+
+// Counts the open proposals' approvals again, by the present approvers and
+// numbers, and ends those that can no longer take effect. Replies the one
+// that is due first, or 0 when none is.
+int64_t next_due() {
+  const int64_t present = present_id();
+  const rules::Settings settings = load(present);
+  struct Open {
+    int64_t id, made_by, created_ns, ready_ns, approvals;
+    std::string kind;
+  };
+  std::vector<Open> open;
+  {
+    Query row("SELECT id, present, created_ns, ready_ns, (SELECT count(*) FROM "
+              "approvals a JOIN approvers p ON p.principal = a.principal "
+              "WHERE a.proposal = proposals.id AND p.settings = ?), kind "
+              "FROM proposals WHERE state = 'open' ORDER BY id",
+              present);
+    while (row.next())
+      open.push_back({row.integer(0), row.integer(1), row.integer(2),
+                      row.integer(3), row.integer(4), row.text(5)});
+  }
+  int64_t first = 0;
+  int64_t first_ns = 0;
+  for (const Open &p : open) {
+    const rules::Level &level = rules::level_of(settings, p.kind);
+    // They replace all of the settings, so they could bring back an approver
+    // that others took away meanwhile
+    if (p.kind == "settings" && p.made_by != present) {
+      end(p.id, "void");
+      log("", name_of(p.id) + " is void: the settings changed since");
+      continue;
+    }
+    if (p.approvals < static_cast<int64_t>(level.approvals)) {
+      if (now() - p.created_ns >=
+          static_cast<int64_t>(settings.expire_seconds) * k_second_ns) {
+        end(p.id, "expired");
+        log("", name_of(p.id) + " expired without enough approvals");
+      } else if (p.ready_ns != 0) {
+        // An approver who left counts no longer: the wait starts anew
+        run("UPDATE proposals SET ready_ns = 0 WHERE id = ?", p.id);
+      }
+      continue;
+    }
+    const int64_t ready_ns = p.ready_ns != 0 ? p.ready_ns : now();
+    if (p.ready_ns == 0)
+      run("UPDATE proposals SET ready_ns = ? WHERE id = ?", ready_ns, p.id);
+    const int64_t due_ns =
+        ready_ns + static_cast<int64_t>(level.wait_seconds) * k_second_ns;
+    if (due_ns <= now() && (first == 0 || due_ns < first_ns)) {
+      first = p.id;
+      first_ns = due_ns;
+    }
+  }
+  return first;
+}
+
+} // namespace
+
+namespace rules {
+
+void begin(const Settings &settings, const std::string &self) {
+  require_valid(settings, self);
+  set_state("settings", std::to_string(store(settings)));
+  log("", "installed, with the " + text_of(present()));
+}
+
+Settings present() { return load(present_id()); }
+
+bool is_approver(const std::string &principal) {
+  return number("SELECT count(*) FROM approvers WHERE principal = ? AND "
+                "settings = ?",
+                principal, present_id()) != 0;
+}
+
+const Level &level_of(const Settings &settings, const std::string &kind) {
+  if (kind == "deployment" || kind == "resume") return settings.routine;
+  if (kind == "release") return settings.release;
+  if (kind == "urgent") return settings.urgent;
+  return settings.settings;
+}
+
+int64_t propose_deployment(const std::string &who, const std::string &self,
+                           const std::string &canister) {
+  require(canister != self && canister != "aaaaa-aa" && canister != "2vxsx-fae",
+          "this is no deployment's backend");
+  require(number("SELECT count(*) FROM deployments WHERE canister = ?",
+                 canister) == 0,
+          "the manager has this deployment already");
+  return add(who, self, "deployment", "add the deployment " + canister,
+             canister);
+}
+
+int64_t propose_resume(const std::string &who, const std::string &self) {
+  require(!paused().empty(), "nothing is paused");
+  return add(who, self, "resume", "go on after the pause");
+}
+
+int64_t propose_release(const std::string &who, const std::string &self,
+                        const std::string &version, const std::string &sha256,
+                        bool urgent) {
+  require(uploads::is_version(version), "a version is X.Y.Z");
+  require(number("SELECT count(*) FROM releases WHERE version = ? OR "
+                 "sha256 = ?",
+                 version, sha256) == 0,
+          "this version or this wasm is a release already, or proposed as one");
+  const int64_t id = add(who, self, urgent ? "urgent" : "release",
+                         std::string(urgent ? "urgent release " : "release ") +
+                             version + ", sha256 " + sha256);
+  uploads::make_release(who, id, version, sha256);
+  return id;
+}
+
+int64_t propose_settings(const std::string &who, const std::string &self,
+                         const Settings &settings) {
+  require_valid(settings, self);
+  const int64_t id = store(settings);
+  // As they are read back, so that the order of the approvers is one
+  return add(who, self, "settings", text_of(load(id)), "", id);
+}
+
+void approve(const std::string &who, int64_t id, const std::string &hash) {
+  settle();
+  Query row("SELECT state, hash FROM proposals WHERE id = ?", id);
+  require(row.next(), "no such proposal");
+  require(row.text(0) == "open", "the proposal is " + row.text(0));
+  require(row.text(1) == hash, "the proposal has another hash");
+  require(run("INSERT OR IGNORE INTO approvals VALUES(?, ?, ?)", id, who,
+              now()) == 1,
+          "you approved it already");
+  log(who, "approved " + name_of(id));
+  settle();
+}
+
+void cancel(const std::string &who, int64_t id) {
+  settle();
+  Query row("SELECT state, kind, settings FROM proposals WHERE id = ?", id);
+  require(row.next(), "no such proposal");
+  const std::string kind = row.text(1);
+  const bool withdrawn =
+      row.text(0) == "done" && (kind == "release" || kind == "urgent");
+  require(row.text(0) == "open" || withdrawn, "the proposal is " + row.text(0));
+  // Or one stolen key could keep its own removal off for ever
+  require(kind != "settings" ||
+              number("SELECT count(*) FROM approvers WHERE settings = ? AND "
+                     "principal = ?",
+                     row.integer(2), who) != 0,
+          "it takes you off the approvers, so you cannot cancel it");
+  end(id, "cancelled");
+  log(who,
+      (withdrawn ? "withdrew the release of " : "cancelled ") + name_of(id));
+}
+
+void pause(const std::string &who, const std::string &why) {
+  settle();
+  require(!why.empty() && why.size() <= 500, "say why, in 1 to 500 characters");
+  require(paused().empty(), "it is paused already: " + paused());
+  set_state("paused", why);
+  log(who, "paused: " + why);
+}
+
+std::string paused() { return state("paused"); }
+
+void settle() {
+  while (const int64_t id = next_due())
+    carry_out(id);
+}
+
+} // namespace rules

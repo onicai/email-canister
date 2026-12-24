@@ -1,0 +1,226 @@
+// The approvers' methods and the canister's entry points. Each checks its own
+// caller: the inspection of a call runs on one node, and not for a call from
+// another canister.
+
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "api.h"
+#include "database.h"
+#include "ic_api.h"
+#include "ic_async.h"
+#include "rules.h"
+#include "uploads.h"
+#include "version.h"
+
+namespace {
+
+const uint64_t k_every_ns = 60'000'000'000;
+// Fits a query's reply, with room for the rest of it
+const int64_t k_max_backup = 1'900'000;
+const char *const k_approvers_only = "approvers only";
+
+std::string g_self;
+uint64_t g_timer_id = 0;
+
+// A trap in a timer's own callback would stop every timer of the canister for
+// good, so the work is a call to itself. The timer goes on whatever becomes of
+// that call.
+void on_timer() {
+  IC_CallResult<void> sent =
+      IC_Call::bounded_wait(CandidTypePrincipal{g_self}, "work").oneway();
+  (void)sent; // the next one makes up for it
+}
+
+void start_timer() {
+  g_timer_id = IC_API::set_timer_recurring(k_every_ns, on_timer);
+}
+
+// The caller, once it is an approver
+std::string require_approver(IC_API &ic_api) {
+  std::string caller = ic_api.get_caller().get_text();
+  if (!rules::is_approver(caller)) IC_API::trap(k_approvers_only);
+  return caller;
+}
+
+CandidTypeRecord level(rules::Level &level) {
+  CandidTypeRecord r;
+  r.append("approvals", CandidTypeNat64{&level.approvals});
+  r.append("wait_seconds", CandidTypeNat64{&level.wait_seconds});
+  return r;
+}
+
+// Reads a Settings argument into `s`
+CandidTypeRecord settings(rules::Settings &s) {
+  CandidTypeRecord r;
+  r.append("approvers", CandidTypeVecPrincipal{&s.approvers});
+  r.append("routine", level(s.routine));
+  r.append("release", level(s.release));
+  r.append("urgent", level(s.urgent));
+  r.append("settings", level(s.settings));
+  r.append("expire_seconds", CandidTypeNat64{&s.expire_seconds});
+  return r;
+}
+
+void start(IC_API &ic_api) {
+  g_self = ic_api.get_canister_self().get_text();
+  database::open();
+  start_timer();
+}
+
+} // namespace
+
+void canister_init() {
+  IC_API ic_api(CanisterInit{std::string(__func__)}, false);
+  rules::Settings first;
+  ic_api.from_wire(settings(first));
+  start(ic_api);
+  rules::begin(first, g_self);
+}
+
+void canister_post_upgrade() {
+  IC_API ic_api(CanisterPostUpgrade{std::string(__func__)}, false);
+  start(ic_api);
+  database::log("", std::string("the manager was upgraded to ") + k_version);
+}
+
+void canister_inspect_message() {
+  IC_API ic_api(CanisterInspectMessage{std::string(__func__)}, false);
+  // Before a call costs anything. No public method is an update.
+  if (!rules::is_approver(ic_api.get_caller().get_text()))
+    IC_API::trap(k_approvers_only);
+  ic_api.accept_message();
+}
+
+void upload_start() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  const std::string who = require_approver(ic_api);
+  uint64_t size = 0;
+  ic_api.from_wire(CandidTypeNat64{&size});
+  uploads::start(who, size);
+  ic_api.to_wire();
+}
+
+void upload_chunk() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  const std::string who = require_approver(ic_api);
+  uint64_t number = 0;
+  std::vector<uint8_t> data;
+  CandidArgs args;
+  args.append(CandidTypeNat64{&number});
+  args.append(CandidTypeVecNat8{&data});
+  ic_api.from_wire(args);
+  const int64_t left = uploads::add(who, number, data);
+  ic_api.to_wire(CandidTypeNat64{static_cast<uint64_t>(left)});
+}
+
+void propose() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  rules::settle(); // first: it may change who the approvers are
+  const std::string who = require_approver(ic_api);
+
+  std::string kind;
+  std::string canister;
+  std::string version;
+  std::string sha256;
+  bool urgent = false;
+  rules::Settings proposed;
+  CandidTypeRecord release;
+  release.append("version", CandidTypeText{&version});
+  release.append("sha256", CandidTypeText{&sha256});
+  release.append("urgent", CandidTypeBool{&urgent});
+  CandidTypeVariant action{&kind};
+  action.append("add_deployment", CandidTypePrincipal{&canister});
+  action.append("resume", CandidTypeNull{});
+  action.append("release", release);
+  action.append("settings", settings(proposed));
+  ic_api.from_wire(action);
+
+  int64_t id = 0;
+  if (kind == "add_deployment")
+    id = rules::propose_deployment(who, g_self, canister);
+  else if (kind == "resume") id = rules::propose_resume(who, g_self);
+  else if (kind == "release")
+    id = rules::propose_release(who, g_self, version, sha256, urgent);
+  else id = rules::propose_settings(who, g_self, proposed);
+  ic_api.to_wire(CandidTypeNat64{static_cast<uint64_t>(id)});
+}
+
+void approve() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  rules::settle();
+  const std::string who = require_approver(ic_api);
+  uint64_t id = 0;
+  std::string hash;
+  CandidArgs args;
+  args.append(CandidTypeNat64{&id});
+  args.append(CandidTypeText{&hash});
+  ic_api.from_wire(args);
+  rules::approve(who, static_cast<int64_t>(id), hash);
+  ic_api.to_wire();
+}
+
+void cancel() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  rules::settle();
+  const std::string who = require_approver(ic_api);
+  uint64_t id = 0;
+  ic_api.from_wire(CandidTypeNat64{&id});
+  rules::cancel(who, static_cast<int64_t>(id));
+  ic_api.to_wire();
+}
+
+void pause_upgrades() {
+  IC_API ic_api(CanisterUpdate{"pause"}, false);
+  rules::settle();
+  const std::string who = require_approver(ic_api);
+  std::string why;
+  ic_api.from_wire(CandidTypeText{&why});
+  rules::pause(who, why);
+  ic_api.to_wire();
+}
+
+void wake() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_approver(ic_api);
+  ic_api.from_wire();
+  IC_API::cancel_timer(g_timer_id);
+  start_timer();
+  rules::settle();
+  ic_api.to_wire();
+}
+
+void work() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  if (ic_api.get_caller().get_text() != g_self)
+    IC_API::trap("only this canister can call this method");
+  ic_api.from_wire();
+  rules::settle();
+  ic_api.to_wire();
+}
+
+void backup() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  require_approver(ic_api);
+  uint64_t offset = 0;
+  std::optional<std::string> mark;
+  CandidTypeRecord in;
+  in.append("offset", CandidTypeNat64{&offset});
+  in.append("mark", CandidTypeOptText{&mark});
+  ic_api.from_wire(in);
+  const std::string present = database::mark();
+  if (mark.value_or(present) != present)
+    IC_API::trap("the database changed meanwhile: start the backup again");
+  if (!mark && offset != 0)
+    IC_API::trap("name the mark that came with the first piece");
+  std::vector<uint8_t> data;
+  const int64_t size =
+      database::read(static_cast<int64_t>(offset), k_max_backup, data);
+  CandidTypeRecord r;
+  r.append("mark", CandidTypeText{present});
+  r.append("size", CandidTypeNat64{static_cast<uint64_t>(size)});
+  r.append("data", CandidTypeVecNat8{data});
+  ic_api.to_wire(r);
+}

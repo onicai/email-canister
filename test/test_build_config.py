@@ -26,6 +26,11 @@ def test__test_build_uses_the_same_libraries() -> None:
     assert libraries("icpp.toml") == libraries("icpp-test.toml")
 
 
+def test__the_manager_has_the_mail_backends_sqlite() -> None:
+    [sqlite] = [t for t in libraries("icpp.toml") if t["lib_name"] == "sqlite3"]
+    assert libraries("icpp-manager.toml") == [sqlite]
+
+
 def test__the_vendored_libraries_are_built_without_lto() -> None:
     # A table without its own defaults gets icpp's built-in ones, with -flto,
     # and [build-wasm]'s wasm_flags reach every library
@@ -122,6 +127,24 @@ def test__every_file_names_the_version_in_version_txt() -> None:
     assert set(re.findall(r"v(\d+\.\d+\.\d+(?:rc\d+)?)(?!\d)", explainer)) == {version}
 
 
+def test__the_manager_makes_only_these_calls() -> None:
+    # Whoever controls a deployment could also read, erase or replace it. The
+    # manager's limit is that it has no such call: a new one goes in here too,
+    # and in docs/manager.md
+    sources = [
+        p.read_text()
+        for p in (ROOT / "manager").glob("*.cpp")
+        if not p.name.startswith("._")  # macOS
+    ]
+    code = "\n".join(re.sub(r"//[^\n]*", "", text) for text in sources)
+    assert set(re.findall(r"IC_Management::(\w+)", code)) == set()
+    calls = re.findall(r"IC_Call::\w+\(([^;]*?)\)\s*\.", code)
+    assert calls == ['CandidTypePrincipal{g_self}, "work"']
+    assert len(calls) == len(re.findall(r"\bIC_Call\b", code))
+    # Nor through the system API itself
+    assert "ic0_" not in code
+
+
 def test__only_the_store_opens_database_files() -> None:
     # A file has one connection, so that the canister knows every open file
     # and can close it before a purge or an export (docs/storage-per-mailbox.md)
@@ -129,7 +152,7 @@ def test__only_the_store_opens_database_files() -> None:
     # shims/ is compiled into the canister too
     sources = [
         p
-        for folder in ("src", "shims")
+        for folder in ("src", "shims", "manager")
         for p in (ROOT / folder).rglob("*")
         if p.suffix in (".c", ".cpp", ".h") and not p.name.startswith("._")  # macOS
     ]
@@ -137,7 +160,7 @@ def test__only_the_store_opens_database_files() -> None:
     found = [
         f"{p.relative_to(ROOT)}: {match.group(0)}"
         for p in sources
-        if p.relative_to(ROOT) != Path("src/store/db.cpp")
+        if p.relative_to(ROOT) != Path("src/store/sql.cpp")
         for match in opener.finditer(re.sub(r'"\s*"', "", p.read_text()))
     ]
     assert found == []

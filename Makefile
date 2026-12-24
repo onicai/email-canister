@@ -1,15 +1,15 @@
 # Builds and tests. The toolchain is icpp-pro (see requirements.txt); its
 # commands appear only here and in the build files.
 #
-# First time:     make build-all build-relay-stub
-# Day to day:     make build build-test
+# First time:     make build-all build-manager build-relay-stub
+# Day to day:     make build build-test build-manager
 # After changing vendor/, shims/ or src/store/sqlite_vfs.c: make build-all
 
 SHELL := /bin/bash
 TEST_IDENTITY ?= email-canister-test
 LIBRARIES := sqlite3 libetpan charsets
 
-.PHONY: build-all build-test-all build build-test build-relay-stub library-stamps \
+.PHONY: build-all build-test-all build build-test build-manager build-relay-stub library-stamps \
 	test test-python test-native test-domain test-canister test-e2e test-bridge check-neutral webmail
 
 # The libraries are built again only when the toolchain or their inputs
@@ -34,6 +34,10 @@ build-all: build-test-all
 # Our own code only; links the libraries built above
 build:
 	icpp build-wasm --to-compile mine-no-lib
+
+# The manager (manager/), with the libraries built above
+build-manager:
+	icpp build-wasm --to-compile mine-no-lib --config icpp-manager.toml
 
 # The test build adds hooks that inject failures; never deploy it
 build-test:
@@ -74,7 +78,7 @@ test-native:
 	$(call with_libraries,build-library-native,$(NATIVE_LIBRARY_INPUTS),icpp build-native --config icpp-test.toml,$(NATIVE_COMPILER))
 	./build-native/mockic.exe
 
-# Needs no replica, only the builds: make build-all build-relay-stub
+# Needs no replica, only the builds: make build-all build-manager build-relay-stub
 test-wasm-exports:
 	pytest test/test_wasm_exports.py
 
@@ -112,7 +116,7 @@ ifndef CLANG_FORMAT
 CLANG_FORMAT := $(shell python -c "from icpp import config_default as c; print(c.WASI_SDK_COMPILER_ROOT / 'bin/clang-format')")
 endif
 CPP_FILES := $(filter-out shims/charset_tables.% shims/mailmime_helpers.c, \
-	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h \
+	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h manager/*.cpp manager/*.h \
 	  test/relay_stub/*.cpp shims/*.c shims/*.h))
 PYTHON_DIRS := test tools
 # test/ is not a package, so pylint gets its files
