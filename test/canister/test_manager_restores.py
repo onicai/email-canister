@@ -94,7 +94,8 @@ def test__a_restore_is_one_also_when_the_old_wasm_runs(group: Group) -> None:
     group.run("canister", "settings", "update", NEAR, *limit)
     assert group.ended() == "restored"
     since = group.events().split(f"restore of {group.ids[NEAR]}: undo_load")[0]
-    assert since.count("undo_load: ") == 1  # the first one is in the note
+    # The second refusal: the first one is in the note, and so in the pause
+    assert since.count(f'"{group.ids[NEAR]}: undo_load: ') == 1
 
 
 def test__an_upgrade_can_be_undone_before_its_last_look(group: Group) -> None:
