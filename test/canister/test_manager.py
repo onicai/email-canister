@@ -182,6 +182,7 @@ def wait_for(wanted: int, ended: str = "done", seconds: float = 30) -> None:
 
 
 def test__only_approvers_may_use_it(identity: str) -> None:
+    principal_of(NOBODY)  # makes sure that this identity exists
     for method, argument in APPROVER_CALLS.items():
         for who in (NOBODY, "anonymous"):
             assert APPROVERS_ONLY in ask(method, argument, who), method
