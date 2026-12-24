@@ -1,15 +1,15 @@
 # Builds and tests. The toolchain is icpp-pro (see requirements.txt); its
 # commands appear only here and in the build files.
 #
-# First time:     make build-all build-manager build-manager-test build-relay-stub
-# Day to day:     make build build-test build-manager build-manager-test
+# First time:     make build-all build-manager build-manager-test build-webmail build-relay-stub
+# Day to day:     make build build-test build-manager build-manager-test build-webmail
 # After changing vendor/, shims/ or src/store/sqlite_vfs.c: make build-all
 
 SHELL := /bin/bash
 TEST_IDENTITY ?= email-canister-test
 LIBRARIES := sqlite3 libetpan charsets
 
-.PHONY: build-all build-test-all build build-test build-manager build-manager-test build-relay-stub library-stamps \
+.PHONY: build-all build-test-all build build-test build-manager build-manager-test build-webmail build-relay-stub library-stamps \
 	test test-python test-native test-domain test-canister test-e2e test-bridge check-neutral webmail
 
 # The libraries are built again only when the toolchain or their inputs
@@ -49,6 +49,19 @@ build-manager-test:
 	trap 'rm -f build/*.o' EXIT INT TERM; \
 	icpp build-wasm --to-compile mine-no-lib --config icpp-manager-test.toml
 
+# The webmail as one wasm (webmail-canister/), with the normal webmail build
+# inside, or the one in WEBMAIL_DIST. It needs npm ci in webmail/ first. Not
+# from webmail/dist, which can hold the browser tests' build with its known keys.
+build-webmail:
+ifndef WEBMAIL_DIST
+	cd webmail && node node_modules/vite/bin/vite.js build --outDir ../build/webmail-dist --emptyOutDir
+endif
+	python vendor/certified-assets/tools/embed_assets.py $(or $(WEBMAIL_DIST),build/webmail-dist) webmail-canister/files.cpp \
+	  --name webmail_files --exclude .ic-assets.json5
+	rm -f build/*.o
+	trap 'rm -f build/*.o' EXIT INT TERM; \
+	icpp build-wasm --to-compile mine-no-lib --config icpp-webmail.toml
+
 # The test build adds hooks that inject failures; never deploy it
 build-test:
 	icpp build-wasm --to-compile mine-no-lib --config icpp-test.toml
@@ -76,7 +89,7 @@ test: test-python test-native test-wasm-exports test-domain test-canister test-e
 
 # Needs no replica
 test-python:
-	pytest test/test_announce_release.py test/test_build_config.py test/test_charsets.py test/test_check_method_lists.py test/test_check_neutral.py test/test_passed_tree.py test/test_pr_changes.py test/test_pre_push.py test/test_itip_fixtures.py test/test_itip_live.py
+	pytest test/test_announce_release.py test/test_build_config.py test/test_webmail_canister.py test/test_charsets.py test/test_check_method_lists.py test/test_check_neutral.py test/test_passed_tree.py test/test_pr_changes.py test/test_pre_push.py test/test_itip_fixtures.py test/test_itip_live.py
 
 # Needs no replica: the test build on icpp's Mock IC, as a native executable
 # (native/), in seconds. The libraries are built natively once, and again
@@ -88,7 +101,7 @@ test-native:
 	$(call with_libraries,build-library-native,$(NATIVE_LIBRARY_INPUTS),icpp build-native --config icpp-test.toml,$(NATIVE_COMPILER))
 	./build-native/mockic.exe
 
-# Needs no replica, only the builds: make build-all build-manager build-relay-stub
+# Needs no replica, only the builds: make build-all build-manager build-webmail build-relay-stub
 test-wasm-exports:
 	pytest test/test_wasm_exports.py
 
@@ -121,12 +134,12 @@ check-neutral:
 #   make all-static     formats in place, then lints: before a commit
 #   make check-static   changes nothing and fails on any finding, as CI does
 # clang-format comes with the toolchain's wasi-sdk. libetpan's code in shims/
-# and the generated charset tables keep their own layout.
+# and the generated files keep their own layout.
 ifndef CLANG_FORMAT
 CLANG_FORMAT := $(shell python -c "from icpp import config_default as c; print(c.WASI_SDK_COMPILER_ROOT / 'bin/clang-format')")
 endif
-CPP_FILES := $(filter-out shims/charset_tables.% shims/mailmime_helpers.c, \
-	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h manager/*.cpp manager/*.h \
+CPP_FILES := $(filter-out shims/charset_tables.% shims/mailmime_helpers.c webmail-canister/files.cpp, \
+	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h manager/*.cpp manager/*.h webmail-canister/*.cpp webmail-canister/*.h \
 	  test/relay_stub/*.cpp shims/*.c shims/*.h))
 PYTHON_DIRS := test tools
 # test/ is not a package, so pylint gets its files

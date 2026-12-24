@@ -13,11 +13,12 @@ export const env = JSON.parse(
 ) as {
   url: string // the e2e build
   real_url: string // the normal build
+  wasm_url: string // the same build, as one wasm
   backend: string
   stub: string
   identity: string
 }
-if (!env.real_url)
+if (!env.wasm_url)
   throw new Error('e2e/env.json is from an older setup: run e2e/setup.sh again')
 
 export function icp(...args: string[]): string {

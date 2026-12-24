@@ -8,6 +8,13 @@
 //                  [--origin <https://…>] [--network ic|local] [--brand <folder>]
 //                  [--custom-domain <host>]...
 //
+// The webmail wasm has the build inside, and takes the rest as its settings,
+// which these write as a Candid argument:
+//
+//   node brand.mjs --canister-settings <file> --backend <canister id>
+//                  [--network ic|local] [--brand <folder>] [--custom-domain <host>]...
+//   node brand.mjs --canister-look <file> [--brand <folder>]
+//
 // --origin is the Internet Identity derivation origin. It decides every user's
 // principal, so it is required on ic and must never change once users exist.
 // --custom-domain is another address the webmail answers on, with the same
@@ -300,6 +307,7 @@ export function loadBrand(folder) {
     }
   }
 
+  const fonts = []
   const faces = (own.fonts ?? []).map((font) => {
     if (!/^[A-Za-z0-9 _-]+$/.test(font.family))
       fail(`font family name ${font.family}`)
@@ -310,6 +318,7 @@ export function loadBrand(folder) {
     const url = publish(font.file, FONTS)
     // A font's licence may ask to go with every copy of the font
     if (font.licence) publish(font.licence, ['.txt'])
+    fonts.push(font)
     const format =
       path.extname(font.file).toLowerCase() === '.woff2' ? 'woff2' : 'woff'
     return (
@@ -389,6 +398,8 @@ export function loadBrand(folder) {
 
   const name = text('name', own.name, defaults.name)
   return {
+    // What of the style sheet the brand decides, for lookArgument()
+    style: { roles, families, fonts },
     brand: {
       name,
       label: text('label', own.label, name),
@@ -487,6 +498,81 @@ export function settingsJson(loaded, settings) {
   return `${JSON.stringify({ ...settings, brand: loaded.brand }, null, 2)}\n`
 }
 
+// No escape for a control character, which the canister refuses
+const candidText = (text) => `"${text.replace(/["\\]/g, '\\$&')}"`
+const candidList = (items, item) => `vec { ${items.map(item).join('; ')} }`
+const candidOpt = (value, item) => (value ? `opt ${item(value)}` : 'null')
+const candidTexts = (fields) =>
+  `record { ${Object.entries(fields)
+    .map(([name, value]) => `${name} = ${candidText(value)}`)
+    .join('; ')} }`
+
+// A brand as the webmail wasm takes it: the type Look of webmail.did
+export function lookArgument({ brand, style, outputs }) {
+  const file = (url) => url.slice('/brand/'.length)
+  const files = [...outputs]
+    .filter(([name]) => name.startsWith('brand/'))
+    .map(([name, content]) => ({ name: name.slice('brand/'.length), content }))
+  const blob = (bytes) =>
+    `blob "${bytes.toString('hex').replace(/../g, '\\$&')}"`
+  const fields = {
+    name: candidText(brand.name),
+    label: candidText(brand.label),
+    tagline: candidText(brand.tagline),
+    dark: brand.dark,
+    roles: candidList(Object.entries(style.roles), ([name, value]) =>
+      candidTexts({ name, ...value })
+    ),
+    families: candidList(Object.entries(style.families), ([name, value]) =>
+      candidTexts({ name, fonts: value })
+    ),
+    fonts: candidList(style.fonts, (font) =>
+      candidTexts({
+        family: font.family,
+        file: font.file,
+        weight: font.weight ?? '',
+        style: font.style ?? '',
+      })
+    ),
+    logo: candidOpt(brand.logo, ({ light, dark, alt }) =>
+      candidTexts({ light: file(light), dark: file(dark), alt })
+    ),
+    background: candidOpt(brand.background, ({ light, dark, fit }) =>
+      candidTexts({ light: file(light), dark: file(dark), fit })
+    ),
+    icons: candidList(brand.icons, ({ href, sizes }) =>
+      candidTexts({ file: file(href), sizes: sizes ?? '' })
+    ),
+    apple_touch: candidOpt(brand.appleTouch, (url) => candidText(file(url))),
+    files: candidList(
+      files,
+      ({ name, content }) =>
+        `record { name = ${candidText(name)}; content = ${blob(content)} }`
+    ),
+  }
+  return `record {\n${Object.entries(fields)
+    .map(([name, value]) => `  ${name} = ${value};\n`)
+    .join('')}}`
+}
+
+// The first installation's argument of the webmail wasm: the type Settings of
+// webmail.did. The canister checks it. It has no origin, as that is always
+// the canister's own address, https://<webmail id>.icp0.io.
+export function settingsArgument(
+  loaded,
+  { backend, network = 'ic', customDomains = [] }
+) {
+  if (!backend || !PRINCIPAL.test(backend))
+    fail(`--backend ${backend ?? ''}: give the backend canister's id`)
+  return `(record {
+  backend = principal "${backend}";
+  network = ${candidText(network)};
+  domains = ${candidList(customDomains, candidText)};
+  website = null;
+  look = opt ${lookArgument(loaded)};
+})\n`
+}
+
 // Writes the deployment's webmail into out, which must be empty or an earlier output
 export function writeWebmail({
   dist,
@@ -566,6 +652,8 @@ function parseArgs(argv) {
     'network',
     'origin',
     'custom-domain',
+    'canister-settings',
+    'canister-look',
   ])
   const args = { customDomains: [] }
   for (let i = 0; i < argv.length; i += 2) {
@@ -576,8 +664,27 @@ function parseArgs(argv) {
     if (key === 'custom-domain') args.customDomains.push(argv[i + 1])
     else args[key] = argv[i + 1]
   }
-  if (!args.dist || !args.out) fail('--dist and --out are required')
   return args
+}
+
+// Does what the command line asks for, and returns the brand
+function run(args) {
+  const settingsFile = args['canister-settings']
+  const lookFile = args['canister-look']
+  if (!settingsFile && !lookFile) {
+    if (!args.dist || !args.out) fail('--dist and --out are required')
+    return writeWebmail(args)
+  }
+  for (const other of ['dist', 'out'])
+    if (args[other]) fail(`--${other} does not go with the webmail wasm`)
+  if (args.origin)
+    fail(
+      '--origin does not go with the webmail wasm: its origin is always its own address, https://<webmail id>.icp0.io'
+    )
+  const loaded = loadBrand(args.brand)
+  if (settingsFile) writeFileSync(settingsFile, settingsArgument(loaded, args))
+  if (lookFile) writeFileSync(lookFile, `(${lookArgument(loaded)})\n`)
+  return loaded
 }
 
 // Run directly, also through a symlink, rather than imported
@@ -587,7 +694,7 @@ const invoked =
     : ''
 if (invoked === realpathSync(fileURLToPath(import.meta.url))) {
   try {
-    const loaded = writeWebmail(parseArgs(process.argv.slice(2)))
+    const loaded = run(parseArgs(process.argv.slice(2)))
     for (const warning of loaded.warnings) console.warn(warning)
     console.log(`brand: wrote the webmail for "${loaded.brand.name}"`)
   } catch (e) {

@@ -18,8 +18,19 @@ export type Brand = {
   icons: Icon[]
   appleTouch: string | null
 }
+export type Font = {
+  family: string
+  file: string
+  weight?: string
+  style?: string
+}
 export type Loaded = {
   brand: Brand
+  style: {
+    roles: Record<string, { light: string; dark: string }>
+    families: Record<string, string>
+    fonts: Font[]
+  }
   outputs: Map<string, Buffer | string>
   warnings: string[]
 }
@@ -39,6 +50,11 @@ export function checkSettings(options: {
   origin?: string
 }): Settings
 export function settingsJson(loaded: Loaded, settings: Settings): string
+export function lookArgument(loaded: Loaded): string
+export function settingsArgument(
+  loaded: Loaded,
+  options: { backend?: string; network?: string; customDomains?: string[] }
+): string
 export function writeWebmail(options: {
   dist: string
   out: string

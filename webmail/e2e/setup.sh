@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Puts fresh test canisters, the e2e webmail build and the normal webmail
-# build on the local replica.
+# Puts fresh test canisters, the e2e webmail build, and the normal webmail
+# build as an asset canister and as one wasm on the local replica.
 # Erases what those canisters hold. Build the test canisters first, with
-# make build-test build-relay-stub. TEST_IDENTITY names a local identity that
+# make build-test build-webmail build-relay-stub. TEST_IDENTITY names a local identity that
 # holds no funds.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -24,9 +24,12 @@ webmail=$(icp canister status webmail --id-only "${env_args[@]}")
 node webmail/brand/brand.mjs --dist build/webmail-real-dist --out build/webmail-real --backend "$backend" --network local
 icp deploy webmail-real --mode reinstall --yes "${env_args[@]}"
 real=$(icp canister status webmail-real --id-only "${env_args[@]}")
+node webmail/brand/brand.mjs --canister-settings build/webmail-settings.did --backend "$backend" --network local
+icp deploy webmail-wasm --mode reinstall --yes --args-file build/webmail-settings.did "${env_args[@]}"
+wasm=$(icp canister status webmail-wasm --id-only "${env_args[@]}")
 
 port=$(icp network status --json --environment local | python3 -c 'import json,sys,urllib.parse as u; print(u.urlparse(json.load(sys.stdin)["gateway_url"]).port)')
 cat > webmail/e2e/env.json <<JSON
-{"url": "http://$webmail.localhost:$port", "real_url": "http://$real.localhost:$port", "backend": "$backend", "stub": "$stub", "identity": "$identity"}
+{"url": "http://$webmail.localhost:$port", "real_url": "http://$real.localhost:$port", "wasm_url": "http://$wasm.localhost:$port", "backend": "$backend", "stub": "$stub", "identity": "$identity"}
 JSON
 cat webmail/e2e/env.json

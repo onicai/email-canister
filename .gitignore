@@ -13,6 +13,7 @@ webmail/dist/
 webmail/test-results/
 webmail/playwright-report/
 webmail/e2e/env.json
+webmail-canister/files.cpp
 out/
 .env.local
 _handoff/

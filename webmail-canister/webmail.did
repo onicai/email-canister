@@ -1,0 +1,76 @@
+// The webmail as one wasm with its files inside (docs/webmail-canister.md).
+// Every deployment runs the same wasm; its settings make it that deployment's.
+
+// A colour, length or shadow of the look, for the light and the dark theme
+type Role = record { name : text; light : text; dark : text };
+// name is heading, body or mono; fonts is a list, as in a style sheet
+type Family = record { name : text; fonts : text };
+// weight and style may be empty
+type Font = record { family : text; file : text; weight : text; style : text };
+type Logo = record { light : text; dark : text; alt : text };
+type Background = record { light : text; dark : text; fit : text }; // cover or contain
+type Icon = record { file : text; sizes : text }; // sizes may be empty
+// A picture or font, or the licence of a font (.txt)
+type File = record { name : text; content : blob };
+
+// What brand.json describes. Its files are named by File.name.
+type Look = record {
+    name : text;
+    label : text;
+    tagline : text;
+    dark : bool; // whether it has a dark theme
+    roles : vec Role; // one left out has its default
+    families : vec Family; // the same
+    fonts : vec Font;
+    logo : opt Logo;
+    background : opt Background;
+    icons : vec Icon;
+    apple_touch : opt text;
+    files : vec File; // up to 1.5 MB together
+};
+
+type Settings = record {
+    backend : principal; // the mail backend. Only a reinstall changes it.
+    network : text; // ic, or local for a local network
+    // The custom domains it answers on, up to 10. Internet Identity gives a page
+    // on any of them its users' identities.
+    domains : vec text;
+    // One of these two: the webmail with this look, or a canister for the bare
+    // domain, which sends browsers on to this website, https://www.example.com
+    look : opt Look;
+    website : opt text;
+};
+
+type Info = record {
+    version : text;
+    backend : principal;
+    network : text;
+    domains : vec text;
+    website : opt text;
+};
+
+type HeaderField = record { text; text };
+type HttpRequest = record {
+    method : text;
+    url : text;
+    headers : vec HeaderField;
+    body : blob;
+    certificate_version : opt nat16;
+};
+type HttpResponse = record {
+    status_code : nat16;
+    headers : vec HeaderField;
+    body : blob;
+    upgrade : opt bool;
+};
+
+// An upgrade keeps the settings and reads no argument
+service : (Settings) -> {
+    // For controllers only. Each takes the place of all it had.
+    "set_domains" : (vec text) -> ();
+    "set_look" : (Look) -> ();
+
+    // For everyone
+    "info" : () -> (Info) query;
+    "http_request" : (HttpRequest) -> (HttpResponse) query;
+}

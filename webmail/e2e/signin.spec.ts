@@ -5,8 +5,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { env, icp } from './local'
 
-async function openSignIn(page: Page): Promise<Page> {
-  await page.goto(env.real_url)
+async function openSignIn(page: Page, url = env.real_url): Promise<Page> {
+  await page.goto(url)
   const popup = page.waitForEvent('popup')
   await page
     .getByRole('button', { name: 'Sign in with Internet Identity' })
@@ -95,6 +95,23 @@ test('a user signs in through the local Internet Identity', async ({
   }
   // Reached only when the test passed, so a failed test keeps its own error
   if (removal !== undefined) throw removal
+})
+
+test('a user signs in on the webmail that is one wasm', async ({ page }) => {
+  // The content policy of its headers refused nothing
+  const errors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  await createIdentity(await openSignIn(page, env.wasm_url))
+  await expect(
+    page.getByRole('heading', { name: 'Not activated yet' })
+  ).toBeVisible()
+  await expect(page).toHaveTitle(/email-canister/)
+  await expect(page.getByRole('img', { name: 'email-canister' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByTestId('principal')).toBeVisible()
+  expect(errors.filter((text) => /policy|refused/i.test(text))).toEqual([])
 })
 
 // The prompt blocks the pop-up's page while it is open, so that page answers
