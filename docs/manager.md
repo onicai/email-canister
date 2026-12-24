@@ -46,9 +46,9 @@ The settings name the deployments of group 1, such as a test deployment, and of 
 
 - **It always stops**, also at a group without deployments, and also for an urgent release. So a mistake in the settings cannot send a release to everyone at once.
 - **A newer release takes the place of the one on its way**, and starts at group 1. Withdrawing a release stops it at once. Neither touches the deployment in hand once its wasm is being sent, except that a withdrawn release is not installed any more.
-- **A failure pauses everything.** After people let it go on, the deployment that failed is left as it is until an approver calls `try_again` for it, or a newer release comes. Until then its group is not done.
+- **A failure pauses everything.** After people let it go on, the deployment that failed is left as it is until an approver calls `try_again` for it, or a newer release comes. When the release runs there already, `try_again` only checks it. Until then its group is not done.
 - **A deployment with too few cycles is skipped.** That pauses nothing. The manager looks at it again each day, and upgrades it once it can pay for that.
-- **A deployment without a program**, as the IC removes that once the cycles are gone, is marked as ended. The manager installs nothing into it. To begin anew, hand it back and add it again.
+- **A deployment without a program**, as the IC removes that once the cycles are gone, is marked as ended. The manager installs nothing into it until it is added again. The same goes for one that the manager no longer controls, after a failure that pauses the queue once.
 
 ## An upgrade
 
@@ -78,7 +78,7 @@ A release can only be installed this way when it knows the hold and `upgrade_hea
 1. Install the manager with your settings. Give it a freezing threshold of 180 days (`icp canister settings update`), so that it cannot run out of cycles halfway through an upgrade, and enough cycles.
 2. Add the manager as a controller of a deployment, and propose `add_deployment`.
 3. Upload and approve the release that the deployment runs, then the new one.
-4. Start with a deployment of your own. Keep a controller of your own next to the manager until you trust it: `hand_back` replaces all the controllers of a deployment, the manager included. It also gives the deployment its own freezing threshold back. A deployment that the manager upgraded no longer asks for new releases itself (`managed`): its new controllers turn that on again with `managed = opt false` in the argument of their next upgrade.
+4. Start with a deployment of your own. Keep a controller of your own next to the manager until you trust it: `hand_back` replaces all the controllers of a deployment, the manager included. It also gives the deployment its own freezing threshold back, unless it lacks the cycles for that while its snapshots are there: `events` then says so. A deployment that the manager upgraded no longer asks for new releases itself (`managed`): its new controllers turn that on again with `managed = opt false` in the argument of their next upgrade.
 5. Then name the groups in the settings.
 
 Upgrade the manager itself only when `status` says `idle = true`, and stop it first: it then waits for the answers to its calls. While it runs, it refuses an upgrade as long as one of its calls is open, and it calls itself each minute.

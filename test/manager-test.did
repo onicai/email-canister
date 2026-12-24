@@ -66,8 +66,9 @@ type Deployment = record {
   canister : principal;
   added_ns : nat64;
   group : nat64; // 1, 2 or 3
-  // When the manager saw that its program is gone, as its cycles ran out: it
-  // gets no release any more
+  // When the manager saw that its program is gone, as its cycles ran out, or
+  // that it is no controller of it any more: it gets no release until it is
+  // added again
   ended_ns : opt nat64;
   // Its own freezing threshold, while it is lowered to 30 days: from an upgrade
   // until the snapshot is deleted

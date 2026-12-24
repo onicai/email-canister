@@ -211,6 +211,12 @@ class Group:  # pylint: disable=too-many-public-methods
 
         wait_until(there, f"job {job}")
 
+    def ended_at(self, canister: str) -> bool:
+        """Whether the manager gives it no more releases"""
+        listed = self.ask("deployments").split("record {")
+        [found] = [told for told in listed if self.ids[canister] in told]
+        return "ended_ns = opt" in found
+
     def nothing_begins(self) -> None:
         before = self.newest()
         self.ask("wake")

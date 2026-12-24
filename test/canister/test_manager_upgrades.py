@@ -153,6 +153,20 @@ def test__a_deployment_without_room_for_a_snapshot_is_not_touched(
     assert sha(old) in group.runs(NEAR) and len(group.snapshots(NEAR)) == 10
 
 
+def test__the_managers_own_old_snapshot_leaves_room(group: Group) -> None:
+    put_old(group)
+    for _ in range(2):
+        version = group.next_version()
+        group.approve(backend(version), version)
+        group.start(version, NEAR)
+        assert group.ended() == "done", group.note()
+        group.run("canister", "stop", NEAR)
+        for _ in range(9 - len(group.snapshots(NEAR)) + 1):
+            group.run("canister", "snapshot", "create", NEAR)
+        group.run("canister", "start", NEAR)
+        assert len(group.snapshots(NEAR)) == 10
+
+
 def test__a_start_without_an_answer_is_soon_repeated(group: Group) -> None:
     put_old(group)
     version = group.next_version()
@@ -254,6 +268,7 @@ def test__a_deployment_taken_from_the_manager_does_not_block_it(
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
     try:
         assert group.ended() == "failed" and "its status: " in group.note()
+        assert group.ended_at(NEAR)
         # The next one goes on once people say so
         group.settle("resume")
         group.start(version, FAR)
@@ -264,6 +279,8 @@ def test__a_deployment_taken_from_the_manager_does_not_block_it(
     finally:
         group.run(*controllers, "--status-visibility", "controllers", "-f")
         group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
+    group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
+    assert not group.ended_at(NEAR)
 
 
 def test__a_check_outlasts_a_busy_ic(group: Group) -> None:
@@ -382,6 +399,13 @@ def test__only_a_known_older_release_is_upgraded(group: Group) -> None:
     assert sha(old) in group.runs(NEAR)
     group.install(NEAR, new)
     group.try_again(NEAR)
+    assert group.ended() == "done"
+    # Nobody sent this one
+    version = group.next_version()
+    new = backend(version)
+    group.approve(new, version)
+    group.install(NEAR, new)
+    group.start(version, NEAR)
     assert group.ended() == "done"
     assert "it runs this release already" in group.note()
 
@@ -507,6 +531,34 @@ def test__a_deployment_is_handed_back(group: Group) -> None:
     # And back again, for the tests after this one
     group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     group.settle(f'add_deployment = principal "{canister}"')
+
+
+@pytest.mark.parametrize("what", ["another reserve", "too few cycles"])
+def test__a_hand_back_leaves_the_reserve_as_it_has_to(group: Group, what: str) -> None:
+    put_old(group)
+    group.set_reserve(NEAR, 90)
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.start(version, NEAR)
+    assert group.ended() == "done" and group.reserve(NEAR) == 30 * DAY
+    memory = ("canister", "settings", "update", NEAR, "--memory-allocation")
+    if what == "another reserve":
+        group.set_reserve(NEAR, 40)
+    else:
+        group.run(*memory, "40gib", "-f")  # 90 days of that take 40 T
+    group.settle(
+        f'hand_back = record {{ canister = principal "{group.ids[NEAR]}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }}'
+    )
+    assert group.ended() == "done"
+    days = 40 if what == "another reserve" else 30
+    assert group.reserve(NEAR) == days * DAY
+    group.run(*memory, "0", "-f")
+    group.run(
+        *("canister", "settings", "update", NEAR),
+        *("--add-controller", group.ids[MANAGER], "-f"),
+    )
+    group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
 
 
 @pytest.fixture

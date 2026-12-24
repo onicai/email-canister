@@ -17,7 +17,7 @@ using jobs::Job;
 namespace {
 
 // How the deployment stands with the release: by its newest upgrade to it, or
-// by a restore after that, which took it away
+// by a restore after that, which took it away. One that failed did not.
 struct Last {
   std::string kind; // empty when the release was never sent to it
   std::string step;
@@ -26,15 +26,16 @@ struct Last {
 
 Last last_of(int64_t proposal, const std::string &canister) {
   // Not what happened before it was handed back and added again
-  Query row("SELECT kind, step, next_ns FROM jobs j "
-            "WHERE canister = ?1 AND created_ns >= "
-            "(SELECT added_ns FROM deployments WHERE canister = ?1) AND "
-            "((kind = 'upgrade' AND proposal = ?2) OR "
-            "(kind = 'restore' AND step != 'cancelled' AND EXISTS "
-            "(SELECT 1 FROM jobs u WHERE u.canister = ?1 AND u.id < j.id AND "
-            "u.kind = 'upgrade' AND u.proposal = ?2))) "
-            "ORDER BY id DESC LIMIT 1",
-            canister, proposal);
+  Query row(
+      "SELECT kind, step, next_ns FROM jobs j "
+      "WHERE canister = ?1 AND created_ns >= "
+      "(SELECT added_ns FROM deployments WHERE canister = ?1) AND "
+      "((kind = 'upgrade' AND proposal = ?2) OR "
+      "(kind = 'restore' AND step NOT IN ('cancelled', 'failed') AND EXISTS "
+      "(SELECT 1 FROM jobs u WHERE u.canister = ?1 AND u.id < j.id AND "
+      "u.kind = 'upgrade' AND u.proposal = ?2))) "
+      "ORDER BY id DESC LIMIT 1",
+      canister, proposal);
   if (!row.next()) return {};
   return {row.text(0), row.text(1), row.integer(2)};
 }
@@ -188,10 +189,18 @@ void try_again(const std::string &who, const std::string &canister) {
       "asked to try release " + release->version + " again on " + canister);
 }
 
-void lost(const std::string &canister) {
+bool tried(const Job &job) {
+  return number("SELECT count(*) FROM jobs WHERE canister = ?1 AND "
+                "proposal = ?2 AND kind = 'upgrade' AND id < ?3 AND "
+                "created_ns >= (SELECT added_ns FROM deployments WHERE "
+                "canister = ?1)",
+                job.canister, job.proposal, job.id) != 0;
+}
+
+void leave(const std::string &canister, const std::string &why) {
   run("UPDATE deployments SET ended_ns = ? WHERE canister = ?", now(),
       canister);
-  log("", canister + " has no program any more: it ended");
+  log("", canister + " gets no more releases: " + why);
 }
 
 } // namespace rollout

@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -144,17 +145,17 @@ IC_Async work();
 void on_timer() { work(); }
 
 #ifdef MANAGER_TEST_HOOKS
-// What a test made of the next command of a step
-std::string g_fail_step;
-std::string g_fail_how;
+// What a test made of the next commands of each step
+std::map<std::string, std::string> g_fail;
 std::string g_in_hand; // the canister of the present step
 
 bool injected(const std::string &step, const char *how) {
-  if (step != g_fail_step && step + " " + g_in_hand != g_fail_step)
-    return false;
-  if (!g_fail_how.starts_with(how)) return false;
-  const size_t next = g_fail_how.find(' '); // what the command after it does
-  g_fail_how = next == std::string::npos ? "" : g_fail_how.substr(next + 1);
+  auto found = g_fail.find(step + " " + g_in_hand);
+  if (found == g_fail.end()) found = g_fail.find(step);
+  if (found == g_fail.end() || !found->second.starts_with(how)) return false;
+  const size_t next = found->second.find(' '); // of the command after it
+  if (next == std::string::npos) g_fail.erase(found);
+  else found->second.erase(0, next + 1);
   return true;
 }
 
@@ -269,6 +270,8 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
   const std::optional<rollout::Release> release = rollout::present();
   if (!release || release->proposal != job.proposal)
     return {"cancelled", "a newer release took its place"};
+  if (status.status != IC_API::CanisterStatus::Running)
+    return {"failed", "it is not running"};
   const std::string present = runs(status);
   if (present == job.sha256) return {"done", "it runs this release already"};
   Query known("SELECT version FROM known WHERE sha256 = ?", present);
@@ -276,8 +279,6 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
     return {"failed", "it runs a wasm that is no approved release: " + present};
   if (uploads::order_of(known.text(0)) >= uploads::order_of(job.version))
     return {"done", "it runs " + known.text(0) + ", which is not older"};
-  if (status.status != IC_API::CanisterStatus::Running)
-    return {"failed", "it is not running"};
   if (status.settings.snapshot_visibility.kind !=
       IC_Visibility::Kind::Controllers)
     return {"failed", "others than its controllers can read its snapshots, and "
@@ -441,10 +442,17 @@ std::string wrong(const Job &job, const Health &health) {
 IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
   if (runs(status).empty()) {
     skip(job, "it has no program: the IC removes it once the cycles are gone");
-    rollout::lost(job.canister);
+    rollout::leave(job.canister, "it has no program");
     co_return true;
   }
   if (const Unfit found = unfit(job, status); !found.how.empty()) {
+    // An earlier try may have failed after the install: it only counts once
+    // the deployment says that it is well
+    if (runs(status) == job.sha256 && found.how == "done" &&
+        rollout::tried(job)) {
+      jobs::go(job, "watch");
+      co_return true;
+    }
     job.note = found.why;
     jobs::end(job, found.how);
     co_return true;
@@ -453,7 +461,10 @@ IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
   auto snapshots =
       co_await made(job.step, IC_Management::list_canister_snapshots(canister));
   if (gone(run)) co_return false;
-  if (snapshots && snapshots->size() >= k_max_snapshots) {
+  // The next step deletes this one
+  const std::optional<jobs::Snapshot> old = jobs::kept_snapshot(job.canister);
+  const size_t room = old && snapshots && has(*snapshots, old->id) ? 1 : 0;
+  if (snapshots && snapshots->size() >= k_max_snapshots + room) {
     job.note = "it has no room for a snapshot: delete one";
     jobs::end(job, "failed");
     co_return false;
@@ -926,7 +937,7 @@ IC_Task<bool> look_back(Job job, uint64_t run) {
   co_return true;
 }
 
-IC_Task<bool> hand_back(Job job, uint64_t run) {
+IC_Task<bool> hand_back(Job job, IC_CanisterStatus status, uint64_t run) {
   const Next next = next_of(job);
   if (next == Next::Wait) {
     jobs::again(job, 20);
@@ -945,9 +956,19 @@ IC_Task<bool> hand_back(Job job, uint64_t run) {
     while (row.next())
       settings.controllers->push_back(row.text(0));
   }
-  // As it was before the manager lowered it
-  if (const int64_t reserve = jobs::reserve_of(job.canister); reserve != 0)
-    settings.freezing_threshold = static_cast<__uint128_t>(reserve);
+  // As it was before the manager lowered it, unless somebody else set another
+  // one. With its snapshots, it may not have the cycles for that: it would
+  // freeze.
+  if (const auto reserve =
+          static_cast<__uint128_t>(jobs::reserve_of(job.canister));
+      reserve != 0 && status.settings.freezing_threshold == k_low_reserve) {
+    if (status.cycles >
+        status.idle_cycles_burned_per_day * reserve / 86'400 + k_trillion)
+      settings.freezing_threshold = reserve;
+    else
+      database::log("", job.canister + " keeps a reserve of 30 days, as it has "
+                                       "too few cycles for its own");
+  }
   job.asked_ns = now();
   jobs::save(job);
   auto updated = co_await made(
@@ -1033,6 +1054,8 @@ IC_Task<bool> step(uint64_t run) {
       if (!job.note.starts_with("its status: "))
         job.note = plain(why + "; " + job.note);
       jobs::end(job, "failed");
+      if (dismissed)
+        rollout::leave(job.canister, "the manager is no controller of it");
       co_return true;
     }
     // It may be down, so the manager goes on trying
@@ -1045,7 +1068,10 @@ IC_Task<bool> step(uint64_t run) {
     co_return false;
   }
   if (job.unseen != 0) {
-    job.unseen = job.trouble_ns = job.aside = 0;
+    job.unseen = 0;
+    // Not when its start failed before that: only a start ends that trouble
+    if (job.step == "check" || job.step == "finish" || job.tries == 0)
+      job.trouble_ns = job.aside = 0;
     jobs::save(job);
   }
   // After the status, as a release can be withdrawn while that is under way
@@ -1066,7 +1092,7 @@ IC_Task<bool> step(uint64_t run) {
   if (job.step == "watch") co_return co_await watch(job, *status, run);
   if (job.step == "look_back") co_return co_await look_back(job, run);
   if (job.step == "undo_load") co_return co_await load(job, *status, run);
-  if (job.step == "hand_back") co_return co_await hand_back(job, run);
+  if (job.step == "hand_back") co_return co_await hand_back(job, *status, run);
   co_return co_await start_it(job, *status, run); // start, undo_start, reopen
 }
 
@@ -1117,19 +1143,24 @@ void wake() { IC_API::set_timer(0, on_timer); }
 // deny (refused, but its effect is there), vanish (no answer, no effect), lose
 // (no answer, but its effect), late (the run's time is over before it) or trap
 // (after its answer); and how long the manager waits for an effect and for a
-// run, in seconds. The step "timer" can only trap: at the start of a run.
+// run, in seconds. The step "timer" can only trap: at the start of a run. An
+// empty step takes everything back.
 void dev_fail() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   if (!rules::is_approver(ic_api.get_caller().get_text()))
     IC_API::trap("approvers only");
   uint64_t grace = 0;
   uint64_t run = 0;
+  std::string step;
+  std::string how;
   CandidArgs args;
-  args.append(CandidTypeText{&g_fail_step});
-  args.append(CandidTypeText{&g_fail_how});
+  args.append(CandidTypeText{&step});
+  args.append(CandidTypeText{&how});
   args.append(CandidTypeNat64{&grace});
   args.append(CandidTypeNat64{&run});
   ic_api.from_wire(args);
+  if (step.empty()) g_fail.clear();
+  else g_fail[step] = how;
   g_grace_ns = static_cast<int64_t>(grace) * k_second_ns;
   g_run_ns = static_cast<int64_t>(run) * k_second_ns;
   ic_api.to_wire();

@@ -233,7 +233,10 @@ void carry_out(int64_t id) {
   run("UPDATE proposals SET needed = ? WHERE id = ?",
       rules::level_of(rules::present(), kind).approvals, id);
   if (kind == "deployment") {
-    run("INSERT OR IGNORE INTO deployments(canister, added_ns) VALUES(?, ?)",
+    // One that had ended begins anew
+    run("INSERT INTO deployments(canister, added_ns) VALUES(?, ?) "
+        "ON CONFLICT(canister) DO UPDATE SET added_ns = excluded.added_ns, "
+        "ended_ns = 0 WHERE ended_ns != 0",
         row.text(1), now());
   } else if (kind == "resume") {
     set_state("paused", "");
@@ -355,7 +358,8 @@ int64_t due_ns(int64_t proposal, const Level &level) {
 int64_t propose_deployment(const std::string &who, const std::string &self,
                            const std::string &canister) {
   require(!reserved(canister, self), "this is no deployment's backend");
-  require(number("SELECT count(*) FROM deployments WHERE canister = ?",
+  require(number("SELECT count(*) FROM deployments WHERE canister = ? AND "
+                 "ended_ns = 0",
                  canister) == 0,
           "the manager has this deployment already");
   return add(who, self, "deployment", "add the deployment " + canister,

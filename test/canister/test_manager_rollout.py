@@ -47,13 +47,6 @@ def refused(group: Group, version: str, checked: int) -> str:
     return group.call(MANAGER, "confirm_check", f'("{version}", {checked} : nat64)')
 
 
-def deployment(group: Group, canister: str) -> str:
-    """What the manager tells of it"""
-    listed = group.ask("deployments").split("record {")
-    [found] = [told for told in listed if group.ids[canister] in told]
-    return found
-
-
 def test__a_release_waits_for_a_check_of_each_group(group: Group) -> None:
     olds = {canister: put_old(group, canister) for canister in ALL}
     group.groups([NEAR], [FAR])
@@ -156,6 +149,39 @@ def test__a_failure_is_only_repeated_when_asked(group: Group) -> None:
     assert waits(group)
 
 
+def test__trying_again_checks_what_runs_there(group: Group) -> None:
+    put_old(group)
+    group.groups([NEAR])
+    version = group.next_version()
+    # Mail came in before the check, so it stays though it is broken
+    new = backend(version, held_until_ns=None, problems=["a table is broken"])
+    before = group.newest()
+    group.approve(new, version)
+    group.began(before + 1)
+    assert group.ended() == "failed" and sha(new) in group.runs(NEAR)
+    taken = text(group.job(), "snapshot")
+    group.settle("resume")
+    group.try_again(NEAR)
+    assert group.ended() == "failed" and "a table is broken" in group.note()
+    assert group.paused() and not waits(group)
+    assert taken in group.snapshots(NEAR)
+
+
+def test__a_restore_that_changed_nothing_takes_nothing_away(group: Group) -> None:
+    put_old(group)
+    group.groups([NEAR])
+    version = group.next_version()
+    before = group.newest()
+    group.approve(backend(version), version)
+    group.began(before + 1)
+    assert group.ended() == "done" and waits(group)
+    taken = text(group.job(), "snapshot")
+    group.run("canister", "snapshot", "delete", NEAR, taken)
+    group.settle(f"restore = {group.newest()} : nat64")
+    assert group.ended() == "failed" and "snapshot is gone" in group.note()
+    assert waits(group)
+
+
 def test__the_last_group_does_not_wait_for_the_last_looks(group: Group) -> None:
     for canister in ALL:
         put_old(group, canister)
@@ -229,6 +255,12 @@ def test__one_that_does_not_start_is_set_aside(group: Group) -> None:
     assert group.ended() == "done" and sha(new) in group.runs(FAR)
     assert "ended_ns = null" in group.job(1) and not waits(group)
     assert "idle = true" in group.ask("status")
+    # Nor when its status cannot be had for a moment
+    group.fail(f"status {group.ids[NEAR]}", "vanish", grace=5)
+    for _ in range(10):
+        group.ask("wake")
+        time.sleep(3)
+    assert "idle = true" in group.ask("status") and not group.paused()
     # The manager still tries that one
     group.fail("", "", grace=5)
     assert group.ended(1) == "done" and sha(new) in group.runs(NEAR)
@@ -249,22 +281,19 @@ def test__one_that_lost_its_program_is_left_alone(group: Group) -> None:
     group.began(before + 2)
     assert group.ended(1) == "skipped" and "no program" in group.note(1)
     assert group.ended() == "done" and sha(new) in group.runs(FAR)
-    assert "ended_ns = opt" in deployment(group, NEAR)
+    assert group.ended_at(NEAR)
     # The others do not wait for it, and it gets nothing any more
     assert not group.paused() and waits(group)
     again = group.call(MANAGER, "try_again", f'(principal "{group.ids[NEAR]}")')
     assert "not one of the deployments" in again
-    # Handed back and added, it begins anew
-    group.settle(
-        f'hand_back = record {{ canister = principal "{group.ids[NEAR]}"; '
-        f'controllers = vec {{ principal "{group.me}" }} }}'
-    )
-    assert group.ended() == "done"
-    group.run(
-        *("canister", "settings", "update", NEAR),
-        *("--add-controller", group.ids[MANAGER], "-f"),
-    )
+    # Added again, it begins anew
     group.groups()
     put_old(group)
     group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
-    assert "ended_ns = null" in deployment(group, NEAR)
+    assert not group.ended_at(NEAR)
+    group.groups([NEAR, FAR])
+    version = group.next_version()
+    before = group.newest()
+    group.approve(backend(version), version)
+    group.began(before + 2)
+    assert group.ended() == "done" and group.ended(1) == "done"

@@ -54,8 +54,11 @@ void confirm(const std::string &who, const std::string &version, int64_t group);
 // undone or was skipped
 void try_again(const std::string &who, const std::string &canister);
 
-// The IC took the canister's program and data away, as its cycles were gone:
-// it gets no release any more
-void lost(const std::string &canister);
+// Whether the job's release was sent to its deployment before
+bool tried(const jobs::Job &job);
+
+// The deployment is out of the manager's hands, as its program or the manager's
+// control of it is gone: it gets no release until people add it again
+void leave(const std::string &canister, const std::string &why);
 
 } // namespace rollout
