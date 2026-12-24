@@ -556,12 +556,13 @@ Settings read(const std::string &self) {
   return s;
 }
 
-bool under_mail_domain(const Settings &s) {
-  return s.mail_domain &&
-         std::all_of(s.domains.begin(), s.domains.end(),
-                     [&](const std::string &host) {
-                       return host.ends_with("." + *s.mail_domain);
-                     });
+std::set<std::string> controllers_domains(const Settings &s) {
+  std::set<std::string> out;
+  for (const std::string &host : s.domains) {
+    if (!s.mail_domain || !host.ends_with("." + *s.mail_domain))
+      out.insert(host);
+  }
+  return out;
 }
 
 } // namespace settings

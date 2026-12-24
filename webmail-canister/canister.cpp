@@ -62,10 +62,12 @@ void canister_inspect_message() {
 void set_domains() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller_or_backend(ic_api);
+  const auto before = settings::controllers_domains(g_settings);
   settings::keep_domains(ic_api.get_B_in());
   start(ic_api);
-  if (!is_controller(ic_api) && !settings::under_mail_domain(g_settings))
-    settings::fail("the backend may only choose domains under " +
+  if (!is_controller(ic_api) &&
+      settings::controllers_domains(g_settings) != before)
+    settings::fail("the backend may only add and remove domains under " +
                    g_settings.mail_domain.value_or(""));
   ic_api.to_wire();
 }

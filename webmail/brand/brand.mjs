@@ -22,8 +22,8 @@
 // principals; repeat it for more than one. Internet Identity reads the list
 // from the --origin host, so --origin must be this webmail's own address,
 // https://<webmail id>.icp0.io (or .ic0.app).
-// --mail-domain lets the backend change the wasm's look, and its addresses to
-// others under that domain.
+// --mail-domain lets the backend change the wasm's look, and add and remove
+// addresses under that domain.
 
 import { createHash } from 'node:crypto'
 import {

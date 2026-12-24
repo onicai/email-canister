@@ -311,15 +311,22 @@ def test__the_backend_changes_the_look_and_domains_under_its_own(
         "example.com.example.org",
     ):
         output = by_proxy("set_domains", listed("mail.example.com", domain))
-        assert "only choose domains under example.com" in output, domain
+        assert "only add and remove domains under example.com" in output, domain
     # The same checks as for a controller
     wrong = look(roles=ROLE.format("url(//example.com/x)"))
     assert "role surface" in by_proxy("set_look", f"({wrong})")
     eleven = listed(*(f"mail{n}.example.com" for n in range(11)))
     assert "at most 10 domains" in by_proxy("set_domains", eleven)
     assert browser.page("/.well-known/ic-domains") == kept
-    # A controller may choose any
-    assert ask("set_domains", listed("mail.example.org"), identity) == "()"
+    # A controller may choose any, and the backend cannot remove that one
+    both = listed("mail.example.com", "mail.example.org")
+    assert ask("set_domains", both, identity) == "()"
+    for left in (listed("mail.example.com"), listed()):
+        output = by_proxy("set_domains", left)
+        assert "only add and remove domains under example.com" in output, left
+    by_proxy("set_domains", listed("mail.example.org", "new.example.com"))
+    kept = "mail.example.org\nnew.example.com\n"
+    assert browser.page("/.well-known/ic-domains") == kept
 
 
 def test__an_upgrade_keeps_what_was_set(fresh: None, identity: str) -> None:

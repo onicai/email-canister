@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -74,7 +75,8 @@ void keep_look(const VecBytes &argument);
 // installation, change or upgrade that asks for it fails.
 Settings read(const std::string &self);
 
-// Whether the backend may choose these domains: all are under the mail domain
-bool under_mail_domain(const Settings &s);
+// The domains that only controllers add and remove: those not under the mail
+// domain
+std::set<std::string> controllers_domains(const Settings &s);
 
 } // namespace settings

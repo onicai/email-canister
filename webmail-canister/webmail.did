@@ -40,8 +40,8 @@ type Settings = record {
     // on any of them its users' identities.
     domains : vec text;
     // With the deployment's mail domain, example.com, the backend may change the
-    // look, and the domains to others under it, mail.example.com. Without it,
-    // only controllers change them. Only a reinstall changes it.
+    // look, and add and remove domains under it, such as mail.example.com.
+    // Without it, only controllers do. Only a reinstall changes it.
     mail_domain : opt text;
     shows : Shows;
 };
