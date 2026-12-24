@@ -1,0 +1,30 @@
+# The manager (manager/): the canister that upgrades a group of deployments.
+[build-wasm]
+canister = "manager"
+did_path = "manager/manager.did"
+cpp_compile_flags = []
+cpp_paths = ["manager/*.cpp", "src/store/sql.cpp", "src/ingest/sha256.cpp"]
+cpp_include_dirs = ["src/store", "src/ingest", "vendor/sqlite3"]
+cpp_link_flags = ["-Wl,-z,stack-size=8388608"]
+c_paths = []
+c_include_dirs = []
+c_compile_flags = []
+
+# SQLite as the mail backend has it, from the same build-library/:
+# test/test_build_config.py checks that the table is icpp.toml's. Build the
+# libraries with make build-all, never with this file.
+[[build-library]]
+lib_name = "sqlite3"
+c_paths = ["vendor/sqlite3/sqlite3.c", "src/store/sqlite_vfs.c"]
+c_include_dirs = ["vendor/sqlite3"]
+c_compile_flags_defaults = ["-O3", "-fno-exceptions", "-fvisibility=hidden", "-DNDEBUG", "-DICPP_VERBOSE=0"]
+c_compile_flags = [
+    "-DSQLITE_OS_OTHER=1",
+    "-DSQLITE_THREADSAFE=0",
+    "-DSQLITE_OMIT_WAL",
+    "-DSQLITE_ENABLE_FTS5",
+    "-DSQLITE_OMIT_LOAD_EXTENSION",
+    "-DSQLITE_DEFAULT_MEMSTATUS=0",
+    "-DSQLITE_TEMP_STORE=3",
+    "-DSQLITE_DQS=0",
+]

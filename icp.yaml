@@ -9,6 +9,12 @@ canisters:
       steps:
         - type: pre-built
           path: build/email-canister-test.wasm
+  # The canister that upgrades a group of deployments (docs/manager.md)
+  - name: manager
+    build:
+      steps:
+        - type: pre-built
+          path: build/manager.wasm
   - name: webmail
     recipe:
       type: "@dfinity/asset-canister@v2.3.0"

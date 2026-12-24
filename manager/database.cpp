@@ -1,0 +1,157 @@
+#include "database.h"
+
+#include "ic_api.h"
+
+namespace {
+
+const char *const k_file = "manager.db";
+const int64_t k_cache_kib = 4096;
+
+sqlite3 *g_db = nullptr;
+int64_t g_opened_ns = 0;
+
+const char *const k_schema = R"sql(
+BEGIN;
+
+CREATE TABLE state(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+
+-- Every settings that took effect or was proposed; state.settings names the
+-- present one
+CREATE TABLE settings(
+  id INTEGER PRIMARY KEY,
+  routine_approvals INTEGER NOT NULL, routine_wait INTEGER NOT NULL, -- seconds
+  release_approvals INTEGER NOT NULL, release_wait INTEGER NOT NULL,
+  urgent_approvals INTEGER NOT NULL, urgent_wait INTEGER NOT NULL,
+  settings_approvals INTEGER NOT NULL, settings_wait INTEGER NOT NULL,
+  expire INTEGER NOT NULL
+);
+CREATE TABLE approvers(
+  settings INTEGER NOT NULL,
+  principal TEXT NOT NULL,
+  PRIMARY KEY(settings, principal)
+) WITHOUT ROWID;
+
+CREATE TABLE proposals(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL, -- deployment, resume, release, urgent or settings
+  canister TEXT NOT NULL DEFAULT '', -- of a deployment
+  settings INTEGER NOT NULL DEFAULT 0, -- the ones proposed
+  present INTEGER NOT NULL, -- the settings when it was made
+  text TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  proposed_by TEXT NOT NULL,
+  needed INTEGER NOT NULL DEFAULT 0, -- approvals, once it took effect
+  created_ns INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open',
+  ended_ns INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX proposals_open ON proposals(id) WHERE state = 'open';
+-- Every decision looks up since when the settings hold
+CREATE INDEX proposals_settings ON proposals(ended_ns)
+  WHERE kind = 'settings' AND state = 'done';
+CREATE TABLE approvals(
+  proposal INTEGER NOT NULL,
+  principal TEXT NOT NULL,
+  at_ns INTEGER NOT NULL,
+  PRIMARY KEY(proposal, principal)
+) WITHOUT ROWID;
+
+CREATE TABLE uploads(
+  principal TEXT PRIMARY KEY,
+  size INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE upload_pieces(
+  principal TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY(principal, number)
+);
+
+CREATE TABLE releases(
+  proposal INTEGER PRIMARY KEY,
+  version TEXT NOT NULL UNIQUE,
+  sha256 TEXT NOT NULL UNIQUE,
+  size INTEGER NOT NULL,
+  approved_ns INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE release_pieces( -- 1 MiB each, as an install takes them
+  proposal INTEGER NOT NULL,
+  number INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY(proposal, number)
+);
+
+CREATE TABLE deployments(
+  canister TEXT PRIMARY KEY,
+  added_ns INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- What happened. Nothing is ever changed or deleted here.
+CREATE TABLE events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at_ns INTEGER NOT NULL,
+  who TEXT NOT NULL,
+  what TEXT NOT NULL
+);
+CREATE TRIGGER events_unchanged BEFORE UPDATE ON events
+  BEGIN SELECT RAISE(ABORT, 'an event stays as it is'); END;
+CREATE TRIGGER events_kept BEFORE DELETE ON events
+  BEGIN SELECT RAISE(ABORT, 'an event is kept'); END;
+
+PRAGMA user_version = 1;
+COMMIT;
+)sql";
+const int64_t k_schema_version = 1;
+
+} // namespace
+
+namespace database {
+
+void open() {
+  std::string error;
+  g_db = db::open_file(k_file, k_cache_kib, true, error);
+  if (g_db == nullptr) IC_API::trap(error);
+  if (db::file_version(g_db) == 0 && !db::exec(g_db, k_schema))
+    IC_API::trap(std::string("cannot create the database: ") +
+                 sqlite3_errmsg(g_db));
+  if (db::file_version(g_db) != k_schema_version)
+    IC_API::trap("the database is another release's");
+  g_opened_ns = now();
+}
+
+sqlite3 *connection() { return g_db; }
+
+std::string mark() {
+  return std::to_string(g_opened_ns) + "." +
+         std::to_string(sqlite3_total_changes(g_db));
+}
+
+int64_t read(int64_t offset, int64_t length, std::vector<uint8_t> &out) {
+  const int64_t size = db::read_file(k_file, offset, length, out);
+  if (size < 0) IC_API::trap("the database cannot be read");
+  return size;
+}
+
+bool Query::next() {
+  const bool row = m_stmt.row();
+  if (m_stmt.failed()) fail();
+  return row;
+}
+
+std::vector<uint8_t> Query::blob(int column) {
+  const auto *data = static_cast<const uint8_t *>(m_stmt.column_blob(column));
+  if (data == nullptr) return {};
+  return {data, data + m_stmt.column_bytes(column)};
+}
+
+void Query::fail() {
+  IC_API::trap(std::string(sqlite3_errmsg(g_db)) + ": " + m_sql);
+}
+
+int64_t now() { return static_cast<int64_t>(IC_API::time()); }
+
+void log(const std::string &who, const std::string &what) {
+  run("INSERT INTO events(at_ns, who, what) VALUES(?, ?, ?)", now(), who, what);
+}
+
+} // namespace database

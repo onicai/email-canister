@@ -1,0 +1,552 @@
+"""The manager's rules, on a local replica: who may decide what, how many
+approvals it takes and how long it waits, and what the manager keeps.
+
+$ make build-manager build-relay-stub
+$ icp network start -d
+$ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_manager.py
+
+Reinstalls the manager and relay_stub canisters. The waits are settings, so
+the tests install the manager with short ones: it has no test build.
+"""
+
+# pylint: disable=missing-function-docstring, redefined-outer-name, unused-argument
+
+import hashlib
+import re
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+from .support import (
+    ICP_YAML_PATH,
+    ROOT,
+    blob_of,
+    candid_blob,
+    fake_principal,
+    icp,
+    icp_any,
+    number,
+    text,
+    wait_until,
+)
+from .test_mailbox import NOBODY, USER_A, USER_B, USER_C, principal_of
+from .toolchain import call_canister_api
+
+MANAGER, STUB = "manager", "relay_stub"
+APPROVERS_ONLY = "approvers only"
+MIB = 1 << 20
+WASM = b"\0asm\1\0\0\0"
+
+# An approver's methods, each with an argument it takes
+APPROVER_CALLS = {
+    "upload_start": "(8 : nat64)",
+    "upload_chunk": '(0 : nat64, blob "x")',
+    "propose": "(variant { resume })",
+    "approve": '(1 : nat64, "x")',
+    "cancel": "(1 : nat64)",
+    "pause": '("x")',
+    "wake": "()",
+    "backup": "(record { offset = 0 : nat64; mark = null })",
+}
+
+
+def ask(method: str, argument: str = "()", identity: Optional[str] = None) -> str:
+    return call_canister_api(
+        icp_yaml_path=ICP_YAML_PATH,
+        canister_name=MANAGER,
+        canister_method=method,
+        canister_argument=argument,
+        network="local",
+        identity=identity,
+    )
+
+
+def level(approvals: int, seconds: int) -> str:
+    return (
+        f"record {{ approvals = {approvals} : nat64; "
+        f"wait_seconds = {seconds} : nat64 }}"
+    )
+
+
+def settings(approvers: List[str], **changed: Any) -> str:
+    values = {
+        "routine": level(2, 0),
+        "release": level(2, 12),
+        "urgent": level(3, 3),
+        "settings": level(3, 12),
+        "expire_seconds": "3600 : nat64",
+        **changed,
+    }
+    who = "; ".join(f'principal "{approver}"' for approver in approvers)
+    fields = "; ".join(f"{name} = {value}" for name, value in values.items())
+    return f"record {{ approvers = vec {{ {who} }}; {fields} }}"
+
+
+@pytest.fixture(scope="module")
+def four(network: str, identity: str) -> Dict[str, str]:
+    """The four approvers, by identity"""
+    return {who: principal_of(who) for who in (identity, USER_A, USER_B, USER_C)}
+
+
+def install(identity: str, argument: str, ok: bool = True) -> str:
+    return (icp if ok else icp_any)(
+        "deploy",
+        MANAGER,
+        "--mode",
+        "reinstall",
+        "--yes",
+        "--args",
+        f"({argument})",
+        identity=identity,
+    )
+
+
+@pytest.fixture(autouse=True)
+def fresh(identity: str, four: Dict[str, str]) -> None:
+    """A new manager for every test"""
+    install(identity, settings(list(four.values())))
+    assert 'version = "0.1.0"' in ask("status")
+
+
+def canister_id(identity: str) -> str:
+    return icp("canister", "status", MANAGER, "--id-only", identity=identity).strip()
+
+
+def new_id(output: str) -> int:
+    found = re.fullmatch(r"\s*\(([\d_]+)\s*:\s*nat64\)\s*", output)
+    assert found, output
+    return int(found.group(1).replace("_", ""))
+
+
+def propose(action: str, identity: str = USER_A) -> int:
+    return new_id(ask("propose", f"(variant {{ {action} }})", identity))
+
+
+def proposal(wanted: int) -> str:
+    """The proposal, as Candid text"""
+    page = f"(record {{ before = opt ({wanted + 1} : nat64); limit = 1 : nat64 }})"
+    output = ask("proposals", page)
+    assert number(output, "id") == wanted
+    return output
+
+
+def state(wanted: int) -> str:
+    return text(proposal(wanted), "state")
+
+
+def approve(wanted: int, *identities: str) -> None:
+    told = text(proposal(wanted), "hash")
+    for who in identities:
+        assert ask("approve", f'({wanted} : nat64, "{told}")', who) == "()", who
+
+
+def events() -> str:
+    return ask("events", "(record { before = null; limit = 100 : nat64 })")
+
+
+def upload(data: bytes = WASM, identity: str = USER_A) -> str:
+    """Uploads the wasm, and returns its sha256"""
+    assert ask("upload_start", f"({len(data)} : nat64)", identity) == "()"
+    for n, at in enumerate(range(0, len(data), MIB)):
+        piece = candid_blob(data[at : at + MIB])
+        left = new_id(ask("upload_chunk", f'({n} : nat64, blob "{piece}")', identity))
+        assert left == (len(data) - 1) // MIB - n
+    return hashlib.sha256(data).hexdigest()
+
+
+def release(
+    version: str = "1.3.0", urgent: bool = False, data: bytes = WASM, by: str = USER_A
+) -> int:
+    sha256 = upload(data, by)
+    return propose(
+        f'release = record {{ version = "{version}"; sha256 = "{sha256}"; '
+        f"urgent = {str(urgent).lower()} }}",
+        by,
+    )
+
+
+def approved() -> bool:
+    """Whether the one release there is is approved"""
+    output = ask("releases")
+    assert output.count("version = ") == 1, output
+    return "approved_ns = null" not in output
+
+
+def due(wanted: int) -> int:
+    """When the proposal takes effect, in ns"""
+    found = re.search(r"due_ns = opt \(([\d_]+)", proposal(wanted))
+    assert found, proposal(wanted)
+    return int(found.group(1).replace("_", ""))
+
+
+def wait_for(wanted: int, ended: str = "done", seconds: float = 30) -> None:
+    """Until the proposal has that state, asking the manager to look"""
+
+    def there() -> bool:
+        ask("wake", "()", USER_A)
+        return state(wanted) == ended
+
+    wait_until(there, f"proposal {wanted} {ended}", seconds)
+
+
+def test__only_approvers_may_use_it(identity: str) -> None:
+    principal_of(NOBODY)  # makes sure that this identity exists
+    for method, argument in APPROVER_CALLS.items():
+        for who in (NOBODY, "anonymous"):
+            assert APPROVERS_ONLY in ask(method, argument, who), method
+    assert APPROVERS_ONLY in ask("work", "()", NOBODY)
+    # Another canister's call is not inspected: each method checks it itself
+    icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
+    this = canister_id(identity)
+
+    def forwarded(method: str) -> str:
+        return call_canister_api(
+            icp_yaml_path=ICP_YAML_PATH,
+            canister_name=STUB,
+            canister_method="stub_forward",
+            canister_argument=f'(principal "{this}", "{method}")',
+            network="local",
+        )
+
+    for method in APPROVER_CALLS:
+        assert APPROVERS_ONLY in forwarded(method), method
+    assert "only this canister" in forwarded("work")
+    # Everyone reads the rest
+    for method in ("status", "releases", "deployments"):
+        assert "Failed" not in ask(method, "()", "anonymous")
+    assert "installed" in events()
+
+
+def test__every_method_is_listed() -> None:
+    did = (ROOT / "manager" / "manager.did").read_text()
+    public = {"status", "releases", "proposals", "deployments", "events"}
+    assert set(re.findall(r'^    "(\w+)" :', did, re.M)) == (
+        set(APPROVER_CALLS) | public | {"work"}
+    )
+
+
+def test__a_release_takes_two_approvals_and_the_wait(identity: str) -> None:
+    wanted = release()
+    # The proposer's own approval is one like any other
+    assert "approvals = vec {}" in proposal(wanted)
+    assert number(proposal(wanted), "needed") == 2
+    approve(wanted, USER_A)
+    assert "you approved it already" in ask(
+        "approve", f'({wanted} : nat64, "{text(proposal(wanted), "hash")}")', USER_A
+    )
+    ask("wake", "()", USER_A)
+    assert "due_ns = null" in proposal(wanted) and not approved()
+    before = time.time()
+    approve(wanted, USER_B)
+    due = number(proposal(wanted).replace("opt (", "").replace("opt ", ""), "due_ns")
+    assert due >= (before + 10) * 10**9
+    # Still waiting a moment before it is due
+    while time.time() < before + 8:
+        ask("wake", "()", USER_A)
+        assert state(wanted) == "open" and not approved()
+    wait_for(wanted)
+    assert approved()
+    assert number(ask("releases"), "size") == len(WASM)
+
+
+def test__an_approval_names_the_proposals_hash(identity: str) -> None:
+    first, second = release(), release("1.4.0", data=WASM + b"\0")
+    told = text(proposal(second), "hash")
+    # An approver can work it out from what they read
+    lines = [canister_id(identity), str(second), text(proposal(second), "text")]
+    assert told == hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    assert "another hash" in ask("approve", f'({first} : nat64, "{told}")', USER_B)
+    assert "approvals = vec {}" in proposal(first)
+    assert "no such proposal" in ask("approve", '(99 : nat64, "x")', USER_B)
+
+
+def test__a_release_is_the_wasm_that_was_uploaded() -> None:
+    other = hashlib.sha256(b"other").hexdigest()
+    action = (
+        '(variant { release = record { version = "1.3.0"; '
+        f'sha256 = "{other}"; urgent = false }} }})'
+    )
+    assert "upload the whole wasm first" in ask("propose", action, USER_A)
+    sha256 = upload()
+    assert f"your upload has the sha256 {sha256}" in ask("propose", action, USER_A)
+    # Nor may another approver propose it as theirs
+    action = action.replace(other, sha256)
+    assert "upload the whole wasm first" in ask("propose", action, USER_B)
+    for version in ("1.3", "1.3.0.1", "1.3.x", "01.3.0", "", "1..3"):
+        wrong = action.replace("1.3.0", version)
+        assert "a version is X.Y.Z" in ask("propose", wrong, USER_A), version
+    new_id(ask("propose", action, USER_A))
+    upload(identity=USER_B)
+    assert "is a release already" in ask("propose", action, USER_B)
+
+
+def test__an_upload_comes_in_whole_pieces() -> None:
+    data = WASM + bytes(range(256)) * 4096  # 1 MiB and 8 bytes
+    assert "start the upload first" in ask(
+        "upload_chunk", '(0 : nat64, blob "x")', USER_A
+    )
+    assert "1 byte to 20 MiB" in ask("upload_start", "(0 : nat64)", USER_A)
+    large = f"({20 * MIB + 1} : nat64)"
+    assert "1 byte to 20 MiB" in ask("upload_start", large, USER_A)
+    ask("upload_start", f"({len(data)} : nat64)", USER_A)
+    assert "the next piece is number 0" in ask(
+        "upload_chunk", '(1 : nat64, blob "x")', USER_A
+    )
+    assert f"piece 0 has {MIB} bytes" in ask(
+        "upload_chunk", '(0 : nat64, blob "x")', USER_A
+    )
+    release(data=data)
+    assert number(ask("releases"), "size") == len(data)
+
+
+def test__an_urgent_release_takes_three_approvals() -> None:
+    wanted = release(urgent=True)
+    approve(wanted, USER_A, USER_B)
+    time.sleep(5)
+    ask("wake", "()", USER_A)
+    assert state(wanted) == "open" and "due_ns = null" in proposal(wanted)
+    approve(wanted, USER_C)
+    assert not approved()
+    wait_for(wanted)
+    assert approved()
+
+
+def test__one_approver_cancels_or_withdraws_a_release() -> None:
+    wanted = release()
+    approve(wanted, USER_A, USER_B)
+    assert ask("cancel", f"({wanted} : nat64)", USER_C) == "()"
+    assert state(wanted) == "cancelled" and "version" not in ask("releases")
+    told = text(proposal(wanted), "hash")
+    assert "the proposal is cancelled" in ask(
+        "approve", f'({wanted} : nat64, "{told}")', USER_C
+    )
+    # Its version is free again
+    again = release(urgent=True)
+    approve(again, USER_A, USER_B, USER_C)
+    wait_for(again)
+    assert ask("cancel", f"({again} : nat64)", USER_B) == "()"
+    assert state(again) == "cancelled" and "version" not in ask("releases")
+    assert "the proposal is cancelled" in ask("cancel", f"({again} : nat64)", USER_B)
+
+
+def test__pausing_takes_one_and_going_on_two() -> None:
+    assert "nothing is paused" in ask("propose", "(variant { resume })", USER_A)
+    assert "say why" in ask("pause", '("")', USER_A)
+    assert ask("pause", '("a bad release")', USER_A) == "()"
+    assert 'paused = opt "a bad release"' in ask("status")
+    assert "paused already" in ask("pause", '("again")', USER_B)
+    wanted = propose("resume")
+    other = propose("resume")
+    approve(other, USER_A)
+    approve(wanted, USER_A)
+    assert "paused = opt" in ask("status")
+    approve(wanted, USER_B)
+    assert "paused = null" in ask("status") and state(wanted) == "done"
+    # An approval from before does not count for the next pause
+    assert ask("pause", '("another bad release")', USER_A) == "()"
+    told = text(proposal(other), "hash")
+    assert "the proposal is void" in ask(
+        "approve", f'({other} : nat64, "{told}")', USER_B
+    )
+    assert "another bad release" in ask("status")
+    approve(propose("resume"), USER_A, USER_B)
+    assert "paused = null" in ask("status")
+
+
+def test__adding_a_deployment_takes_two(identity: str) -> None:
+    canister = fake_principal(7)
+    wanted = propose(f'add_deployment = principal "{canister}"')
+    approve(wanted, USER_A)
+    assert canister not in ask("deployments")
+    approve(wanted, USER_B)
+    assert canister in ask("deployments")
+    again = f'(variant {{ add_deployment = principal "{canister}" }})'
+    assert "has this deployment already" in ask("propose", again, USER_A)
+    this = canister_id(identity)
+    itself = f'(variant {{ add_deployment = principal "{this}" }})'
+    assert "no deployment's backend" in ask("propose", itself, USER_A)
+
+
+def test__new_settings_replace_the_approvers(
+    identity: str, four: Dict[str, str]
+) -> None:
+    lost, others = four[USER_C], [p for who, p in four.items() if who != USER_C]
+    pending, once = release(), propose(
+        f'add_deployment = principal "{fake_principal(5)}"'
+    )
+    approve(once, USER_C)
+    upload(WASM + b"\1", USER_C)
+
+    removal = propose(f"settings = {settings(others, release=level(2, 1))}")
+    stale = propose(f"settings = {settings(list(four.values()))}", USER_C)
+    assert "takes you off the approvers" in ask(
+        "cancel", f"({removal} : nat64)", USER_C
+    )
+    approve(removal, USER_A, USER_B)
+    assert "due_ns = null" in proposal(removal), "two approvals change the settings"
+    # The one to be removed can approve what others proposed, but not stop it
+    approve(removal, USER_C)
+    # Approvals that count until their approver leaves, which is before the
+    # release's wait is over
+    approve(pending, USER_B, USER_C)
+    assert "due_ns = opt" in proposal(pending)
+    wait_for(removal)
+
+    assert lost not in ask("status")
+    for method, argument in APPROVER_CALLS.items():
+        assert APPROVERS_ONLY in ask(method, argument, USER_C), method
+    assert state(stale) == "void", "it would bring back who was removed"
+    # One approval is left, so the wait is off until there are two again
+    assert "due_ns = null" in proposal(pending) and lost not in proposal(pending)
+    time.sleep(2)
+    ask("wake", "()", USER_A)
+    assert state(pending) == "open" and not approved()
+    approve(pending, USER_A)
+    wait_for(pending)
+
+    # An approver again, but not with the approvals from before
+    stricter = settings(list(four.values()), settings=level(4, 12))
+    back = propose(f"settings = {stricter}")
+    approve(back, USER_A, USER_B, identity)
+    wait_for(back)
+    # It keeps the number that decided it
+    assert number(proposal(back), "needed") == 3
+    approve(once, USER_A)
+    assert state(once) == "open"
+    approve(once, USER_C)
+    assert state(once) == "done"
+
+
+def test__settings_that_would_lock_everyone_out_are_refused(
+    identity: str, four: Dict[str, str]
+) -> None:
+    everyone = list(four.values())
+    wrong = {
+        settings([]): "1 to 20 approvers",
+        settings(everyone + everyone[:1]): "is named twice",
+        settings(everyone + ["2vxsx-fae"]): "cannot be an approver",
+        settings(everyone, settings=level(5, 12)): "up to every approver",
+        settings(everyone, routine=level(0, 1)): "an action needs 1 approval",
+        settings(everyone, settings=level(3, 31 * 86_400)): "at most 30 days",
+        settings(everyone, urgent=level(1, 1)): "at least the approvals of a release",
+        settings(
+            everyone, settings=level(2, 12)
+        ): "approvals and the wait of every other",
+        settings(
+            everyone, settings=level(3, 11)
+        ): "approvals and the wait of every other",
+        settings(everyone, expire_seconds="0 : nat64"): "expires after a minute",
+    }
+    for argument, why in wrong.items():
+        action = f"(variant {{ settings = {argument} }})"
+        assert why in ask("propose", action, USER_A), why
+    too_long = settings(everyone, routine=level(1, 31 * 86_400))
+    assert "at most 30 days" in install(identity, too_long, ok=False)
+
+
+def test__a_proposal_without_enough_approvals_expires(
+    identity: str, four: Dict[str, str]
+) -> None:
+    times = {
+        "routine": level(2, 66),
+        "settings": level(3, 66),
+        "expire_seconds": "60 : nat64",
+    }
+    everyone = list(four.values())
+    install(identity, settings(everyone, **times))
+    others = [p for who, p in four.items() if who != USER_C]
+    wanted = release()
+    approve(wanted, USER_A)
+    removal = propose(f"settings = {settings(others, **times)}")
+    approve(removal, USER_A, USER_B, USER_C)
+    short, enough = (
+        propose(f'add_deployment = principal "{fake_principal(n)}"') for n in (8, 9)
+    )
+    approve(short, USER_B, USER_C)
+    approve(enough, USER_B, USER_C)
+    before = due(enough)
+    time.sleep(25)
+    approve(enough, USER_A)
+    assert state(wanted) == "open"
+    wait_for(wanted, "expired", 60)
+    assert "version" not in ask("releases")
+    # USER_C leaves, and their approvals with them. What waited on one neither
+    # expires at once nor takes effect as if the others had been there before.
+    wait_for(removal)
+    assert state(short) == "open" and "due_ns = null" in proposal(short)
+    assert state(enough) == "open" and due(enough) - before > 40 * 10**9
+    install(identity, settings(everyone))
+
+
+def test__an_approver_has_at_most_five_open() -> None:
+    for n in range(5):
+        propose(f'add_deployment = principal "{fake_principal(20 + n)}"')
+    sixth = f'(variant {{ add_deployment = principal "{fake_principal(30)}" }})'
+    assert "5 proposals open" in ask("propose", sixth, USER_A)
+    new_id(ask("propose", sixth, USER_B))
+
+
+def test__the_timer_carries_out_what_is_due(identity: str) -> None:
+    wanted = release()
+    approve(wanted, USER_A, USER_B)
+    # The timer is the installation's, and the upgrade's after an upgrade
+    wait_until(lambda: state(wanted) == "done", "the timer", 100)
+    icp("canister", "stop", MANAGER, identity=identity)
+    icp("deploy", MANAGER, "--mode", "upgrade", "--yes", identity=identity)
+    icp("canister", "start", MANAGER, identity=identity)
+    assert approved(), "the upgrade kept the release"
+    assert "the manager was upgraded" in events() and "installed" in events()
+    later = release("1.4.0", data=WASM + b"\2")
+    approve(later, USER_A, USER_B)
+    wait_until(lambda: state(later) == "done", "the timer after the upgrade", 100)
+
+
+def test__a_backup_is_the_whole_database(tmp_path: Path) -> None:
+    data = WASM + bytes(range(256)) * 8192  # the file then takes several pieces
+    wanted = release(data=data)
+    approve(wanted, USER_A)
+    found, mark, size = b"", "null", 1
+    while len(found) < size:
+        piece = ask(
+            "backup",
+            f"(record {{ offset = {len(found)} : nat64; mark = {mark} }})",
+            USER_B,
+        )
+        size, mark = number(piece, "size"), f'opt "{text(piece, "mark")}"'
+        found += blob_of(piece, "data")
+    assert len(found) == size > 2 * MIB
+    file = tmp_path / "manager.db"
+    file.write_bytes(found)
+    with sqlite3.connect(file) as copy:
+        assert copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        pieces = copy.execute("SELECT data FROM release_pieces ORDER BY number")
+        assert b"".join(row[0] for row in pieces) == data
+        assert copy.execute("SELECT count(*) FROM approvals").fetchone() == (1,)
+        # The log only grows, whatever a later release's code asks of it
+        for change in ("DELETE FROM events", "UPDATE events SET what = ''"):
+            with pytest.raises(sqlite3.IntegrityError):
+                copy.execute(change)
+    # A piece of the state before a change does not go with one after it
+    ask("pause", '("a change")', USER_A)
+    rest = f"(record {{ offset = 1 : nat64; mark = {mark} }})"
+    assert "start the backup again" in ask("backup", rest, USER_B)
+    unnamed = "(record { offset = 1 : nat64; mark = null })"
+    assert "name the mark" in ask("backup", unnamed, USER_B)
+
+
+def test__what_happened_is_public() -> None:
+    wanted = release()
+    approve(wanted, USER_A)
+    ask("cancel", f"({wanted} : nat64)", USER_B)
+    ask("pause", '("because")', USER_C)
+    log = events()
+    for what in ("proposed", "approved", "cancelled", "paused: because", "installed"):
+        assert what in log, what
+    for who in (USER_A, USER_B, USER_C):
+        assert principal_of(who) in log
+    newest = number(log, "id")
+    page = f"(record {{ before = opt ({newest} : nat64); limit = 1 : nat64 }})"
+    assert number(ask("events", page), "id") == newest - 1

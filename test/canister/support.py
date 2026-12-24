@@ -60,7 +60,8 @@ def number(output: str, field: str) -> int:
 
 
 def text(output: str, field: str) -> str:
-    found = re.search(rf'\b{field} = "(.*?)"(?:;|\s*\}})', output, re.S)
+    # A name that is a keyword of Candid, such as text, comes in quotes
+    found = re.search(rf'\b{field}"? = "(.*?)"(?:;|\s*\}})', output, re.S)
     assert found, f"no {field} in {output}"
     return found.group(1)
 

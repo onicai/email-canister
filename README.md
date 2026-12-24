@@ -20,6 +20,7 @@ Email for your own domain, run from Internet Computer canisters you control.
 
 ```
 src/        the backend canister (C++20): SMTP handlers, ingest, storage, outbox, admin and mailbox API
+manager/    the canister that upgrades a group of deployments (docs/manager.md)
 shims/      charset conversion and small adapters for libetpan
 vendor/     SQLite and libetpan, pinned (see THIRD_PARTY.md)
 webmail/    the webmail (React, Vite), its brand system (webmail/brand) and end-to-end tests
@@ -40,8 +41,9 @@ Setup, once:
 - a local identity without funds for the tests: `icp identity new email-canister-test --storage plaintext`
 
 ```bash
-make build-all build-relay-stub   # first build, including libraries (slow)
+make build-all build-manager build-relay-stub   # first build, including libraries (slow)
 make build build-test             # after changing src/
+make build-manager                # after changing manager/
 icp network start -d              # a local replica, with Internet Identity at id.ai.localhost
                                   # (restart a network started before `ii: true` was in icp.yaml)
 make test                         # Python, replica and webmail end-to-end tests

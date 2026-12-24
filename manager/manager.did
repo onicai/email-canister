@@ -1,0 +1,106 @@
+// The manager of a group of mail deployments: it upgrades their backends to
+// the releases that its approvers approved. An approver is a principal in the
+// settings. What it holds is public, and names no deployment but by its
+// canister id.
+
+// How many approvals an action needs, and how long it then waits
+type Level = record { approvals : nat64; wait_seconds : nat64 };
+
+type Settings = record {
+  approvers : vec principal; // 1 to 20
+  routine : Level; // adding a deployment, and going on after a pause
+  release : Level;
+  urgent : Level; // an urgent release: at least release's approvals
+  settings : Level; // a change of these settings: at least release's approvals
+  expire_seconds : nat64; // a proposal without enough approvals ends after this
+};
+
+type Action = variant {
+  add_deployment : principal; // its backend, which the manager controls
+  resume; // goes on with the upgrades after a pause
+  // The wasm that the caller uploaded: its lower-case hex SHA-256, which the
+  // manager computes itself, and the version it reports, X.Y.Z
+  release : record { version : text; sha256 : text; urgent : bool };
+  settings : Settings; // in place of all of the present ones
+};
+
+type Proposal = record {
+  id : nat64;
+  text : text; // what it does, in full
+  // The sha256 of three lines: this manager's id, the proposal's and the text,
+  // without a newline at the end. An approval names it.
+  hash : text;
+  proposed_by : principal;
+  created_ns : nat64;
+  approvals : vec principal;
+  needed : nat64;
+  due_ns : opt nat64; // when it takes effect, once it has the approvals
+  // open, done, cancelled, expired, or void: settings proposed before other
+  // ones took effect
+  state : text;
+  ended_ns : opt nat64;
+};
+
+type Release = record {
+  version : text;
+  sha256 : text;
+  size : nat64;
+  proposal : nat64;
+  approved_ns : opt nat64; // null while its proposal is open
+};
+
+type Deployment = record { canister : principal; added_ns : nat64 };
+
+type Event = record {
+  id : nat64;
+  at_ns : nat64;
+  who : opt principal; // null for what the manager did by itself
+  what : text;
+};
+
+type Status = record {
+  version : text;
+  paused : opt text; // since when and why no upgrade starts
+  settings : Settings;
+  open_proposals : nat64;
+  cycles : nat;
+  memory_bytes : nat64;
+};
+
+type Page = record { before : opt nat64; limit : nat64 }; // newest first, up to 100
+
+type BackupPiece = record { mark : text; size : nat64; data : blob };
+
+service : (Settings) -> {
+    // For approvers only
+
+    // Begins the caller's upload of a wasm of so many bytes, at most 20 MiB,
+    // in place of one they began before
+    "upload_start" : (nat64) -> ();
+    // The next piece, by its number from 0: 1 MiB, the last one the rest.
+    // Replies how many pieces are still to come.
+    "upload_chunk" : (nat64, blob) -> (nat64);
+    // Replies the proposal's id. It counts for no approval, not even the
+    // caller's own. An approver has at most 5 proposals open.
+    "propose" : (Action) -> (nat64);
+    "approve" : (nat64, text) -> (); // the proposal's id and its hash
+    // Ends an open proposal, or withdraws a release that was approved. Whoever
+    // a proposal takes off the approvers cannot cancel it.
+    "cancel" : (nat64) -> ();
+    "pause" : (text) -> (); // no upgrade starts any more; says why
+    "wake" : () -> (); // looks at once for what is due, and sets the timer again
+    // The database, an SQLite file, from the offset on, up to 1.9 MB. The mark
+    // of the first piece goes with the calls for the others, which are refused
+    // once the database changed.
+    "backup" : (record { offset : nat64; mark : opt text }) -> (BackupPiece) query;
+
+    // For everyone
+    "status" : () -> (Status) query;
+    "releases" : () -> (vec Release) query;
+    "proposals" : (Page) -> (vec Proposal) query;
+    "deployments" : () -> (vec Deployment) query;
+    "events" : (Page) -> (vec Event) query;
+
+    // Called only by the canister itself
+    "work" : () -> ();
+}

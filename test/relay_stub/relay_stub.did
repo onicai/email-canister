@@ -28,6 +28,9 @@ service : () -> {
     "stub_set_mode" : (text) -> ();
     // Ends every message left in sending with this outcome: sent or unknown
     "stub_finish" : (text) -> ();
+    // Calls a method of another canister, without an argument, and replies its
+    // error, or "" when it had none
+    "stub_forward" : (principal, text) -> (text);
     "stub_reset" : () -> ();
     "stub_stats" : () -> (Stats) query;
 }

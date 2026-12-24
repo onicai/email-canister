@@ -144,6 +144,22 @@ void stub_finish() {
   ic_api.to_wire();
 }
 
+namespace {
+IC_Async stub_forward_async() {
+  IC_API ic_api(CanisterUpdate{"stub_forward"}, false);
+  std::string canister, method;
+  CandidArgs args;
+  args.append(CandidTypePrincipal{&canister});
+  args.append(CandidTypeText{&method});
+  ic_api.from_wire(args);
+  IC_CallResult<IC_CallReply> result =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{canister}, method);
+  ic_api.to_wire(CandidTypeText{result ? "" : result.error().to_string()});
+}
+} // namespace
+
+void stub_forward() { stub_forward_async(); }
+
 void stub_reset() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   ic_api.from_wire();
