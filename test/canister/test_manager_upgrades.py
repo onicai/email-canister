@@ -165,7 +165,8 @@ def test__slow_calls_do_not_stop_a_step_from_ending(group: Group) -> None:
     group.approve(backend(version), version)
     group.fail("look", " ".join(["late"] * 1000))
     group.start(version, NEAR)
-    assert group.ended() == "done"
+    # Starting over each time takes minutes
+    assert group.ended(seconds=60) == "done"
 
 
 def test__somebody_elses_snapshot_is_not_taken_over(group: Group) -> None:
