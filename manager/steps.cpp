@@ -456,9 +456,9 @@ IC_Task<bool> send(Job job, uint64_t run) {
 
 IC_Task<bool> stop(Job job, IC_CanisterStatus status, uint64_t run) {
   const bool undo = job.step == "undo_stop";
-  // A stop that is still under way could land after the job ended, and nobody
+  // A stop that is still on its way could land after the job ended, and nobody
   // would start the canister again
-  if (status.status != IC_API::CanisterStatus::Stopped &&
+  if (status.status == IC_API::CanisterStatus::Running &&
       next_of(job) == Next::Wait) {
     jobs::again(job, soon(10));
     co_return false;
