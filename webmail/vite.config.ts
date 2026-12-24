@@ -4,33 +4,33 @@ import path from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 
-import { applyToHtml, checkSettings, loadBrand, TYPES } from './brand/brand.mjs'
+import {
+  checkSettings,
+  loadBrand,
+  settingsJson,
+  TYPES,
+} from './brand/brand.mjs'
 
 // The build is generic: a deployment adds its settings with brand/brand.mjs.
 // Only the dev server applies them itself, from WEBMAIL_BACKEND, WEBMAIL_NETWORK,
 // WEBMAIL_ORIGIN and WEBMAIL_BRAND (a brand folder, relative to webmail/), set
 // in the shell or in webmail/.env.local.
 function devSettings(env: Record<string, string>): Plugin {
-  let state: {
-    loaded: ReturnType<typeof loadBrand>
-    settings: ReturnType<typeof checkSettings>
-  } | null = null
   return {
     name: 'dev-settings',
     apply: 'serve',
     configureServer(server) {
-      state = {
-        loaded: loadBrand(env.WEBMAIL_BRAND || undefined),
-        settings: checkSettings({
-          backend: env.WEBMAIL_BACKEND,
-          network: env.WEBMAIL_NETWORK || 'local',
-          origin: env.WEBMAIL_ORIGIN || undefined,
-        }),
-      }
-      const outputs = state.loaded.outputs
+      const loaded = loadBrand(env.WEBMAIL_BRAND || undefined)
+      const settings = checkSettings({
+        backend: env.WEBMAIL_BACKEND,
+        network: env.WEBMAIL_NETWORK || 'local',
+        origin: env.WEBMAIL_ORIGIN || undefined,
+      })
+      const files = new Map(loaded.outputs)
+      files.set('settings.json', settingsJson(loaded, settings))
       server.middlewares.use((request, response, next) => {
         const file = (request.url ?? '').split('?')[0].slice(1)
-        const content = outputs.get(file)
+        const content = files.get(file)
         if (content === undefined) return next()
         response.setHeader(
           'Content-Type',
@@ -38,11 +38,6 @@ function devSettings(env: Record<string, string>): Plugin {
         )
         response.end(content)
       })
-    },
-    transformIndexHtml: {
-      order: 'post',
-      handler: (html) =>
-        state ? applyToHtml(html, state.loaded, state.settings) : html,
     },
   }
 }

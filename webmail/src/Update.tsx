@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { IconButton } from './Buttons'
+import { ANSWER_MS, fetchSettings, settingsText } from './settings'
 
 // The webmail's release, from package.json at build time
 export const VERSION = __WEBMAIL_VERSION__
@@ -8,8 +9,6 @@ export const VERSION = __WEBMAIL_VERSION__
 // How often an open webmail asks whether a newer one is deployed, besides
 // each time it comes back into view
 const CHECK_MS = 10 * 60_000
-// A check the server does not answer ends after this, so the next one can ask
-const ANSWER_MS = 15_000
 
 // Work a reload would lose: a message open in Compose, which is kept in memory
 // only, or a copy downloading. Set by the app.
@@ -42,10 +41,9 @@ const own = (url: string | null): url is string => {
   }
 }
 
-// What a deploy changes in a page: the script and style sheets it names, which
-// each build names by a hash of their content, and the settings
-// brand/brand.mjs writes into it
-const deployOf = (doc: Document) => {
+// What a deploy changes: the script and style sheets the page names, which each
+// build names by a hash of their content, and the deployment's settings
+const deployOf = (doc: Document, settings: string | null) => {
   const script = Array.from(
     doc.querySelectorAll('script[type="module"][src]'),
     (element) => element.getAttribute('src')
@@ -55,25 +53,30 @@ const deployOf = (doc: Document) => {
     doc.querySelectorAll('link[rel="stylesheet"][href]'),
     (link) => link.getAttribute('href')
   ).filter(own)
-  const settings = doc.getElementById('settings')?.textContent ?? ''
-  return [script, ...sheets, settings].join('\n')
+  return [script, ...sheets, settings ?? ''].join('\n')
 }
 
 // The deploy this page runs, read as it loads: a style sheet added to the page
-// later is not part of it
-const running = deployOf(document)
+// later is not part of it. Null when its settings could not be read: the page
+// then asks for a reload itself
+const running =
+  settingsText === undefined ? null : deployOf(document, settingsText)
 
 // Whether the server now has another deploy than this page runs. The page is
 // served with no-cache, so this asks the server itself.
 async function newerDeployed(): Promise<boolean> {
   if (!running) return false
-  const response = await fetch('/', {
-    cache: 'no-store',
-    signal: AbortSignal.timeout(ANSWER_MS),
-  })
+  const [response, settings] = await Promise.all([
+    fetch('/', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(ANSWER_MS),
+    }),
+    fetchSettings('no-store'),
+  ])
   if (!response.ok) return false
   const served = deployOf(
-    new DOMParser().parseFromString(await response.text(), 'text/html')
+    new DOMParser().parseFromString(await response.text(), 'text/html'),
+    settings
   )
   return served !== null && served !== running
 }

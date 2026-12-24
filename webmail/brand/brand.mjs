@@ -141,14 +141,6 @@ function readJson(file) {
   }
 }
 
-export function escapeHtml(text) {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
 function luminance(color) {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color)?.[1]
   if (!hex) return null
@@ -170,8 +162,8 @@ export function contrast(a, b) {
 // brand folder leaves out is never the default brand's: its roles, fonts and
 // texts fall back to the plain ones of default.json, and it has no logo, icon
 // or background.
-// Returns what the app shows, the generated stylesheet, the <head> links, the
-// files to publish under /brand/, and any contrast warnings.
+// Returns what the app shows, the files to publish (the generated stylesheet
+// and what goes under /brand/), and any contrast warnings.
 export function loadBrand(folder) {
   const defaults = readJson(path.join(HERE, 'default.json'))
   const dir = folder ? path.resolve(folder) : path.join(HERE, 'default-brand')
@@ -374,17 +366,15 @@ export function loadBrand(folder) {
   const background = own.background
     ? { ...pictures(own.background), fit }
     : null
-  const links = (own.icons ?? []).map((icon) => {
+  const icons = (own.icons ?? []).map((icon) => {
     if (icon.sizes && !/^(any|\d+x\d+( \d+x\d+)*)$/.test(icon.sizes))
       fail(`icon sizes ${icon.sizes}`)
-    const href = publish(icon.file, ICONS)
-    const sizes = icon.sizes ? ` sizes="${icon.sizes}"` : ''
-    return `<link rel="icon" href="${href}" type="${TYPES[path.extname(icon.file).toLowerCase()]}"${sizes} />`
+    return {
+      href: publish(icon.file, ICONS),
+      type: TYPES[path.extname(icon.file).toLowerCase()],
+      sizes: icon.sizes || null,
+    }
   })
-  if (own.appleTouch)
-    links.push(
-      `<link rel="apple-touch-icon" href="${publish(own.appleTouch, ['.png'])}" />`
-    )
 
   const name = text('name', own.name, defaults.name)
   return {
@@ -395,8 +385,9 @@ export function loadBrand(folder) {
       logo,
       background,
       dark: hasDark,
+      icons,
+      appleTouch: own.appleTouch ? publish(own.appleTouch, ['.png']) : null,
     },
-    links,
     outputs,
     warnings,
   }
@@ -479,31 +470,10 @@ function customDomainFiles(customDomains) {
   ])
 }
 
-// The settings as a JSON block: the browser never runs it, and nothing in it
-// can close the script element
-function settingsBlock(settings) {
-  const json = JSON.stringify(settings)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029')
-  return `<script type="application/json" id="settings">${json}</script>`
-}
-
-// The page's <head> for this deployment, in place of the generic title
-export function applyToHtml(html, loaded, settings) {
-  const placeholder = '<title>Mail</title>'
-  if (!html.includes(placeholder))
-    fail(`index.html has no ${placeholder} to replace`)
-  const head = [
-    `<title>${escapeHtml(loaded.brand.name)}</title>`,
-    `<link rel="stylesheet" href="/brand.css" />`,
-    ...loaded.links,
-    settingsBlock({ ...settings, brand: loaded.brand }),
-  ]
-  // A function, so "$'" and similar in brand text are not replacement patterns
-  return html.replace(placeholder, () => head.join('\n    '))
+// What the app reads at start-up. The page, its scripts and its styles are the
+// same for every deployment
+export function settingsJson(loaded, settings) {
+  return `${JSON.stringify({ ...settings, brand: loaded.brand }, null, 2)}\n`
 }
 
 // Writes the deployment's webmail into out, which must be empty or an earlier output
@@ -539,7 +509,8 @@ export function writeWebmail({
   if (within(to, from) || within(from, to))
     fail(`--out ${out} must not be --dist ${dist} or overlap it`)
   // Everything that can fail on the input runs before out is touched
-  const html = applyToHtml(readFileSync(index, 'utf8'), loaded, settings)
+  if (!readFileSync(index, 'utf8').includes('href="/settings.json"'))
+    fail(`${index} reads no /settings.json: use the build of this release`)
   if (existsSync(out) && readdirSync(out).length > 0) {
     if (!existsSync(path.join(out, OUTPUT_MARKER)))
       fail(`${out} is not empty and was not written by this script`)
@@ -557,7 +528,7 @@ export function writeWebmail({
     mkdirSync(path.dirname(target), { recursive: true })
     writeFileSync(target, content)
   }
-  writeFileSync(path.join(out, 'index.html'), html)
+  writeFileSync(path.join(out, 'settings.json'), settingsJson(loaded, settings))
   // The SMTP gateway reads this to find the canister that receives the domain's mail
   mkdirSync(path.join(out, '.well-known'), { recursive: true })
   writeFileSync(

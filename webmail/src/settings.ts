@@ -1,5 +1,6 @@
-// This deployment's settings, which brand/brand.mjs writes into index.html.
-// The same build serves every deployment, so nothing here is compiled in.
+// This deployment's settings, from /settings.json, which brand/brand.mjs
+// writes. The same build serves every deployment, so nothing here is compiled
+// in, and every module that uses the settings waits for them.
 
 import type {
   Background,
@@ -26,8 +27,15 @@ function valid(value: unknown): value is Settings {
     text(s.brand?.name) &&
     text(s.brand.label) &&
     text(s.brand.tagline) &&
-    // Missing from settings written before there was a choice of theme
-    (s.brand.dark === undefined || typeof s.brand.dark === 'boolean') &&
+    typeof s.brand.dark === 'boolean' &&
+    Array.isArray(s.brand.icons) &&
+    s.brand.icons.every(
+      (icon) =>
+        text(icon?.href) &&
+        text(icon.type) &&
+        (icon.sizes === null || text(icon.sizes))
+    ) &&
+    (s.brand.appleTouch === null || text(s.brand.appleTouch)) &&
     (logo === null ||
       (text(logo?.light) && text(logo.dark) && text(logo.alt))) &&
     (background === null ||
@@ -37,19 +45,40 @@ function valid(value: unknown): value is Settings {
   )
 }
 
-// Null when the page was deployed without running brand.mjs
-function read(): Settings | null {
-  const block = document.getElementById('settings')
-  if (!block || block.getAttribute('type') !== 'application/json') return null
+// A request the server does not answer ends after this
+export const ANSWER_MS = 15_000
+
+// The file as the server has it now, or null when it has none. Fails when the
+// server gives no usable answer.
+export async function fetchSettings(
+  cache: RequestCache
+): Promise<string | null> {
+  const response = await fetch('/settings.json', {
+    cache,
+    signal: AbortSignal.timeout(ANSWER_MS),
+  })
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`settings: HTTP ${response.status}`)
+  return response.text()
+}
+
+function parse(json: string | null): Settings | null {
   try {
-    const value: unknown = JSON.parse(block.textContent ?? '')
+    const value: unknown = JSON.parse(json ?? '')
     return valid(value) ? value : null
   } catch {
     return null
   }
 }
 
-export const settings = read()
+// The file this page runs with; undefined when it could not be read
+export const settingsText = await fetchSettings('default').catch(
+  () => undefined
+)
+
+// Null when the page was deployed without running brand.mjs, or the file could
+// not be read
+export const settings = settingsText === undefined ? null : parse(settingsText)
 
 // For modules that run only once the app has checked settings exist
 export function deployment(): Settings {

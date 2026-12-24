@@ -144,7 +144,7 @@ test('a page that opens the webmail keeps no handle on it', async ({
 
 test("shows the deployment's brand, from e2e/brand", async ({ page }) => {
   await page.goto(env.url)
-  expect(await page.title()).toBe('Test <Mail> & Co')
+  await expect(page).toHaveTitle('Test <Mail> & Co')
   await expect(page.getByRole('heading', { name: 'Test Mail' })).toBeVisible()
   await expect(page.getByText('A brand for the browser tests.')).toBeVisible()
   const logo = page.locator('img.logo')

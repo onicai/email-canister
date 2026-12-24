@@ -2726,6 +2726,21 @@ test('a newer webmail deployed shows a banner when the page comes back into view
   await expect(page.getByTestId('address')).toHaveText(`alice@${DOMAIN}`)
   await expect(banner).toHaveCount(0)
 
+  // The same build with other settings is a deploy too
+  await page.route('**/settings.json', async (route) => {
+    const response = await route.fetch()
+    const settings = await response.json()
+    settings.brand.tagline = 'Another tagline.'
+    await route.fulfill({ response, json: settings })
+  })
+  await backInView(page)
+  await expect(banner).toBeVisible()
+  await page.unrouteAll()
+  await markPage(page)
+  await banner.getByRole('button', { name: 'Reload' }).click()
+  await reloaded(page)
+  await expect(page.getByTestId('address')).toHaveText(`alice@${DOMAIN}`)
+
   // Closed, it leaves the page as it is
   await serveNewer(page)
   await backInView(page)

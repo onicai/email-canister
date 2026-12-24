@@ -1167,38 +1167,17 @@ test("on a phone, a deployment's picture that is an SVG without a size of its ow
     await expect(app(page)).not.toHaveClass(/wallpaper/)
     // The deployment's settings with a picture, as brand.json's background
     // would give it: a dark mark with no width or height, only a viewBox
-    const html = await page.evaluate(() =>
-      fetch('/', { cache: 'no-store' }).then((r) => r.text())
+    const settings = await page.evaluate(() =>
+      fetch('/settings.json', { cache: 'no-store' }).then((r) => r.json())
     )
-    const block =
-      /(<script type="application\/json" id="settings">)(.*?)(<\/script>)/s
-    const found = block.exec(html)
-    if (!found) throw new Error('no settings block in the page')
-    const settings = JSON.parse(found[2])
     settings.brand.background = {
       light: '/e2e-mark.svg',
       // The same picture, at an address of its own for the dark theme
       dark: '/e2e-mark.svg?dark',
       fit: 'cover',
     }
-    const json = JSON.stringify(settings)
-      .replace(/</g, '\\u003c')
-      .replace(/>/g, '\\u003e')
-      .replace(/&/g, '\\u0026')
-    await page.route(
-      (url) => url.pathname === '/',
-      // Only the page itself: the webmail's own check for a newer build reads
-      // the live one
-      (route) =>
-        route.request().resourceType() !== 'document'
-          ? route.fallback()
-          : route.fulfill({
-              contentType: 'text/html',
-              body: html.replace(
-                block,
-                (_, open, _old, close) => open + json + close
-              ),
-            })
+    await page.route('**/settings.json', (route) =>
+      route.fulfill({ json: settings })
     )
     await page.route('**/e2e-mark.svg*', (route) =>
       route.fulfill({

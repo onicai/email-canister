@@ -15,7 +15,7 @@ node brand.mjs --dist <webmail build> --out <folder to deploy> \
 - `--brand` gives the deployment its company's look. Without it the webmail has its default look, in `default-brand/`: the email-canister logo and icons, in the onicai brand's colours and font. Its browser tab is called "email-canister", and its sign-in page "Mail".
 - `--out` must be a new or empty folder, or the script's own earlier output, which it replaces.
 
-The script writes these settings into `index.html` as a JSON block, which the browser never runs; the webmail reads it at start-up. A build deployed without the script shows "This webmail is not configured".
+The script writes these settings into `settings.json`, which the webmail reads each time it loads. It copies the build's own files, `index.html` included, without a change, so they are the same for every deployment and match the hashes in `dist.sha256sums`. What differs is `settings.json`, `brand.css`, the files in `brand/` and those in `.well-known/`. The page itself is titled "Mail" until it has read the settings, which name the browser tab and its icons. A build deployed without the script shows "This webmail is not configured".
 
 For development, `npm run dev` applies the same settings from the variables `WEBMAIL_BACKEND`, `WEBMAIL_NETWORK`, `WEBMAIL_ORIGIN` and `WEBMAIL_BRAND` (a folder relative to `webmail/`), set in the shell or in `webmail/.env.local`.
 

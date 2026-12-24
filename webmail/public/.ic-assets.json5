@@ -46,7 +46,11 @@
     headers: { 'Cache-Control': 'no-cache' },
   },
   {
-    // The brand's files keep their names when a deployment changes its brand
+    // The deployment's own files keep their names when it changes them
+    match: 'settings.json',
+    headers: { 'Cache-Control': 'no-cache' },
+  },
+  {
     match: 'brand.css',
     headers: { 'Cache-Control': 'no-cache' },
   },
