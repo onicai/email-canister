@@ -37,11 +37,11 @@ build:
 
 # The manager (manager/), with the libraries built above. A build links every
 # object file in build/, so the backend's go first, and the manager's after,
-# also when its build failed.
+# also when its build failed or was interrupted.
 build-manager:
 	rm -f build/*.o
-	icpp build-wasm --to-compile mine-no-lib --config icpp-manager.toml; \
-	status=$$?; rm -f build/*.o; exit $$status
+	trap 'rm -f build/*.o' EXIT INT TERM; \
+	icpp build-wasm --to-compile mine-no-lib --config icpp-manager.toml
 
 # The test build adds hooks that inject failures; never deploy it
 build-test:

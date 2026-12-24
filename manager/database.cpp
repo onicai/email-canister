@@ -40,11 +40,15 @@ CREATE TABLE proposals(
   text TEXT NOT NULL,
   hash TEXT NOT NULL,
   proposed_by TEXT NOT NULL,
+  needed INTEGER NOT NULL DEFAULT 0, -- approvals, once it took effect
   created_ns INTEGER NOT NULL,
   state TEXT NOT NULL DEFAULT 'open',
   ended_ns INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX proposals_open ON proposals(id) WHERE state = 'open';
+-- Every decision looks up since when the settings hold
+CREATE INDEX proposals_settings ON proposals(ended_ns)
+  WHERE kind = 'settings' AND state = 'done';
 CREATE TABLE approvals(
   proposal INTEGER NOT NULL,
   principal TEXT NOT NULL,

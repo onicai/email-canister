@@ -171,6 +171,9 @@ void carry_out(int64_t id) {
             id);
   require(row.next(), "no such proposal");
   const std::string kind = row.text(0);
+  // By the settings that decided it, which it may be about to change
+  run("UPDATE proposals SET needed = ? WHERE id = ?",
+      rules::level_of(rules::present(), kind).approvals, id);
   if (kind == "deployment") {
     run("INSERT OR IGNORE INTO deployments VALUES(?, ?)", row.text(1), now());
   } else if (kind == "resume") {

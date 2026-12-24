@@ -131,10 +131,13 @@ def test__the_manager_makes_only_these_calls() -> None:
     # Whoever controls a deployment could also read, erase or replace it. The
     # manager's limit is that it has no such call: a new one goes in here too,
     # and in docs/manager.md. It finds a slip, not someone who hides a call.
-    config = tomllib.loads((ROOT / "icpp-manager.toml").read_text())["build-wasm"]
+    whole = tomllib.loads((ROOT / "icpp-manager.toml").read_text())
+    config = whole["build-wasm"]
     assert config["c_paths"] == []
     folders = [f for f in config["cpp_include_dirs"] if f != "vendor/sqlite3"]
     paths = [p for path in config["cpp_paths"] for p in ROOT.glob(path)]
+    ours = [c for library in whole["build-library"] for c in library["c_paths"]]
+    paths += [ROOT / c for c in ours if not c.startswith("vendor/")]
     paths += [p for f in [*folders, "manager"] for p in (ROOT / f).glob("*.h")]
     sources = [
         p.read_text() for p in set(paths) if not p.name.startswith("._")  # macOS

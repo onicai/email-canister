@@ -91,8 +91,8 @@ def four(network: str, identity: str) -> Dict[str, str]:
     return {who: principal_of(who) for who in (identity, USER_A, USER_B, USER_C)}
 
 
-def install(identity: str, argument: str) -> str:
-    return icp_any(
+def install(identity: str, argument: str, ok: bool = True) -> str:
+    return (icp if ok else icp_any)(
         "deploy",
         MANAGER,
         "--mode",
@@ -408,9 +408,12 @@ def test__new_settings_replace_the_approvers(
     wait_for(pending)
 
     # An approver again, but not with the approvals from before
-    back = propose(f"settings = {settings(list(four.values()))}")
+    stricter = settings(list(four.values()), settings=level(4, 12))
+    back = propose(f"settings = {stricter}")
     approve(back, USER_A, USER_B, identity)
     wait_for(back)
+    # It keeps the number that decided it
+    assert number(proposal(back), "needed") == 3
     approve(once, USER_A)
     assert state(once) == "open"
     approve(once, USER_C)
@@ -440,9 +443,8 @@ def test__settings_that_would_lock_everyone_out_are_refused(
     for argument, why in wrong.items():
         action = f"(variant {{ settings = {argument} }})"
         assert why in ask("propose", action, USER_A), why
-    assert "at most 30 days" in install(
-        identity, settings(everyone, routine=level(1, 31 * 86_400))
-    )
+    too_long = settings(everyone, routine=level(1, 31 * 86_400))
+    assert "at most 30 days" in install(identity, too_long, ok=False)
 
 
 def test__a_proposal_without_enough_approvals_expires(
