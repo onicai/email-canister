@@ -41,9 +41,9 @@ const own = (url: string | null): url is string => {
   }
 }
 
-// What a deploy changes: the script and style sheets the page names, which each
-// build names by a hash of their content, and the deployment's settings
-const deployOf = (doc: Document, settings: string | null) => {
+// What a deploy changes in a page: the script and style sheets it names, which
+// each build names by a hash of their content. It can change the settings too.
+const deployOf = (doc: Document) => {
   const script = Array.from(
     doc.querySelectorAll('script[type="module"][src]'),
     (element) => element.getAttribute('src')
@@ -53,32 +53,34 @@ const deployOf = (doc: Document, settings: string | null) => {
     doc.querySelectorAll('link[rel="stylesheet"][href]'),
     (link) => link.getAttribute('href')
   ).filter(own)
-  return [script, ...sheets, settings ?? ''].join('\n')
+  return [script, ...sheets].join('\n')
 }
 
 // The deploy this page runs, read as it loads: a style sheet added to the page
-// later is not part of it. Null when its settings could not be read: the page
-// then asks for a reload itself
-const running =
-  settingsText === undefined ? null : deployOf(document, settingsText)
+// later is not part of it
+const running = deployOf(document)
+
+// The server's page now
+export async function fetchPage(): Promise<Document> {
+  const response = await fetch('/', {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(ANSWER_MS),
+  })
+  if (!response.ok) throw new Error(`page: HTTP ${response.status}`)
+  return new DOMParser().parseFromString(await response.text(), 'text/html')
+}
 
 // Whether the server now has another deploy than this page runs. The page is
-// served with no-cache, so this asks the server itself.
+// served with no-cache, so this asks the server itself. A page that could not
+// read its settings loads again by itself (main.tsx).
 async function newerDeployed(): Promise<boolean> {
-  if (!running) return false
-  const [response, settings] = await Promise.all([
-    fetch('/', {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(ANSWER_MS),
-    }),
+  if (!running || settingsText === undefined) return false
+  const [page, settings] = await Promise.all([
+    fetchPage(),
     fetchSettings('no-store'),
   ])
-  if (!response.ok) return false
-  const served = deployOf(
-    new DOMParser().parseFromString(await response.text(), 'text/html'),
-    settings
-  )
-  return served !== null && served !== running
+  const served = deployOf(page)
+  return served !== null && (served !== running || settings !== settingsText)
 }
 
 // Whether a check found one, for the banner and for the notice of a newer

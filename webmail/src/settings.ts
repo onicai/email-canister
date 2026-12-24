@@ -1,6 +1,7 @@
 // This deployment's settings, from /settings.json, which brand/brand.mjs
 // writes. The same build serves every deployment, so nothing here is compiled
-// in, and every module that uses the settings waits for them.
+// in. main.tsx reads the file before it shows the app: no module may use the
+// settings while it is itself being loaded.
 
 import type {
   Background,
@@ -71,14 +72,18 @@ function parse(json: string | null): Settings | null {
   }
 }
 
-// The file this page runs with; undefined when it could not be read
-export const settingsText = await fetchSettings('default').catch(
-  () => undefined
-)
+// The file this page runs with: null when the server has none, undefined until
+// it is read
+export let settingsText: string | null | undefined
 
-// Null when the page was deployed without running brand.mjs, or the file could
-// not be read
-export const settings = settingsText === undefined ? null : parse(settingsText)
+// Null until read, and when the page was deployed without running brand.mjs
+export let settings: Settings | null = null
+
+// Fails when the server gives no usable answer
+export async function loadSettings(): Promise<void> {
+  settingsText = await fetchSettings('default')
+  settings = parse(settingsText)
+}
 
 // For modules that run only once the app has checked settings exist
 export function deployment(): Settings {

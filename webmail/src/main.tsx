@@ -1,12 +1,17 @@
-// First: it must not wait for the settings, which the modules below do
-import './keptTheme'
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { App } from './App'
 import { IconButton } from './Buttons'
-import { fetchSettings, settings, settingsText, type Brand } from './settings'
-import { reload, UpdateBanner } from './Update'
+import {
+  fetchSettings,
+  loadSettings,
+  settings,
+  settingsText,
+  type Brand,
+} from './settings'
+import { startTheme } from './theme'
+import { fetchPage, reload, UpdateBanner } from './Update'
 import './styles.css'
 
 // The generic build, deployed without brand/brand.mjs: say so, rather than
@@ -37,7 +42,7 @@ function NotLoaded() {
     const again = () => {
       if (asking || document.visibilityState !== 'visible') return
       asking = true
-      fetchSettings('no-store')
+      Promise.all([fetchPage(), fetchSettings('no-store')])
         .then(() => window.location.reload())
         .catch(() => {})
         .finally(() => {
@@ -81,17 +86,22 @@ function applyHead(brand: Brand): void {
   if (brand.appleTouch) add('apple-touch-icon', brand.appleTouch)
 }
 
-if (settings) applyHead(settings.brand)
+// Once the settings are read, or could not be
+function start(): void {
+  if (settings) applyHead(settings.brand)
+  startTheme()
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      {settings ? (
+        <App />
+      ) : settingsText === undefined ? (
+        <NotLoaded />
+      ) : (
+        <NotConfigured />
+      )}
+      <UpdateBanner />
+    </StrictMode>
+  )
+}
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    {settings ? (
-      <App />
-    ) : settingsText === undefined ? (
-      <NotLoaded />
-    ) : (
-      <NotConfigured />
-    )}
-    <UpdateBanner />
-  </StrictMode>
-)
+loadSettings().then(start, start)

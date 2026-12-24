@@ -167,14 +167,11 @@ test('the navigation, beside the page, holds the folders, with the account at it
   await expect(logo).toHaveAttribute('alt', 'Test')
   // A logo with no alt of its own is named by the label
   const unnamed = await context.newPage()
-  await unnamed.route('**/*', async (route) => {
-    if (route.request().resourceType() !== 'document') return route.fallback()
-    const html = await (await route.fetch()).text()
-    expect(html).toContain('"alt":"Test"')
-    await route.fulfill({
-      contentType: 'text/html',
-      body: html.replace('"alt":"Test"', '"alt":""'),
-    })
+  await unnamed.route('**/settings.json', async (route) => {
+    const settings = await (await route.fetch()).json()
+    expect(settings.brand.logo.alt).toBe('Test')
+    settings.brand.logo.alt = ''
+    await route.fulfill({ json: settings })
   })
   await unnamed.goto(page.url())
   await expect(nav(unnamed).locator('.brand .logo')).toHaveAttribute(
