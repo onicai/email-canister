@@ -66,7 +66,7 @@ const __uint128_t k_trillion = 1'000'000'000'000;
 const __uint128_t k_own_cycles = k_trillion / 2;
 
 std::string g_self;
-uint64_t g_timer_id = 0;
+uint64_t g_again_id = 0; // the timer that a run sets for the next one
 uint64_t g_run = 0;      // the present run: one before it stops where it is
 int64_t g_run_until = 0; // when it counts as trapped, 0 without one
 
@@ -128,14 +128,10 @@ int64_t soon(int64_t seconds) {
   return std::min(seconds, g_grace_ns / k_second_ns);
 }
 
-void on_timer() {
-  // A trap in a timer's own callback would stop every timer of the canister
-  // for good, so the work is a call to itself. The timer goes on whatever
-  // becomes of that call.
-  IC_CallResult<void> sent =
-      IC_Call::bounded_wait(CandidTypePrincipal{g_self}, "work").oneway();
-  (void)sent; // the next one makes up for it
-}
+// What the timers run, each time in a call of its own: when it traps, the
+// timers go on
+IC_Async work();
+void on_timer() { work(); }
 
 #ifdef MANAGER_TEST_HOOKS
 // What a test made of the next command of a step
@@ -169,7 +165,7 @@ IC_Task<IC_CallResult<T>> made(std::string step,
   if (injected(step, "late")) {
     // As if the calls before took all the time of this run
     g_run_until = 0;
-    on_timer();
+    IC_API::set_timer(0, on_timer);
   }
 #endif
   if (step != "health") go_on(); // that one has less
@@ -929,11 +925,11 @@ IC_Task<bool> step(uint64_t run) {
   co_return co_await start_it(job, *status, run); // start, undo_start, reopen
 }
 
-IC_Async work_async() {
-  IC_API ic_api(CanisterUpdate{"work"}, false);
-  if (ic_api.get_caller().get_text() != g_self)
-    IC_API::trap("only this canister can call this method");
-  ic_api.from_wire();
+IC_Async work() {
+  IC_API ic_api(CanisterGlobalTimer{std::string(__func__)}, false);
+#ifdef MANAGER_TEST_HOOKS
+  if (injected("timer", "trap")) IC_API::trap("injected by a test");
+#endif
   rules::settle();
   if (g_run_until <= now()) {
     const uint64_t run = ++g_run;
@@ -947,12 +943,14 @@ IC_Async work_async() {
       g_run_until = 0;
       // The step may have set when to look again
       const std::optional<Job> job = jobs::next();
-      if (job && job->next_ns > now())
-        IC_API::set_timer(static_cast<uint64_t>(job->next_ns - now()),
-                          on_timer);
+      if (job && job->next_ns > now()) {
+        // In the place of an earlier run's, or one would add up each minute
+        IC_API::cancel_timer(g_again_id);
+        g_again_id = IC_API::set_timer(
+            static_cast<uint64_t>(job->next_ns - now()), on_timer);
+      }
     }
   }
-  ic_api.to_wire();
 }
 
 } // namespace
@@ -961,25 +959,19 @@ namespace steps {
 
 void start(const std::string &self) {
   g_self = self;
-  g_timer_id = IC_API::set_timer_recurring(k_every_ns, on_timer);
+  IC_API::set_timer_recurring(k_every_ns, on_timer);
 }
 
-void wake() {
-  IC_API::cancel_timer(g_timer_id);
-  start(g_self);
-  on_timer();
-}
+void wake() { IC_API::set_timer(0, on_timer); }
 
 } // namespace steps
-
-void work() { work_async(); }
 
 #ifdef MANAGER_TEST_HOOKS
 // What becomes of the next commands of this step, a word for each: refuse,
 // deny (refused, but its effect is there), vanish (no answer, no effect), lose
 // (no answer, but its effect), late (the run's time is over before it) or trap
 // (after its answer); and how long the manager waits for an effect and for a
-// run, in seconds
+// run, in seconds. The step "timer" can only trap: at the start of a run.
 void dev_fail() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   if (!rules::is_approver(ic_api.get_caller().get_text()))

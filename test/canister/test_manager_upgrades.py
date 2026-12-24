@@ -302,6 +302,22 @@ def test__a_run_that_trapped_is_taken_up_again(group: Group) -> None:
     assert sha(new) in group.runs(NEAR)
 
 
+def test__a_timer_that_traps_does_not_stop_the_timers(group: Group) -> None:
+    put_old(group)
+    version = group.next_version()
+    new = backend(version)
+    group.approve(new, version)
+    group.fail("timer", "trap")
+    group.start(version, NEAR)
+    time.sleep(10)
+    assert text(group.job(), "step") == "queued"  # each run traps
+    group.fail("", "")
+    # Nothing sets a timer here: the one of each minute has to go on
+    wait_until(lambda: "ended_ns = opt" in group.job(), "the upgrade", 240)
+    assert text(group.job(), "step") == "done"
+    assert sha(new) in group.runs(NEAR)
+
+
 def test__a_release_that_refuses_the_upgrade_changes_nothing(group: Group) -> None:
     old = put_old(group)
     version = group.next_version()

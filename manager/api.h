@@ -26,8 +26,6 @@ void upgrades() WASM_SYMBOL_EXPORTED("canister_query upgrades");
 void deployments() WASM_SYMBOL_EXPORTED("canister_query deployments");
 void events() WASM_SYMBOL_EXPORTED("canister_query events");
 
-void work() WASM_SYMBOL_EXPORTED("canister_update work");
-
 #ifdef MANAGER_TEST_HOOKS
 // Test builds only (build/manager-test.wasm)
 void dev_fail() WASM_SYMBOL_EXPORTED("canister_update dev_fail");

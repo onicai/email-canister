@@ -32,7 +32,10 @@ std::string g_crash_point;
 
 void arm_at(uint64_t at_ns);
 
+// The pump is a call of its own rather than this callback: the next timer has
+// to be set, and stay set, when the pump traps
 void on_timer() {
+  outbox::crash_at("on_timer");
   g_timer_set = false;
   IC_CallResult<void> sent =
       IC_Call::bounded_wait(CandidTypePrincipal{g_self}, "outbox_pump")
@@ -45,11 +48,12 @@ void on_timer() {
 
 void arm_at(uint64_t at_ns) {
   if (hold::active()) return; // its end arms again
+  const uint64_t now = IC_API::time();
   if (g_timer_set) {
-    if (g_timer_at <= at_ns) return;
+    // One overdue for so long trapped, which dropped it and left the flag
+    if (g_timer_at <= at_ns && now < g_timer_at + g_retry_ns) return;
     IC_API::cancel_timer(g_timer_id);
   }
-  const uint64_t now = IC_API::time();
   g_timer_id = IC_API::set_timer(at_ns > now ? at_ns - now : 0, on_timer);
   g_timer_at = at_ns;
   g_timer_set = true;

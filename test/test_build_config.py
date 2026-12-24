@@ -185,7 +185,6 @@ def test__the_manager_makes_only_these_calls() -> None:
     )
     assert sorted(calls) == [
         ("canister", "upgrade_health"),
-        ("g_self", "work"),
         ("job.canister", "upgrade_finish"),
     ]
     assert len(calls) == len(re.findall(r"\bIC_Call\b", code))

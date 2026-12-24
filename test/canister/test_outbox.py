@@ -25,12 +25,14 @@ from .support import (
     add_mailbox,
     add_member,
     call,
+    deliver,
     entry_line,
     icp,
     mail,
     number,
     purge,
     text,
+    wait_until_drained,
 )
 from .test_mailbox import NO_MAILBOX, NOBODY, USER_A, USER_B, USER_C, principal_of
 
@@ -344,6 +346,22 @@ def test__crash_after_the_call_retries_without_sending_twice() -> None:
     wait_for(message, SENT)
     assert stats()["sends"] == 1
     assert stats()["max_sends_per_key"] == 1
+
+
+def test__a_timer_that_traps_stops_no_other_timer() -> None:
+    crash("on_timer")
+    message = send()
+    time.sleep(3)
+    assert state(message) == QUEUED and stats()["calls"] == 0
+    # Mail comes in by another timer
+    assert "Ok" in deliver("Timely curlew", "<curlew@sender.example>")
+    wait_until_drained()
+    # The trap dropped the outbox's timer: the next mail sets it again
+    crash("")
+    later = send()
+    wait_for(message, SENT)
+    wait_for(later, SENT)
+    assert stats()["sends"] == 2
 
 
 def test__lost_reply_is_retried_without_sending_twice() -> None:

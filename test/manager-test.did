@@ -117,7 +117,7 @@ service : (Settings) -> {
     // The first failure pauses the rest.
     "start_upgrades" : (text, vec principal) -> ();
     "pause" : (text) -> (); // no upgrade starts any more; says why
-    "wake" : () -> (); // looks at once for what is due, and sets the timer again
+    "wake" : () -> (); // looks at once for what is due
     // The database, an SQLite file, from the offset on, up to 1.9 MB. The mark
     // of the first piece goes with the calls for the others, which are refused
     // once the database changed.
@@ -130,8 +130,5 @@ service : (Settings) -> {
     "upgrades" : (Page) -> (vec Upgrade) query;
     "deployments" : () -> (vec Deployment) query;
     "events" : (Page) -> (vec Event) query;
-
     "dev_fail" : (text, text, nat64, nat64) -> (); // see manager/steps.cpp
-    // Called only by the canister itself
-    "work" : () -> ();
 }

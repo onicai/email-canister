@@ -202,7 +202,7 @@ def test__only_approvers_may_use_it(identity: str) -> None:
     for method, argument in APPROVER_CALLS.items():
         for who in (NOBODY, "anonymous"):
             assert APPROVERS_ONLY in ask(method, argument, who), method
-    assert APPROVERS_ONLY in ask("work", "()", NOBODY)
+    assert APPROVERS_ONLY in ask("__icpp_timer", "()", NOBODY)
     # Another canister's call is not inspected: each method checks it itself
     icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
     this = canister_id(identity)
@@ -218,7 +218,8 @@ def test__only_approvers_may_use_it(identity: str) -> None:
 
     for method in APPROVER_CALLS:
         assert APPROVERS_ONLY in forwarded(method), method
-    assert "only this canister" in forwarded("work")
+    # The toolchain's method that runs a timer's callback
+    assert "only the canister itself" in forwarded("__icpp_timer")
     # Everyone reads the rest
     for method in ("status", "releases", "deployments"):
         assert "Failed" not in ask(method, "()", "anonymous")
@@ -229,7 +230,7 @@ def test__every_method_is_listed() -> None:
     did = (ROOT / "manager" / "manager.did").read_text()
     public = {"status", "releases", "proposals", "upgrades", "deployments", "events"}
     assert set(re.findall(r'^    "(\w+)" :', did, re.M)) == (
-        set(APPROVER_CALLS) | public | {"work"}
+        set(APPROVER_CALLS) | public
     )
 
 
