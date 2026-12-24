@@ -416,8 +416,9 @@ function Reader({
               setSeenBy((seen) => [...seen, self])
             }
           } catch (e) {
-            // During a download of the mailbox it stays unread, without an error
-            if (!errorText(e).startsWith('downloading:')) throw e
+            // During a download of the mailbox or an upgrade of the server it
+            // stays unread, without an error
+            if (!/^(downloading|busy):/.test(errorText(e))) throw e
           }
         }
       } catch (e) {

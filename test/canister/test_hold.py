@@ -26,6 +26,7 @@ from .support import (
     add_mailbox,
     call,
     deliver,
+    fake_principal,
     icp,
     mail,
     number,
@@ -178,3 +179,28 @@ def test__an_argument_it_does_not_know_refuses_the_upgrade(identity: str) -> Non
     # The canister goes on as before
     assert held_until() == 0
     assert re.search(OK, deliver("Same grebe", "<grebe@sender.example>"))
+
+
+def test__only_a_repair_needed_since_the_upgrade_is_a_problem(identity: str) -> None:
+    add_mailbox("carol", fake_principal(1))
+    add_mailbox("dave", fake_principal(2))
+    broken = "UPDATE counters SET next_uid = next_uid + 5"
+    call("dev_file_exec", f'("carol", "{broken}")')
+    assert "next_uid" in call("admin_check", '("carol", null)')
+    # The steps the tests add are on the heap: the upgrade brings none
+    assert upgrade(identity, args=held_argument(LONG)) == ""
+    call("dev_schema_step", '("CREATE TABLE held(x)")')
+    wait_until(
+        lambda: number(call("upgrade_health"), "waiting") == 0, "the files' upgrade"
+    )
+    health = call("upgrade_health")
+    assert number(health, "need_repair") == 1 and "problems = vec {}" in health
+    # One whose version is not its registry's is found by the upgrade
+    call("dev_file_exec", '("dave", "PRAGMA user_version = 9999")')
+    call("dev_schema_step", '("CREATE TABLE more(x)")')
+    wait_until(
+        lambda: number(call("upgrade_health"), "waiting") == 0, "the next upgrade"
+    )
+    health = call("upgrade_health")
+    assert number(health, "need_repair") == 2
+    assert "a mailbox: the file has schema version 9999" in health

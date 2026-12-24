@@ -277,12 +277,15 @@ type HttpResponse = record {
 type UpgradeHealth = record {
   version : text; // the release, as version.txt names it
   held_until_ns : opt nat64; // while it refuses mail: until when at most
-  // What is wrong with the registry, with files that could not be brought up to
-  // date, and with up to 32 mailboxes' files, which it opens; empty when fine.
-  // It looks at the registry and opens files only once no file waits.
+  // What is wrong with the registry, with the mailboxes held for repair since
+  // this release started, and with up to 32 mailboxes' files, which it opens;
+  // empty when fine. It checks the registry and opens files only once no file
+  // waits.
   problems : vec text;
   mailboxes : nat64;
-  waiting : nat64; // whose file waits to be brought up to date
+  // Whose file waits to be brought up to date. One that cannot be opened waits
+  // for good: a count that never gets to 0 is a failed upgrade too.
+  waiting : nat64;
   need_repair : nat64; // held for repair, also from before the upgrade
 };
 
@@ -470,6 +473,7 @@ service : () -> {
     "http_request_update" : (HttpUpdateRequest) -> (HttpResponse);
 
     // Test build only
+    "dev_hold" : (nat64) -> (); // seconds
     "dev_pause" : (bool) -> ();
     "dev_set_backlog_cap" : (nat64, nat64) -> ();
     "dev_set_dedupe_window" : (nat64) -> ();

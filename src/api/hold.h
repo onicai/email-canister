@@ -13,7 +13,8 @@
 
 namespace hold {
 
-// From post_upgrade, before the timers start: reads its argument. Traps, which
+// From post_upgrade, once control.db is open and before the timers start: reads
+// its argument. Traps, which
 // refuses the upgrade, when it asks for something this release does not know.
 void begin(IC_API &ic_api);
 

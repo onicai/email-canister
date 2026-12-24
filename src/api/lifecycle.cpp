@@ -21,8 +21,8 @@ void canister_init() {
 
 void canister_post_upgrade() {
   IC_API ic_api(CanisterPostUpgrade{std::string(__func__)}, false);
-  hold::begin(ic_api); // before the pumps start
   db::open();          // refuses a v0.1.x mail.db
+  hold::begin(ic_api); // before the pumps start
   ingest::start(ic_api.get_canister_self().get_text());
   outbox::start(ic_api.get_canister_self().get_text());
   release::start();

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,8 @@ const uint64_t k_max_seconds = 1800;
 const size_t k_max_opened = 32;
 
 uint64_t g_until = 0; // when the hold ends by itself, 0 without one
+// The mailboxes that needed repair before this release started
+std::set<int64_t> g_repair_before;
 
 void end() {
   if (g_until == 0) return;
@@ -39,6 +42,8 @@ bool no_argument(const std::vector<uint8_t> &bytes) {
 namespace hold {
 
 void begin(IC_API &ic_api) {
+  for (const store::Entry &entry : store::list_entries())
+    if (!entry.needs_repair.empty()) g_repair_before.insert(entry.id);
   if (no_argument(ic_api.get_B_in().vec_uint8_t())) return;
   uint64_t seconds = 0;
   CandidTypeRecord in;
@@ -78,8 +83,7 @@ void upgrade_health() {
     ++mailboxes;
     if (!entry.needs_repair.empty()) {
       ++repair;
-      // Only the upgrade's own: another repair was needed before it
-      if (entry.needs_repair.starts_with(store::k_upgrade_failed))
+      if (!g_repair_before.contains(entry.id))
         problems.push_back("a mailbox: " + entry.needs_repair);
     } else if (entry.schema < db::mailbox_version()) {
       ++waiting;
@@ -110,6 +114,18 @@ void upgrade_health() {
   r.append("need_repair", CandidTypeNat64{repair});
   ic_api.to_wire(r);
 }
+
+#ifdef EMAIL_CANISTER_TEST_HOOKS
+// Holds the deployment for so many seconds, as an upgrade can
+void dev_hold() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_controller(ic_api);
+  uint64_t seconds = 0;
+  ic_api.from_wire(CandidTypeNat64{&seconds});
+  g_until = IC_API::time() + seconds * 1'000'000'000;
+  ic_api.to_wire();
+}
+#endif
 
 // Ends the hold: mail comes in again. Without one, it does nothing.
 void upgrade_finish() {

@@ -631,6 +631,33 @@ test('a message marked unread while it loads stays unread', async ({
   await context.close()
 })
 
+test('a message opened while an upgrade is checked stays unread, without an error', async ({
+  browser,
+}) => {
+  deliver({ subject: 'Held jacana', body: '<p>A jacana.</p>' })
+  await waitDrained()
+  const { context, page } = await signedIn(browser, USER_A)
+  await search(page, 'Held jacana')
+  await expect(messageRow(page, 'Held jacana')).toHaveCount(1)
+  const marks = watch(page, 'mail_set_flags')
+  backend('dev_hold', '(600 : nat64)')
+  try {
+    await messageRow(page, 'Held jacana').click()
+    await expect(page.getByTestId('subject')).toHaveText('Held jacana')
+    // Refused as busy, and asked again three times
+    await expect.poll(() => marks.length, { timeout: 30_000 }).toBe(4)
+    // A moment more, for an error to show
+    await page.waitForTimeout(3_000)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(
+      page.locator('button.message.unread', { hasText: 'Held jacana' })
+    ).toHaveCount(1)
+  } finally {
+    backend('upgrade_finish')
+  }
+  await context.close()
+})
+
 test('an unblock made while the list reloads stays', async ({ browser }) => {
   deliver({
     subject: 'Rash wren',
