@@ -131,11 +131,15 @@ def test__the_manager_makes_only_these_calls() -> None:
     # Whoever controls a deployment could also read, erase or replace it. The
     # manager's limit is that it has no such call: a new one goes in here too,
     # and in docs/manager.md
+    config = tomllib.loads((ROOT / "icpp-manager.toml").read_text())
+    paths = [p for path in config["build-wasm"]["cpp_paths"] for p in ROOT.glob(path)]
+    paths += [p.with_suffix(".h") for p in paths] + list(ROOT.glob("manager/*.h"))
     sources = [
         p.read_text()
-        for p in (ROOT / "manager").glob("*.cpp")
-        if not p.name.startswith("._")  # macOS
+        for p in set(paths)
+        if p.exists() and not p.name.startswith("._")  # macOS
     ]
+    assert len(sources) > 8
     code = "\n".join(re.sub(r"//[^\n]*", "", text) for text in sources)
     assert set(re.findall(r"IC_Management::(\w+)", code)) == set()
     calls = re.findall(r"IC_Call::\w+\(([^;]*?)\)\s*\.", code)

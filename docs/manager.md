@@ -27,8 +27,8 @@ The settings name the approvers, how many of them each kind of action needs, and
 - The wait starts with the last approval needed. Only the present approvers count: when one leaves and too few are left, the wait starts again with the next approval.
 - One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Cancelling an approved release withdraws it.
 - A proposal without enough approvals expires. When the settings change, every other proposal for settings ends, as it would undo the change.
-- An urgent release and the settings need at least the approvals of a release, so that neither is a way around it.
-- A pause stops upgrades from starting. It does not stop proposals.
+- An urgent release needs at least the approvals of a release. New settings need at least those of every other action, and wait at least as long as a release, so that they are no way around either.
+- A pause stops upgrades from starting. It does not stop proposals. Going on ends every other proposal to go on, so that none of them can end a later pause.
 
 ## A release
 

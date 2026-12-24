@@ -77,10 +77,14 @@ void require_valid(const rules::Settings &s, const std::string &self) {
     require(level.wait_seconds <= k_max_wait_seconds,
             "an action waits at most 30 days");
   }
-  require(s.urgent.approvals >= s.release.approvals &&
-              s.settings.approvals >= s.release.approvals,
-          "an urgent release and new settings need at least the approvals of a "
-          "release");
+  require(s.urgent.approvals >= s.release.approvals,
+          "an urgent release needs at least the approvals of a release");
+  // Or new settings would be a way around the other numbers and waits
+  for (const rules::Level &level : {s.routine, s.release, s.urgent})
+    require(s.settings.approvals >= level.approvals,
+            "new settings need at least the approvals of every other action");
+  require(s.settings.wait_seconds >= s.release.wait_seconds,
+          "new settings wait at least as long as a release");
   require(s.expire_seconds >= 60 && s.expire_seconds <= 2 * k_max_wait_seconds,
           "a proposal expires after a minute to 60 days");
 }
@@ -164,6 +168,10 @@ void carry_out(int64_t id) {
     run("INSERT OR IGNORE INTO deployments VALUES(?, ?)", row.text(1), now());
   } else if (kind == "resume") {
     set_state("paused", "");
+    // The others are for this pause too, not for the next one
+    run("UPDATE proposals SET state = 'void', ended_ns = ? "
+        "WHERE state = 'open' AND kind = 'resume' AND id <> ?",
+        now(), id);
   } else if (kind == "release" || kind == "urgent") {
     run("UPDATE releases SET approved_ns = ? WHERE proposal = ?", now(), id);
   } else if (kind == "settings") {

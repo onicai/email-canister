@@ -76,7 +76,7 @@ def settings(approvers: List[str], **changed: Any) -> str:
         "routine": level(2, 0),
         "release": level(2, 12),
         "urgent": level(3, 3),
-        "settings": level(3, 3),
+        "settings": level(3, 12),
         "expire_seconds": "3600 : nat64",
         **changed,
     }
@@ -329,10 +329,21 @@ def test__pausing_takes_one_and_going_on_two() -> None:
     assert 'paused = opt "a bad release"' in ask("status")
     assert "paused already" in ask("pause", '("again")', USER_B)
     wanted = propose("resume")
+    other = propose("resume")
+    approve(other, USER_A)
     approve(wanted, USER_A)
     assert "paused = opt" in ask("status")
     approve(wanted, USER_B)
     assert "paused = null" in ask("status") and state(wanted) == "done"
+    # An approval from before does not count for the next pause
+    assert ask("pause", '("another bad release")', USER_A) == "()"
+    told = text(proposal(other), "hash")
+    assert "the proposal is void" in ask(
+        "approve", f'({other} : nat64, "{told}")', USER_B
+    )
+    assert "another bad release" in ask("status")
+    approve(propose("resume"), USER_A, USER_B)
+    assert "paused = null" in ask("status")
 
 
 def test__adding_a_deployment_takes_two(identity: str) -> None:
@@ -351,10 +362,7 @@ def test__adding_a_deployment_takes_two(identity: str) -> None:
 
 def test__new_settings_replace_the_approvers(four: Dict[str, str]) -> None:
     lost, others = four[USER_C], [p for who, p in four.items() if who != USER_C]
-    # Approvals that count until their approver leaves
     pending = release()
-    approve(pending, USER_B, USER_C)
-    assert "due_ns = opt" in proposal(pending)
     upload(WASM + b"\1", USER_C)
 
     removal = propose(f"settings = {settings(others, release=level(2, 1))}")
@@ -363,11 +371,13 @@ def test__new_settings_replace_the_approvers(four: Dict[str, str]) -> None:
         "cancel", f"({removal} : nat64)", USER_C
     )
     approve(removal, USER_A, USER_B)
-    time.sleep(4)
-    ask("wake", "()", USER_A)
-    assert state(removal) == "open", "two approvals changed the settings"
+    assert "due_ns = null" in proposal(removal), "two approvals change the settings"
     # The one to be removed can approve what others proposed, but not stop it
     approve(removal, USER_C)
+    # Approvals that count until their approver leaves, which is before the
+    # release's wait is over
+    approve(pending, USER_B, USER_C)
+    assert "due_ns = opt" in proposal(pending)
     wait_for(removal)
 
     assert lost not in ask("status")
@@ -391,11 +401,12 @@ def test__settings_that_would_lock_everyone_out_are_refused(
         settings([]): "1 to 20 approvers",
         settings(everyone + everyone[:1]): "is named twice",
         settings(everyone + ["2vxsx-fae"]): "cannot be an approver",
-        settings(everyone, settings=level(5, 1)): "up to every approver",
+        settings(everyone, settings=level(5, 12)): "up to every approver",
         settings(everyone, routine=level(0, 1)): "an action needs 1 approval",
         settings(everyone, settings=level(3, 31 * 86_400)): "at most 30 days",
         settings(everyone, urgent=level(1, 1)): "at least the approvals of a release",
-        settings(everyone, settings=level(1, 1)): "at least the approvals of a release",
+        settings(everyone, settings=level(2, 12)): "approvals of every other action",
+        settings(everyone, settings=level(3, 11)): "as long as a release",
         settings(everyone, expire_seconds="0 : nat64"): "expires after a minute",
     }
     for argument, why in wrong.items():
