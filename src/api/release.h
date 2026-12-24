@@ -11,11 +11,12 @@
 namespace release {
 
 // Asks a little after now, then daily. Timers do not survive an upgrade: call
-// from init and post_upgrade
+// from init and post_upgrade. A managed deployment never asks.
 void start();
 
 // Its version, such as 1.3.0, or nullopt until GitHub has answered. A check
-// that fails keeps what the last one found.
+// that fails keeps what the last one found. Nullopt in a managed deployment,
+// whose admins install no release.
 std::optional<std::string> latest();
 
 } // namespace release

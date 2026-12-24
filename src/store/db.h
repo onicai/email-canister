@@ -23,6 +23,10 @@ void open();
 // names the connection it runs on.
 sqlite3 *control();
 
+// A setting of the deployment, by its key; "" when it was never set
+std::string setting(const std::string &key);
+bool set_setting(const std::string &key, const std::string &value);
+
 // The mailbox files, at m/<id / 100>/<id>/mail.db, named only by the
 // mailbox's id. Up to 32 stay open between calls; opening another closes the
 // one used least recently, so a call works on one mailbox at a time.

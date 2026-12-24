@@ -1,0 +1,125 @@
+#include "setup.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "allowlist.h"
+#include "api.h"
+#include "db.h"
+#include "mail_store.h"
+#include "outbox_store.h"
+#include "owner.h"
+
+namespace {
+
+const int64_t k_claim_ns = 7LL * 24 * 3600 * 1'000'000'000;
+
+// A call without an argument sends no bytes, or an empty Candid message
+bool no_argument(IC_API &ic_api) {
+  const std::vector<uint8_t> &bytes = ic_api.get_B_in().vec_uint8_t();
+  return bytes.empty() ||
+         bytes == std::vector<uint8_t>{'D', 'I', 'D', 'L', 0, 0};
+}
+
+// Two or more labels of lower-case letters, digits and inner hyphens, as DNS
+// has them: a domain with other letters comes in its xn-- form
+bool valid_domain(const std::string &domain) {
+  const size_t k_max_domain = 253;
+  const size_t k_max_label = 63;
+  if (domain.size() > k_max_domain) return false;
+  size_t labels = 0;
+  size_t begin = 0;
+  while (begin <= domain.size()) {
+    const size_t end = std::min(domain.find('.', begin), domain.size());
+    const std::string label = domain.substr(begin, end - begin);
+    if (label.empty() || label.size() > k_max_label || label.front() == '-' ||
+        label.back() == '-' ||
+        label.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") !=
+            std::string::npos)
+      return false;
+    ++labels;
+    begin = end + 1;
+  }
+  return labels >= 2;
+}
+
+std::string hex(const std::vector<uint8_t> &bytes) {
+  const char *const digits = "0123456789abcdef";
+  std::string text;
+  for (const uint8_t byte : bytes) {
+    text += digits[byte >> 4];
+    text += digits[byte & 15];
+  }
+  return text;
+}
+
+// What both arguments can set; what is null stays as it is
+void store_settings(const std::optional<bool> &managed,
+                    const std::optional<std::string> &bridge) {
+  if ((managed && !db::set_setting("managed", *managed ? "1" : "")) ||
+      (bridge && !store::set_bridge(*bridge)))
+    IC_API::trap("could not store the settings");
+}
+
+} // namespace
+
+namespace setup {
+
+void install(IC_API &ic_api) {
+  if (no_argument(ic_api)) return;
+  std::string domain;
+  std::vector<uint8_t> claim_hash;
+  std::optional<bool> managed;
+  std::optional<std::string> bridge;
+  CandidTypeRecord in;
+  in.append("domain", CandidTypeText{&domain});
+  in.append("claim_hash", CandidTypeVecNat8{&claim_hash});
+  in.append("managed", CandidTypeOptBool{&managed});
+  in.append("bridge", CandidTypeOptPrincipal{&bridge});
+  ic_api.from_wire(in);
+  domain = lower(domain);
+  if (!valid_domain(domain)) IC_API::trap("not a domain");
+  if (claim_hash.size() != 32)
+    IC_API::trap("claim_hash is the SHA-256 of the link's code, 32 bytes");
+  store_settings(managed, bridge);
+  if (!store::set_domain(domain) ||
+      !store::set_claim(hex(claim_hash),
+                        static_cast<int64_t>(IC_API::time()) + k_claim_ns))
+    IC_API::trap("could not store the settings");
+}
+
+uint64_t upgrade(IC_API &ic_api) {
+  if (no_argument(ic_api)) return 0;
+  uint64_t hold_seconds = 0;
+  std::optional<bool> managed;
+  std::optional<std::string> bridge;
+  CandidTypeRecord in;
+  in.append("hold_seconds", CandidTypeNat64{&hold_seconds});
+  in.append("managed", CandidTypeOptBool{&managed});
+  in.append("bridge", CandidTypeOptPrincipal{&bridge});
+  ic_api.from_wire(in);
+  store_settings(managed, bridge);
+  return hold_seconds;
+}
+
+bool managed() { return !db::setting("managed").empty(); }
+
+} // namespace setup
+
+// Makes the caller an admin for the code of the one-time link. Anyone who is
+// signed in may call it: only the customer has the code.
+void claim_admin() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  std::string code;
+  ic_api.from_wire(CandidTypeText{&code});
+  const int64_t now_ns = static_cast<int64_t>(IC_API::time());
+  if (!store::claim_open(code, now_ns)) IC_API::trap(store::k_claim_refused);
+  hold::refuse();
+  const std::string refused =
+      store::claim_admin(ic_api.get_caller().get_text(), code, now_ns);
+  if (!refused.empty()) IC_API::trap(refused);
+  ic_api.to_wire();
+}

@@ -544,6 +544,16 @@ void open() {
 
 sqlite3 *control() { return g_control; }
 
+std::string setting(const std::string &key) {
+  Stmt select(g_control, "SELECT value FROM settings WHERE key = ?");
+  return select && select.text(1, key).row() ? select.column_text(0) : "";
+}
+
+bool set_setting(const std::string &key, const std::string &value) {
+  Stmt upsert(g_control, "INSERT OR REPLACE INTO settings VALUES(?, ?)");
+  return upsert && upsert.text(1, key).text(2, value).done();
+}
+
 sqlite3 *create_mailbox(int64_t id) {
   if (exists(file_of(id))) IC_API::trap("the mailbox already has a file");
   make_dir(bucket_of(id));

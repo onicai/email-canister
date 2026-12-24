@@ -94,6 +94,19 @@ bool has_admin_role(const std::string &principal);
 std::string add_admin(const std::string &principal);
 std::string remove_admin(const std::string &principal);
 
+// What the user of a link that does not work is told
+inline const char *const k_claim_refused =
+    "this link does not work: it was used, is older than 7 days, or is wrong";
+// The one-time link that makes its first user the admin of a new deployment:
+// the SHA-256, in hex, of the link's code, which works until `until_ns`
+bool set_claim(const std::string &code_hash, int64_t until_ns);
+// Whether the link with this code still works
+bool claim_open(const std::string &code, int64_t now_ns);
+// Gives `principal` the admin role for the code, and ends the link. Returns
+// why it was refused, which changes nothing, or an empty string.
+std::string claim_admin(const std::string &principal, const std::string &code,
+                        int64_t now_ns);
+
 struct Person {
   std::string principal;
   std::optional<std::string> name;

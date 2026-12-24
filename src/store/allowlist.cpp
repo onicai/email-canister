@@ -9,6 +9,7 @@
 #include "ic_api.h"
 #include "mail_store.h"
 #include "meeting_store.h"
+#include "sha256.h"
 #include "swipe_store.h"
 #include "theme_store.h"
 
@@ -268,6 +269,33 @@ std::string remove_admin(const std::string &principal) {
   if (!remove || !remove.text(1, principal).done())
     return "could not remove the admin";
   return db::changes(db::control()) == 1 ? "" : "does not have the admin role";
+}
+
+bool set_claim(const std::string &code_hash, int64_t until_ns) {
+  return db::set_setting("claim_hash", code_hash) &&
+         db::set_setting("claim_until_ns", std::to_string(until_ns));
+}
+
+bool claim_open(const std::string &code, int64_t now_ns) {
+  const std::string hash = db::setting("claim_hash");
+  const std::string until = db::setting("claim_until_ns");
+  return !hash.empty() && !until.empty() && now_ns < std::stoll(until) &&
+         hash == sha256_hex(reinterpret_cast<const uint8_t *>(code.data()),
+                            code.size());
+}
+
+std::string claim_admin(const std::string &principal, const std::string &code,
+                        int64_t now_ns) {
+  if (!claim_open(code, now_ns)) return k_claim_refused;
+  db::Transaction claim(db::control());
+  if (!claim) return "could not use the link";
+  // A controller may have given them the role meanwhile
+  if (!has_admin_role(principal)) {
+    const std::string refused = add_admin(principal);
+    if (!refused.empty()) return refused;
+  }
+  if (!set_claim("", 0) || !claim.commit()) return "could not use the link";
+  return "";
 }
 
 std::optional<std::vector<Person>> people(const std::string &caller) {

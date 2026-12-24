@@ -9,14 +9,16 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include "ic_api.h"
 
 namespace hold {
 
 // From post_upgrade, once control.db is open and before the timers start:
-// reads its argument. Traps, which refuses the upgrade, when it asks for
-// something this release does not know.
-void begin(IC_API &ic_api);
+// holds the deployment for so many seconds, 0 for not at all. Traps, which
+// refuses the upgrade, when they are too many.
+void begin(uint64_t seconds);
 
 bool active();
 

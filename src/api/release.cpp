@@ -8,6 +8,7 @@
 #include "ic_api.h"
 #include "ic_async.h"
 #include "owner.h"
+#include "setup.h"
 
 namespace {
 
@@ -87,13 +88,14 @@ namespace release {
 void start() {
   // The test build asks only when a test does
 #ifndef EMAIL_CANISTER_TEST_HOOKS
+  if (setup::managed()) return;
   IC_API::set_timer(k_first_ns, [] { check(); });
   IC_API::set_timer_recurring(k_every_ns, [] { check(); });
 #endif
 }
 
 std::optional<std::string> latest() {
-  if (g_latest.empty()) return std::nullopt;
+  if (g_latest.empty() || setup::managed()) return std::nullopt;
   return g_latest;
 }
 
