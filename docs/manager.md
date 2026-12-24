@@ -22,7 +22,7 @@ The settings name the approvers, how many of them each kind of action needs, and
 | Change the settings, the approvers included              | `settings`   |
 | Upload a wasm, propose, cancel, pause, download a backup | one approver |
 
-- A proposal says in full what it does, and has a hash. An approval names both the proposal and its hash, so that nobody approves something else than they read.
+- A proposal says in full what it does, and has a hash. An approval names both the proposal and its hash, so that nobody approves something else than they read. Work the hash out yourself from the text you read, as one node answers a query: `printf '%s\n%s\n%s' <the manager's id> <the proposal's id> '<the text>' | shasum -a 256`.
 - Proposing counts for no approval. The proposer approves like everyone else.
 - The wait starts with the last approval needed. An approver who is taken off takes their approvals of open proposals with them. When the settings change, the wait of every open proposal starts again, and so does the time after which it expires.
 - One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Cancelling an approved release withdraws it.

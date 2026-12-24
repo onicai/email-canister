@@ -132,6 +132,7 @@ def test__the_manager_makes_only_these_calls() -> None:
     # manager's limit is that it has no such call: a new one goes in here too,
     # and in docs/manager.md
     config = tomllib.loads((ROOT / "icpp-manager.toml").read_text())
+    assert config["build-wasm"]["c_paths"] == []
     paths = [p for path in config["build-wasm"]["cpp_paths"] for p in ROOT.glob(path)]
     paths += [p.with_suffix(".h") for p in paths] + list(ROOT.glob("manager/*.h"))
     sources = [
@@ -141,7 +142,8 @@ def test__the_manager_makes_only_these_calls() -> None:
     ]
     assert len(sources) > 8
     code = "\n".join(re.sub(r"//[^\n]*", "", text) for text in sources)
-    assert set(re.findall(r"IC_Management::(\w+)", code)) == set()
+    # No other way to write it either, such as an alias
+    assert "IC_Management" not in code
     calls = re.findall(r"IC_Call::\w+\(([^;]*?)\)\s*\.", code)
     assert calls == ['CandidTypePrincipal{g_self}, "work"']
     assert len(calls) == len(re.findall(r"\bIC_Call\b", code))

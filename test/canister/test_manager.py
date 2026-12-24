@@ -252,9 +252,12 @@ def test__a_release_takes_two_approvals_and_the_wait(identity: str) -> None:
     assert number(ask("releases"), "size") == len(WASM)
 
 
-def test__an_approval_names_the_proposals_hash() -> None:
+def test__an_approval_names_the_proposals_hash(identity: str) -> None:
     first, second = release(), release("1.4.0", data=WASM + b"\0")
     told = text(proposal(second), "hash")
+    # An approver can work it out from what they read
+    lines = [canister_id(identity), str(second), text(proposal(second), "text")]
+    assert told == hashlib.sha256("\n".join(lines).encode()).hexdigest()
     assert "another hash" in ask("approve", f'({first} : nat64, "{told}")', USER_B)
     assert "approvals = vec {}" in proposal(first)
     assert "no such proposal" in ask("approve", '(99 : nat64, "x")', USER_B)

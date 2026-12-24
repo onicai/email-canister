@@ -27,10 +27,12 @@ type Action = variant {
 type Proposal = record {
   id : nat64;
   text : text; // what it does, in full
-  hash : text; // of this manager, the id and the text: an approval names it
+  // The sha256 of three lines: this manager's id, the proposal's and the text,
+  // without a newline at the end. An approval names it.
+  hash : text;
   proposed_by : principal;
   created_ns : nat64;
-  approvals : vec principal; // of the present approvers
+  approvals : vec principal;
   needed : nat64;
   due_ns : opt nat64; // when it takes effect, once it has the approvals
   // open, done, cancelled, expired, or void: settings proposed before other
