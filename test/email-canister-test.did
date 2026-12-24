@@ -213,7 +213,7 @@ type OutboxMessage = record {
 type ExportInfo = record { size : nat64; started_ns : nat64; until_ns : nat64 };
 type ExportChunkRequest = record { offset : nat64; length : nat64 };
 type ExportChunk = record { data : blob; size : nat64; started_ns : nat64 };
-type Settings = record { domain : text; bridge : opt principal };
+type Settings = record { domain : text; bridge : opt principal; managed : bool };
 
 // A calendar event: one VEVENT block (RFC 5545) with lines ending in CRLF,
 // whose UID line is the uid, and the span it covers in UTC seconds, with a
@@ -291,8 +291,22 @@ type UpgradeHealth = record {
 };
 
 service : () -> {
+    // An installation without an argument starts empty, and a controller sets
+    // it up. With the argument
+    //   (record { domain : text; claim_hash : blob; managed : opt bool;
+    //             bridge : opt principal })
+    // it has these settings from the start. claim_hash is the SHA-256 of a
+    // random code: whoever is signed in and calls claim_admin with that code
+    // first, within 7 days, is given the admin role. managed: others install
+    // its releases, so it does not look for newer ones.
+    "claim_admin" : (text) -> ();
+
     // For whoever upgrades the canister, a controller. An upgrade with the
-    // argument (record { hold_seconds : nat64 }), at most 1800, holds the
+    // argument
+    //   (record { hold_seconds : nat64; managed : opt bool;
+    //             bridge : opt principal })
+    // stores managed and bridge unless they are null or left out, and with
+    // hold_seconds above 0, at most 1800, holds the
     // deployment: it answers mail with 451 and every change with "busy:", and
     // sends nothing, so that a snapshot from before the upgrade can still be
     // restored. It only brings the mailboxes' files up to date. The hold ends

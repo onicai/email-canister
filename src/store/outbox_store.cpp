@@ -151,16 +151,10 @@ Removed remove_message(const store::Mailbox &box, int64_t id, int64_t &bytes) {
 
 namespace store {
 
-std::string bridge() {
-  db::Stmt select(db::control(),
-                  "SELECT value FROM settings WHERE key = 'bridge'");
-  return select && select.row() ? select.column_text(0) : "";
-}
+std::string bridge() { return db::setting("bridge"); }
 
 bool set_bridge(const std::string &principal) {
-  db::Stmt upsert(db::control(),
-                  "INSERT OR REPLACE INTO settings VALUES('bridge', ?)");
-  return upsert && upsert.text(1, principal).done();
+  return db::set_setting("bridge", principal);
 }
 
 size_t outbox_encoded_size(const NewOutbox &m) {

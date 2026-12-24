@@ -34,25 +34,14 @@ void end() {
   outbox::arm();
 }
 
-// An upgrade without an argument sends no bytes, or an empty Candid message
-bool no_argument(const std::vector<uint8_t> &bytes) {
-  return bytes.empty() ||
-         bytes == std::vector<uint8_t>{'D', 'I', 'D', 'L', 0, 0};
-}
-
 } // namespace
 
 namespace hold {
 
-void begin(IC_API &ic_api) {
+void begin(uint64_t seconds) {
   g_free_since = IC_API::time();
   for (const store::Entry &entry : store::list_entries())
     if (!entry.needs_repair.empty()) g_repair_before.insert(entry.id);
-  if (no_argument(ic_api.get_B_in().vec_uint8_t())) return;
-  uint64_t seconds = 0;
-  CandidTypeRecord in;
-  in.append("hold_seconds", CandidTypeNat64{&seconds});
-  ic_api.from_wire(in);
   if (seconds > k_max_seconds)
     IC_API::trap("a hold lasts at most " + std::to_string(k_max_seconds) +
                  " seconds");

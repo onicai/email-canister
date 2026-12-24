@@ -20,6 +20,7 @@
 #include "outbox_store.h"
 #include "owner.h"
 #include "queue_store.h"
+#include "setup.h"
 
 namespace {
 
@@ -68,6 +69,7 @@ void admin_settings() {
   r.append("bridge", CandidTypeOptPrincipal{
                          bridge.empty() ? std::nullopt
                                         : std::optional<std::string>{bridge}});
+  r.append("managed", CandidTypeBool{setup::managed()});
   ic_api.to_wire(r);
 }
 

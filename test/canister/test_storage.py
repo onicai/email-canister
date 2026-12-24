@@ -272,16 +272,22 @@ def test__a_failing_move_is_quarantined_and_can_be_retried() -> None:
     assert len(search("quokka")) == 1
 
 
-def upgrade(identity: str, accept_breaking: bool = True, args: str = "") -> str:
+def upgrade(
+    identity: str,
+    accept_breaking: bool = True,
+    args: str = "",
+    args_format: str = "hex",
+) -> str:
     """Returns the error of a failed upgrade, or an empty string. Without
     accept_breaking, icp refuses a Candid interface that breaks a caller of the
     installed one, and an upgrade for which it skipped that check is an error.
-    args are the bytes of the upgrade's argument, in hex."""
+    args is the upgrade's argument, its bytes in hex or, with
+    args_format candid, as text."""
     icp("canister", "stop", CANISTER_NAME, identity=identity)
     # icp says only in its debug output that it skipped the check
     check = ["--yes"] if accept_breaking else ["--debug"]
     if args:
-        check += ["--args", args, "--args-format", "hex"]
+        check += ["--args", args, "--args-format", args_format]
     done = run_icp(
         "deploy", CANISTER_NAME, "--mode", "upgrade", *check, identity=identity
     )

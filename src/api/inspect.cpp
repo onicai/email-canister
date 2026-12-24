@@ -3,7 +3,8 @@
 // another canister, so it stands in for no check: every method keeps its own.
 // It refuses the callers that the method refuses, with the message most of
 // them give. Anyone may fetch a calendar feed, so that call is refused for
-// what it asks: a feed that does not exist, or with too large an argument.
+// what it asks: a feed that does not exist, or with too large an argument. So
+// is the use of a new deployment's one-time link, by anyone who has its code.
 //
 // A query method can be sent as an update call too, so those have a rule here
 // as well, though no client needs to.
@@ -24,11 +25,14 @@
 
 namespace {
 
-// The one method that anyone may call: HTTP gateways fetch the calendar feeds
-// anonymously
+// One of the two methods that anyone may call: HTTP gateways fetch the
+// calendar feeds anonymously
 constexpr std::string_view k_feed = "http_request_update";
 // Past the headers of any calendar app's request
 const size_t k_max_feed_bytes = 16 * 1024;
+// The other: whoever has the code of the one-time link, a short text
+constexpr std::string_view k_claim = "claim_admin";
+const size_t k_max_claim_bytes = 256;
 
 // The canister's own calls to itself, which are never inspected
 constexpr std::array<std::string_view, 7> k_internal = {
@@ -43,6 +47,8 @@ std::string refusal(IC_API &ic_api, CandidTypePrincipal principal,
   if (ic_api.is_controller(principal)) return "";
   if (method == k_feed)
     return bytes <= k_max_feed_bytes ? "" : "the request is too large";
+  if (method == k_claim)
+    return bytes <= k_max_claim_bytes ? "" : "the request is too large";
   if (std::find(k_internal.begin(), k_internal.end(), method) !=
       k_internal.end())
     return "only this canister can call this method";
@@ -78,6 +84,12 @@ void canister_inspect_message() {
     IC_HttpUpdateRequest request;
     ic_api.from_wire(request);
     if (!is_feed(request.url)) refused = "no such calendar feed";
+  }
+  if (refused.empty() && method == k_claim) {
+    std::string code;
+    ic_api.from_wire(CandidTypeText{&code});
+    if (!store::claim_open(code, static_cast<int64_t>(IC_API::time())))
+      refused = store::k_claim_refused;
   }
   // A trap tells the caller why, which a call left unaccepted does not
   if (!refused.empty()) IC_API::trap(refused);
