@@ -260,8 +260,9 @@ bool before_stop(const Job &job) {
   return job.step == "look" || job.step == "reserve" || job.step == "send";
 }
 
-// Why this deployment is not upgraded now, and how its job then ends: done,
-// cancelled or failed. An empty `how` when it can be upgraded.
+// Why this deployment is not upgraded now, and how its job then ends:
+// cancelled or failed. Or "check" when it runs the release already, and an
+// empty `how` when it can be upgraded.
 struct Unfit {
   std::string how;
   std::string why;
@@ -273,13 +274,13 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
   if (status.status != IC_API::CanisterStatus::Running)
     return {"failed", "it is not running"};
   const std::string present = runs(status);
-  if (present == job.sha256) return {"done", "it runs this release already"};
+  if (present == job.sha256) return {"check", ""};
   Query known("SELECT version FROM known WHERE sha256 = ?", present);
   if (!known.next())
     return {"failed", "it runs a wasm that is no approved release: " + present};
   // A release with the same number can take the place of a withdrawn one
   if (uploads::order_of(known.text(0)) > uploads::order_of(job.version))
-    return {"done", "it runs " + known.text(0) + ", which is newer"};
+    return {"cancelled", "it runs " + known.text(0) + ", which is newer"};
   if (status.settings.snapshot_visibility.kind !=
       IC_Visibility::Kind::Controllers)
     return {"failed", "others than its controllers can read its snapshots, and "
@@ -446,14 +447,11 @@ IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
     rollout::leave(job.canister, "it has no program");
     co_return true;
   }
-  if (const Unfit found = unfit(job, status); !found.how.empty()) {
-    // An earlier try may have failed after the install: it only counts once
-    // the deployment says that it is well
-    if (runs(status) == job.sha256 && found.how == "done" &&
-        rollout::tried(job)) {
-      jobs::go(job, "watch");
-      co_return true;
-    }
+  // Whoever installed it, and when: it only counts once it says that it is well
+  if (const Unfit found = unfit(job, status); found.how == "check") {
+    jobs::go(job, "watch");
+    co_return true;
+  } else if (!found.how.empty()) {
     job.note = found.why;
     jobs::end(job, found.how);
     co_return true;
@@ -697,6 +695,7 @@ IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   const std::vector<IC_Blob> pieces = piece_hashes(job.proposal);
+  rollout::changes(job.canister);
   asking(job, status);
   auto installed = co_await made(
       job.step, IC_Management::install_chunked_code(
@@ -861,6 +860,7 @@ IC_Task<bool> load(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::go(job, "reopen");
     co_return true;
   }
+  rollout::changes(job.canister);
   asking(job, status);
   if (runs(status) == job.old_sha256) {
     job.asked_at = std::numeric_limits<int64_t>::max();
@@ -899,6 +899,7 @@ IC_Task<bool> finish(Job job, uint64_t run) {
 }
 
 IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
+  bool silent = false;
   if (job.tries < k_max_tries) {
     std::optional<Health> health = co_await ask_health(job, run);
     if (gone(run)) co_return false;
@@ -911,8 +912,9 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::save(job);
   } else {
     job.note = plain("it gives no answer: " + job.note);
+    silent = true;
   }
-  if (job.note.empty() && !runs(status).empty() && runs(status) != job.sha256)
+  if (job.note.empty() && runs(status) != job.sha256)
     job.note = "it runs another wasm by now";
   // The store costs the deployment cycles; what is left in it does no harm
   auto cleared = co_await made(
@@ -920,7 +922,12 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
       IC_Management::clear_chunk_store(CandidTypePrincipal{job.canister}));
   if (gone(run)) co_return false;
   (void)cleared;
-  jobs::end(job, job.note.empty() ? "done" : "failed");
+  const bool well = job.note.empty();
+  rollout::checked(job, well);
+  // One that ran the release before the manager came, and that is too old for
+  // the check, says nothing about the others: it does not pass, nor pause them
+  const bool untouched = job.old_sha256.empty();
+  jobs::end(job, well ? "done" : silent && untouched ? "cancelled" : "failed");
   co_return true;
 }
 

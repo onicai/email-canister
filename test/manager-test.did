@@ -73,6 +73,9 @@ type Deployment = record {
   // Its own freezing threshold, while it is lowered to 30 days: from an upgrade
   // until the snapshot is deleted
   lowered_from_seconds : opt nat64;
+  // The sha256 of the wasm that passed its check here, and that nothing was
+  // installed or restored over since: only this counts when a group is done
+  passed : opt text;
 };
 
 // One canister at a time, one step after the other: queued, look, reserve,

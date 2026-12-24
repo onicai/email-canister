@@ -277,12 +277,15 @@ jobs:
             tests: test/canister/test_manager_restores.py
           - part: the manager's rollout
             tests: test/canister/test_manager_rollout.py
+          - part: what the manager lets pass
+            tests: test/canister/test_manager_passed.py
           - part: the other modules
             tests: >-
               test/canister --ignore=test/canister/test_outbox.py
               --ignore=test/canister/test_check.py --ignore=test/canister/test_export.py
               --ignore=test/canister/test_manager.py --ignore=test/canister/test_manager_upgrades.py
               --ignore=test/canister/test_manager_restores.py --ignore=test/canister/test_manager_rollout.py
+              --ignore=test/canister/test_manager_passed.py
     name: replica tests (${{ matrix.part }})
     env:
       # A dispatch that names its tests runs them in the last part alone: a

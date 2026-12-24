@@ -114,13 +114,17 @@ CandidType release_value(const std::string &version, const std::string &sha256,
 }
 
 CandidType deployment_value(const std::string &canister, int64_t added_ns,
-                            int64_t group, int64_t ended_ns, int64_t reserve) {
+                            int64_t group, int64_t ended_ns, int64_t reserve,
+                            const std::string &passed) {
   CandidTypeRecord r;
   r.append("canister", CandidTypePrincipal{canister});
   r.append("added_ns", nat64(added_ns));
   r.append("group", nat64(group));
   r.append("ended_ns", opt_time(ended_ns));
   r.append("lowered_from_seconds", opt_time(reserve));
+  std::optional<std::string> sha256;
+  if (!passed.empty()) sha256 = passed;
+  r.append("passed", CandidTypeOptText{sha256});
   return r;
 }
 
@@ -244,14 +248,15 @@ void deployments() {
   ic_api.from_wire();
   std::vector<CandidType> values;
   const rules::Settings settings = rules::present();
-  Query row("SELECT canister, added_ns, ended_ns, reserve FROM deployments "
-            "ORDER BY added_ns, canister");
+  Query row(
+      "SELECT canister, added_ns, ended_ns, reserve, passed FROM deployments "
+      "ORDER BY added_ns, canister");
   while (row.next())
-    values.push_back(deployment_value(row.text(0), row.integer(1),
-                                      rollout::group_of(settings, row.text(0)),
-                                      row.integer(2), row.integer(3)));
+    values.push_back(deployment_value(
+        row.text(0), row.integer(1), rollout::group_of(settings, row.text(0)),
+        row.integer(2), row.integer(3), row.text(4)));
   ic_api.to_wire(
-      CandidTypeVecOf(deployment_value("aaaaa-aa", 0, 0, 0, 0), values));
+      CandidTypeVecOf(deployment_value("aaaaa-aa", 0, 0, 0, 0, ""), values));
 }
 
 void events() {

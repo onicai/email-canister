@@ -16,32 +16,33 @@ using jobs::Job;
 
 namespace {
 
-// How the deployment stands with the release: by its newest upgrade to it, or
-// by a restore after that, which took it away. One that failed did not.
+// How the newest upgrade of the deployment to this release went. It says
+// whether the release was sent to it, never whether it is well there: that is
+// what passed() is for.
 struct Last {
-  std::string kind; // empty when the release was never sent to it
-  std::string step;
+  std::string step; // empty when the release was never sent to it
   int64_t next_ns{0};
 };
 
 Last last_of(int64_t proposal, const std::string &canister) {
   // Not what happened before it was handed back and added again
-  Query row(
-      "SELECT kind, step, next_ns FROM jobs j "
-      "WHERE canister = ?1 AND created_ns >= "
-      "(SELECT added_ns FROM deployments WHERE canister = ?1) AND "
-      "((kind = 'upgrade' AND proposal = ?2) OR "
-      "(kind = 'restore' AND step NOT IN ('cancelled', 'failed') AND EXISTS "
-      "(SELECT 1 FROM jobs u WHERE u.canister = ?1 AND u.id < j.id AND "
-      "u.kind = 'upgrade' AND u.proposal = ?2))) "
-      "ORDER BY id DESC LIMIT 1",
-      canister, proposal);
+  Query row("SELECT step, next_ns FROM jobs WHERE canister = ?1 AND "
+            "created_ns >= (SELECT added_ns FROM deployments WHERE "
+            "canister = ?1) AND kind = 'upgrade' AND proposal = ?2 "
+            "ORDER BY id DESC LIMIT 1",
+            canister, proposal);
   if (!row.next()) return {};
-  return {row.text(0), row.text(1), row.integer(2)};
+  return {row.text(0), row.integer(1)};
 }
 
-bool has_it(const Last &last) {
-  return last.kind == jobs::k_upgrade && last.step == "done";
+bool passed(const std::string &canister, const std::string &sha256) {
+  return number("SELECT count(*) FROM deployments WHERE canister = ? AND "
+                "passed = ?",
+                canister, sha256) != 0;
+}
+
+void set_passed(const std::string &canister, const std::string &sha256) {
+  run("UPDATE deployments SET passed = ? WHERE canister = ?", sha256, canister);
 }
 
 bool busy(const std::string &canister) {
@@ -67,7 +68,8 @@ std::vector<std::string> reached(const rollout::Release &release) {
 // One of them that does not have the release, or empty
 std::string without_it(const rollout::Release &release) {
   for (const std::string &canister : reached(release))
-    if (busy(canister) || !has_it(last_of(release.proposal, canister)))
+    if (busy(canister) || last_of(release.proposal, canister).step.empty() ||
+        !passed(canister, release.sha256))
       return canister;
   return "";
 }
@@ -137,7 +139,7 @@ std::optional<Job> due() {
   for (const std::string &canister : reached(*release)) {
     if (busy(canister)) continue;
     const Last last = last_of(release->proposal, canister);
-    if (last.kind.empty() || (last.step == "skipped" && last.next_ns <= now()))
+    if (last.step.empty() || (last.step == "skipped" && last.next_ns <= now()))
       return upgrade_of(*release, canister);
   }
   return std::nullopt;
@@ -180,24 +182,25 @@ void try_again(const std::string &who, const std::string &canister) {
   if (busy(canister)) IC_API::trap("it is in the queue already");
   // Of a group that the release has not reached, this says the same
   const Last last = last_of(release->proposal, canister);
-  if (last.kind.empty() ||
+  if (last.step.empty() ||
       group_of(rules::present(), canister) > release->group)
     IC_API::trap("the release was not sent to it yet");
-  if (has_it(last)) IC_API::trap("it has the release already");
+  if (passed(canister, release->sha256))
+    IC_API::trap("it has the release already");
   jobs::add(upgrade_of(*release, canister));
   log(who,
       "asked to try release " + release->version + " again on " + canister);
 }
 
-bool tried(const Job &job) {
-  return number("SELECT count(*) FROM jobs WHERE canister = ?1 AND "
-                "sha256 = ?2 AND kind = 'upgrade' AND id < ?3",
-                job.canister, job.sha256, job.id) != 0;
+void changes(const std::string &canister) { set_passed(canister, ""); }
+
+void checked(const Job &job, bool well) {
+  set_passed(job.canister, well ? job.sha256 : "");
 }
 
 void leave(const std::string &canister, const std::string &why) {
-  run("UPDATE deployments SET ended_ns = ? WHERE canister = ?", now(),
-      canister);
+  run("UPDATE deployments SET ended_ns = ?, passed = '' WHERE canister = ?",
+      now(), canister);
   log("", canister + " gets no more releases: " + why);
 }
 

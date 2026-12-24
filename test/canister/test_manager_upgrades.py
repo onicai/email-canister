@@ -387,7 +387,7 @@ def test__only_a_known_older_release_is_upgraded(group: Group) -> None:
     assert sha(unknown) in group.runs(NEAR)
     group.install(NEAR, newer)
     group.try_again(NEAR)
-    assert group.ended() == "done" and "which is newer" in group.note()
+    assert group.ended() == "cancelled" and "which is newer" in group.note()
     assert sha(newer) in group.runs(NEAR) and not group.paused()
 
     old = put_old(group)
@@ -414,8 +414,17 @@ def test__only_a_known_older_release_is_upgraded(group: Group) -> None:
     group.approve(new, version)
     group.install(NEAR, new)
     group.start(version, NEAR)
-    assert group.ended() == "done"
-    assert "it runs this release already" in group.note()
+    assert group.ended() == "done" and not text(group.job(), "snapshot")
+    # Nor does one that is too old for the check pause the others
+    version = group.next_version()
+    silent = module(version, {})
+    group.approve(silent, version)
+    group.install(NEAR, silent)
+    group.fail("", "", grace=5)  # it asks ten times
+    group.start(version, NEAR)
+    assert group.ended() == "cancelled" and "gives no answer" in group.note()
+    assert not group.paused()
+    assert "waits_since_ns = null" in group.ask("status")
 
 
 def test__a_deployment_that_does_not_stop_goes_on(group: Group) -> None:

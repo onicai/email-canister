@@ -109,6 +109,9 @@ CREATE TABLE deployments(
   canister TEXT PRIMARY KEY,
   added_ns INTEGER NOT NULL,
   ended_ns INTEGER NOT NULL DEFAULT 0, -- gets no more releases: rollout.h
+  -- The wasm that passed its check here, and that nothing was installed or
+  -- restored over since; or empty. Only rollout.cpp reads and writes it.
+  passed TEXT NOT NULL DEFAULT '',
   -- Its own freezing threshold in seconds, while the manager lowered it, and
   -- when to try to put it back
   reserve INTEGER NOT NULL DEFAULT 0,

@@ -4,6 +4,12 @@
 // groups before has it and an approver confirmed a check of them by hand. It
 // always stops there, also at a group without deployments.
 //
+// Two rules hold at every moment. No release goes to a group before every
+// deployment of the groups before it passed and people confirmed that. And
+// nothing counts as passed without a check of the program that runs there, made
+// after the last install or restore: `deployments.passed` keeps that, and how
+// a job ended is no proof of it.
+//
 // The rest of a group is not queued ahead: which deployment comes next is
 // worked out each time from the release, its group and how its jobs ended. So a
 // newer release takes the place of the one on its way at once.
@@ -54,9 +60,13 @@ void confirm(const std::string &who, const std::string &version, int64_t group);
 // undone or was skipped
 void try_again(const std::string &who, const std::string &canister);
 
-// Whether the job's wasm was sent to its deployment before, also when either
-// was withdrawn and added again since
-bool tried(const jobs::Job &job);
+// The deployment is about to get another program, by an install or a restore:
+// what passed its check there counts no more. Called before the IC is asked.
+void changes(const std::string &canister);
+
+// The one place where a release passes at a deployment, or does not: the last
+// look asked the deployment itself, and the IC says that it runs this wasm
+void checked(const jobs::Job &job, bool well);
 
 // The deployment is out of the manager's hands, as its program or the manager's
 // control of it is gone: it gets no release until people add it again
