@@ -109,17 +109,28 @@ The canister stays, with its id and its addresses. Only what is in it is replace
 
 The reinstall also ends every right to upload that the asset canister had given.
 
+**To go back once the snapshot is gone**, or to a release without `webmail.wasm`, put the asset canister's recipe back in `icp.yaml`, run `brand.mjs` as in the setup guide's [step 4](setup-guide.md#4-configure-and-deploy-the-webmail) with `--origin https://<webmail id>.icp0.io` and every `--custom-domain`, and deploy it on the same canister. Then check the sign-in as in step 3:
+
+```bash
+icp deploy webmail --mode reinstall --environment ic
+```
+
 ## The bare domain
 
-The same wasm can be the domain canister of the setup guide's [step 6](setup-guide.md#6-serve-the-bare-domain): it answers the SMTP gateway and the custom-domain service, and sends browsers on to the website. Its settings then name the website, in place of a look:
+The same wasm can be the domain canister of the setup guide's [step 6](setup-guide.md#6-serve-the-bare-domain): it answers the SMTP gateway and the custom-domain service, and sends browsers on to the website. Declare it in `icp.yaml` with the same recipe as under [Install it](#install-it), but `name: domain`, in place of the asset canister's. Its settings name the website, in place of a look:
 
 ```bash
 icp deploy domain --environment ic --args '(record {
   backend = principal "<backend id>"; network = "ic"; domains = vec { "example.com" };
-  mail_domain = null;   shows = variant { website = "https://www.example.com" } })'
+  mail_domain = null; shows = variant { website = "https://www.example.com" } })'
 ```
 
-**Whoever controls this canister decides where the domain's new mail goes.** Moving from an asset canister works as above.
+**Whoever controls this canister decides where the domain's new mail goes.** Moving from an asset canister works as above, with these settings as `--args`, but no one signs in there. So check this instead before you delete the snapshot: the first command must print your backend's id, and the second an address on your website:
+
+```bash
+curl -sS https://example.com/.well-known/ic-smtp-canister-id
+curl -sS https://example.com/ | grep canonical
+```
 
 ## Limits
 

@@ -21,7 +21,7 @@ export type Brand = {
 export type Font = {
   family: string
   file: string
-  weight?: string
+  weight?: string | number
   style?: string
 }
 export type Loaded = {

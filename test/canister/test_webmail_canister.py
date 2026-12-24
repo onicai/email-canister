@@ -464,7 +464,7 @@ def test__a_right_look_with_every_kind_of_value(fresh: None, identity: str) -> N
     ],
 )
 def test__a_wrong_domain_changes_nothing(
-    identity: str, why: str, domains: list[str]
+    fresh: None, identity: str, why: str, domains: list[str]
 ) -> None:
     before = ask("info")
     listed = "; ".join(f'"{domain}"' for domain in domains)

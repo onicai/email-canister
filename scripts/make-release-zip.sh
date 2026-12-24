@@ -25,7 +25,10 @@ for wasm in out/email-canister.wasm out/webmail.wasm; do
   [[ "$(sha256sum "$wasm" | cut -d ' ' -f 1)" == "$(cat "$wasm.sha256")" ]] ||
     { echo "$wasm does not match its sha256" >&2; exit 1; }
 done
-# Built from this very webmail
+# Built from this very webmail, which is still the one its hash names
+[[ "$(sha256sum out/webmail/dist.sha256sums | cut -d ' ' -f 1)" == "$(cat out/webmail/dist.sha256)" ]] &&
+  (cd out/webmail/dist && sha256sum --quiet -c ../dist.sha256sums) ||
+  { echo "out/webmail/dist does not match its hash" >&2; exit 1; }
 grep -qx "webmail_wasm_sha256=$(cat out/webmail.wasm.sha256)" out/webmail/PROVENANCE.txt ||
   { echo "out/webmail.wasm is not of the webmail in out/: rebuild" >&2; exit 1; }
 
