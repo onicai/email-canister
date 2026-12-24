@@ -22,8 +22,10 @@ CREATE TABLE settings(
   routine_approvals INTEGER NOT NULL, routine_wait INTEGER NOT NULL, -- seconds
   release_approvals INTEGER NOT NULL, release_wait INTEGER NOT NULL,
   urgent_approvals INTEGER NOT NULL, urgent_wait INTEGER NOT NULL,
+  restore_approvals INTEGER NOT NULL, restore_wait INTEGER NOT NULL,
   settings_approvals INTEGER NOT NULL, settings_wait INTEGER NOT NULL,
-  expire INTEGER NOT NULL
+  expire INTEGER NOT NULL, -- seconds, as the others
+  hold INTEGER NOT NULL, look_again INTEGER NOT NULL, keep INTEGER NOT NULL
 );
 CREATE TABLE approvers(
   settings INTEGER NOT NULL,
@@ -33,8 +35,10 @@ CREATE TABLE approvers(
 
 CREATE TABLE proposals(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL, -- deployment, resume, release, urgent or settings
+  -- deployment, resume, release, urgent, restore, hand_back or settings
+  kind TEXT NOT NULL,
   canister TEXT NOT NULL DEFAULT '', -- of a deployment
+  upgrade INTEGER NOT NULL DEFAULT 0, -- the job to undo
   settings INTEGER NOT NULL DEFAULT 0, -- the ones proposed
   present INTEGER NOT NULL, -- the settings when it was made
   text TEXT NOT NULL,
@@ -53,6 +57,12 @@ CREATE TABLE approvals(
   proposal INTEGER NOT NULL,
   principal TEXT NOT NULL,
   at_ns INTEGER NOT NULL,
+  PRIMARY KEY(proposal, principal)
+) WITHOUT ROWID;
+
+CREATE TABLE controllers( -- that a deployment handed back gets
+  proposal INTEGER NOT NULL,
+  principal TEXT NOT NULL,
   PRIMARY KEY(proposal, principal)
 ) WITHOUT ROWID;
 
@@ -81,10 +91,42 @@ CREATE TABLE release_pieces( -- 1 MiB each, as an install takes them
   PRIMARY KEY(proposal, number)
 );
 
+CREATE TABLE known( -- every release ever approved, also one withdrawn since
+  sha256 TEXT PRIMARY KEY,
+  version TEXT NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE deployments(
   canister TEXT PRIMARY KEY,
   added_ns INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+CREATE TABLE jobs( -- see jobs.h
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  canister TEXT NOT NULL,
+  step TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  old_sha256 TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  snapshots_before TEXT NOT NULL DEFAULT '',
+  proposal INTEGER NOT NULL,
+  of INTEGER NOT NULL,
+  sent INTEGER NOT NULL DEFAULT 0,
+  held_until_ns INTEGER NOT NULL DEFAULT 0,
+  asked_ns INTEGER NOT NULL DEFAULT 0,
+  asked_at INTEGER NOT NULL DEFAULT 0,
+  next_ns INTEGER NOT NULL DEFAULT 0,
+  tries INTEGER NOT NULL DEFAULT 0,
+  unseen INTEGER NOT NULL DEFAULT 0,
+  created_ns INTEGER NOT NULL,
+  ended_ns INTEGER NOT NULL DEFAULT 0,
+  delete_ns INTEGER NOT NULL DEFAULT 0 -- when to delete the snapshot
+);
+CREATE INDEX jobs_open ON jobs(id) WHERE ended_ns = 0;
+CREATE INDEX jobs_snapshots ON jobs(delete_ns) WHERE delete_ns != 0;
 
 -- What happened. Nothing is ever changed or deleted here.
 CREATE TABLE events(

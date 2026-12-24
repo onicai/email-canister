@@ -2,7 +2,7 @@
 
 An operator of several deployments can put one canister in charge of upgrading their backends: the manager, in `manager/`. Its approvers decide together, on-chain, which releases it may install and where. Its rules and its log are public.
 
-> **Status: in development.** It keeps approvers, releases and deployments, and enforces the rules below. It does not call a deployment yet: the upgrade itself comes next. It has its own version number and is not part of a release.
+> **Status: in development.** It upgrades backends and restores their snapshots. Later: topping up cycles, the webmail's files, and creating canisters. It has its own version number and is not part of a release. Have it reviewed from outside before it controls mail that matters.
 
 ## What it can do
 
@@ -14,25 +14,58 @@ Whoever controls the manager can replace that code, and so controls every deploy
 
 The settings name the approvers, how many of them each kind of action needs, and how long the action then waits. The operator chooses them at the installation:
 
-| Action                                                   | Setting      |
-| -------------------------------------------------------- | ------------ |
-| Add a deployment, or go on after a pause                 | `routine`    |
-| Approve a release                                        | `release`    |
-| Approve an urgent release, with a shorter wait           | `urgent`     |
-| Change the settings, the approvers included              | `settings`   |
-| Upload a wasm, propose, cancel, pause, download a backup | one approver |
+| Action                                                          | Setting      |
+| --------------------------------------------------------------- | ------------ |
+| Add a deployment, or go on after a pause                        | `routine`    |
+| Approve a release                                               | `release`    |
+| Approve an urgent release, with a shorter wait                  | `urgent`     |
+| Go back to a snapshot after mail came in, which loses that mail | `restore`    |
+| Change the settings, or hand a deployment back                  | `settings`   |
+| Upload a wasm, propose, cancel, pause, download a backup        | one approver |
+| Upgrade deployments to a release that was approved              | one approver |
 
 - A proposal says in full what it does, and has a hash. An approval names both the proposal and its hash, so that nobody approves something else than they read. Work the hash out yourself from the text you read, as one node answers a query: `printf '%s\n%s\n%s' <the manager's id> <the proposal's id> '<the text>' | shasum -a 256`. The text never has a quote in it: do not paste one that does.
 - Proposing counts for no approval. The proposer approves like everyone else.
 - The wait starts with the last approval needed. An approver who is taken off takes their approvals of open proposals with them. When the settings change, the wait of every open proposal starts again, and so does the time after which it expires.
-- One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Cancelling an approved release withdraws it.
+- One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Cancelling an approved release withdraws it, and an approved restore or hand-back can be cancelled until it begins.
 - A proposal without enough approvals expires. New settings end every other proposal for settings, as it would undo the change.
-- An urgent release needs at least the approvals of a release. New settings need at least the approvals and the wait of every other action, so that they are no way around them.
+- An urgent release and a restore need at least the approvals of a release. New settings need at least the approvals and the wait of every other action, so that they are no way around them.
 - A pause stops upgrades from starting. It does not stop proposals. Going on ends every other proposal to go on, so that none of them can end a later pause.
 
 ## A release
 
 An approver uploads the wasm in pieces of 1 MiB, then proposes it with its version and its SHA-256. The manager computes the hash itself, and refuses the proposal when it differs. The other approvers compare the hash with the one in the release's notes, which anyone can reproduce from the source, before they approve.
+
+## An upgrade
+
+`start_upgrades` names an approved release and the deployments that get it. The manager upgrades one deployment at a time, and writes each step down before it asks for it:
+
+1. **Look.** The deployment has to run an older release that was approved here once, with enough cycles, and with snapshots that only its controllers can read. So approve the release that your deployments run today first.
+2. **Send** the wasm in pieces to the deployment's own store, while it still runs. This works on any subnet.
+3. **Stop** it, and take a **snapshot**.
+4. **Install** the release as an upgrade, with the argument that makes the backend refuse mail for a while (`hold_seconds`): senders try again later, so no mail is lost.
+5. **Start** it, and **check** it with `upgrade_health`: the version, whether mail is still refused, the databases, and whether every mailbox file is converted.
+6. **Finish**: mail comes in. A last look follows after `look_again_seconds`. The snapshot is deleted after `keep_seconds`.
+
+What happens when something goes wrong:
+
+- **Before the install took effect**, the manager starts the old version again. It does the same when, meanwhile, the release was withdrawn, or another controller installed a wasm or started the deployment.
+- **When the check fails**, also because mailbox files are still not converted four minutes before the hold ends, it restores the snapshot, but only when the backend said that it still refuses mail, and stood still at least two minutes before that would have ended. Then no mail can be lost. It tries each step back for about 20 minutes, as the IC can refuse that for a while after an install.
+- **Otherwise the new version stays**, and people decide: with a `restore` proposal, or a new release. They can do so from when mail comes in, before the last look.
+- **When an answer is lost**, or the manager itself is upgraded halfway, it asks the IC how the deployment is, and goes on from there. If another controller takes a snapshot just then, it can take that one for its own: both hold the same, as the deployment is stopped.
+- **When the deployment cannot be reached or does not start**, the manager goes on trying, as it may be down. It gives up only when it is no longer a controller. Until then the others wait. Any other controller of that deployment can start it, or take the manager off. Those controllers are trusted: they can do more to it than the manager can.
+- **Every failure and every restore pauses the queue.** It also ends the open proposals to go on after an earlier pause. Going on takes the approvals of `routine`.
+
+A release can only be installed this way when it knows the hold and `upgrade_health`: v1.2.4 and earlier don't. `upgrades` shows each upgrade's step and what went wrong.
+
+## Setting it up
+
+1. Install the manager with your settings. Give it a freezing threshold of 180 days (`icp canister settings update`), so that it cannot run out of cycles halfway through an upgrade, and enough cycles.
+2. Add the manager as a controller of a deployment, and propose `add_deployment`.
+3. Upload and approve the release that the deployment runs, then the new one.
+4. Start with a deployment of your own. Keep a controller of your own next to the manager until you trust it: `hand_back` replaces all the controllers of a deployment, the manager included.
+
+Upgrade the manager itself only when `status` says `idle = true`, and stop it first: it then waits for the answers to its calls.
 
 ## Its data
 
@@ -40,4 +73,4 @@ Everything is in one SQLite file in stable memory, which survives the manager's 
 
 ## Build and test
 
-`make build-manager` builds `build/manager.wasm`, after `make build-all`. The rules' tests are in `test/canister/test_manager.py`.
+`make build-manager` builds `build/manager.wasm`, after `make build-all`. The rules' tests are in `test/canister/test_manager.py`. Those of the upgrades and the restores, in `test_manager_upgrades.py` and `test_manager_restores.py` next to it, make every step fail once, and need `make build-manager-test`.

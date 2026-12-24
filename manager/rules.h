@@ -22,8 +22,12 @@ struct Settings {
   Level routine;
   Level release;
   Level urgent;
+  Level restore;
   Level settings;
   uint64_t expire_seconds{0};
+  uint64_t hold_seconds{0};       // how long a new version refuses mail at most
+  uint64_t look_again_seconds{0}; // from letting mail in to the last look
+  uint64_t keep_seconds{0};       // a snapshot, after its upgrade
 };
 
 // The first settings, those of the installation. `self` is this canister.
@@ -38,13 +42,23 @@ int64_t propose_resume(const std::string &who, const std::string &self);
 int64_t propose_release(const std::string &who, const std::string &self,
                         const std::string &version, const std::string &sha256,
                         bool urgent);
+int64_t propose_restore(const std::string &who, const std::string &self,
+                        int64_t upgrade);
+int64_t propose_hand_back(const std::string &who, const std::string &self,
+                          const std::string &canister,
+                          const std::vector<std::string> &controllers);
 int64_t propose_settings(const std::string &who, const std::string &self,
                          const Settings &settings);
 
 void approve(const std::string &who, int64_t id, const std::string &hash);
 void cancel(const std::string &who, int64_t id);
 void pause(const std::string &who, const std::string &why);
+// The manager's own pause, after a failure, also when there is one already
+void halt(const std::string &why);
 std::string paused(); // why, or empty
+
+// Ends the open proposals about a deployment that was handed back
+void drop_proposals(const std::string &canister);
 
 // Carries out what is due, and ends what expired. Every method that decides
 // something calls it first, before it looks who the approvers are, so that it

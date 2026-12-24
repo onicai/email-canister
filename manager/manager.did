@@ -10,9 +10,14 @@ type Settings = record {
   approvers : vec principal; // 1 to 20
   routine : Level; // adding a deployment, and going on after a pause
   release : Level;
-  urgent : Level; // an urgent release: at least release's approvals
-  settings : Level; // a change of these settings: at least release's approvals
+  // The next three need at least release's approvals
+  urgent : Level; // an urgent release
+  restore : Level; // going back to a snapshot after mail came in
+  settings : Level; // a change of these settings, and handing a deployment back
   expire_seconds : nat64; // a proposal without enough approvals ends after this
+  hold_seconds : nat64; // how long a new version refuses mail at most, 600 to 1800
+  look_again_seconds : nat64; // from letting mail in to the last look
+  keep_seconds : nat64; // a snapshot, after its upgrade
 };
 
 type Action = variant {
@@ -21,6 +26,10 @@ type Action = variant {
   // The wasm that the caller uploaded: its lower-case hex SHA-256, which the
   // manager computes itself, and the version it reports, X.Y.Z
   release : record { version : text; sha256 : text; urgent : bool };
+  // Back to the snapshot of this upgrade: the mail that came in since is lost
+  restore : nat64;
+  // Its controllers from then on, instead of the manager and all others
+  hand_back : record { canister : principal; controllers : vec principal };
   settings : Settings; // in place of all of the present ones
 };
 
@@ -51,6 +60,22 @@ type Release = record {
 
 type Deployment = record { canister : principal; added_ns : nat64 };
 
+// One canister at a time, one step after the other: queued, look, send, stop,
+// snapshot, install, start, check, finish, watch. After a failure undo_stop,
+// undo_load and undo_start restore the snapshot, and reopen starts what is
+// there. A restore: look_back, then the undo steps.
+type Upgrade = record {
+  id : nat64;
+  kind : text; // upgrade, restore or hand_back
+  canister : principal;
+  version : text; // of the release
+  step : text; // a step, or how it ended: done, restored, cancelled or failed
+  note : text; // what went wrong
+  snapshot : text; // its id in hex, from before the upgrade; empty without one
+  created_ns : nat64;
+  ended_ns : opt nat64;
+};
+
 type Event = record {
   id : nat64;
   at_ns : nat64;
@@ -61,6 +86,7 @@ type Event = record {
 type Status = record {
   version : text;
   paused : opt text; // since when and why no upgrade starts
+  idle : bool; // no canister is in hand: the time to upgrade the manager
   settings : Settings;
   open_proposals : nat64;
   cycles : nat;
@@ -87,6 +113,9 @@ service : (Settings) -> {
     // Ends an open proposal, or withdraws a release that was approved. Whoever
     // a proposal takes off the approvers cannot cancel it.
     "cancel" : (nat64) -> ();
+    // Upgrades these deployments to an approved release, one after the other.
+    // The first failure pauses the rest.
+    "start_upgrades" : (text, vec principal) -> ();
     "pause" : (text) -> (); // no upgrade starts any more; says why
     "wake" : () -> (); // looks at once for what is due, and sets the timer again
     // The database, an SQLite file, from the offset on, up to 1.9 MB. The mark
@@ -98,6 +127,7 @@ service : (Settings) -> {
     "status" : () -> (Status) query;
     "releases" : () -> (vec Release) query;
     "proposals" : (Page) -> (vec Proposal) query;
+    "upgrades" : (Page) -> (vec Upgrade) query;
     "deployments" : () -> (vec Deployment) query;
     "events" : (Page) -> (vec Event) query;
 

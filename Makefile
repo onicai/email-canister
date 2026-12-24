@@ -1,15 +1,15 @@
 # Builds and tests. The toolchain is icpp-pro (see requirements.txt); its
 # commands appear only here and in the build files.
 #
-# First time:     make build-all build-manager build-relay-stub
-# Day to day:     make build build-test build-manager
+# First time:     make build-all build-manager build-manager-test build-relay-stub
+# Day to day:     make build build-test build-manager build-manager-test
 # After changing vendor/, shims/ or src/store/sqlite_vfs.c: make build-all
 
 SHELL := /bin/bash
 TEST_IDENTITY ?= email-canister-test
 LIBRARIES := sqlite3 libetpan charsets
 
-.PHONY: build-all build-test-all build build-test build-manager build-relay-stub library-stamps \
+.PHONY: build-all build-test-all build build-test build-manager build-manager-test build-relay-stub library-stamps \
 	test test-python test-native test-domain test-canister test-e2e test-bridge check-neutral webmail
 
 # The libraries are built again only when the toolchain or their inputs
@@ -42,6 +42,12 @@ build-manager:
 	rm -f build/*.o
 	trap 'rm -f build/*.o' EXIT INT TERM; \
 	icpp build-wasm --to-compile mine-no-lib --config icpp-manager.toml
+
+# Adds the hook that makes a step fail; never deploy it
+build-manager-test:
+	rm -f build/*.o
+	trap 'rm -f build/*.o' EXIT INT TERM; \
+	icpp build-wasm --to-compile mine-no-lib --config icpp-manager-test.toml
 
 # The test build adds hooks that inject failures; never deploy it
 build-test:

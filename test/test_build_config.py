@@ -31,6 +31,21 @@ def test__the_manager_has_the_mail_backends_sqlite() -> None:
     assert libraries("icpp-manager.toml") == [sqlite]
 
 
+def test__the_managers_test_build_only_adds_its_hook() -> None:
+    build, test = (
+        tomllib.loads((ROOT / name).read_text())
+        for name in ("icpp-manager.toml", "icpp-manager-test.toml")
+    )
+    assert test["build-wasm"].pop("cpp_compile_flags") == ["-DMANAGER_TEST_HOOKS"]
+    assert build["build-wasm"].pop("cpp_compile_flags") == []
+    for name in ("canister", "did_path"):
+        assert test["build-wasm"].pop(name) != build["build-wasm"].pop(name)
+    assert test == build
+    dids = [ROOT / "manager/manager.did", ROOT / "test/manager-test.did"]
+    lines = [did.read_text().splitlines() for did in dids]
+    assert [line for line in lines[1] if "dev_fail" not in line] == lines[0]
+
+
 def test__the_vendored_libraries_are_built_without_lto() -> None:
     # A table without its own defaults gets icpp's built-in ones, with -flto,
     # and [build-wasm]'s wasm_flags reach every library
@@ -145,10 +160,34 @@ def test__the_manager_makes_only_these_calls() -> None:
     assert len(sources) > 8
     # Not the // of an address in a string
     code = "\n".join(re.sub(r"(?<!:)//[^\n]*", "", text) for text in sources)
+    code = re.sub(r"\s*::\s*", "::", code)
+    assert set(re.findall(r"IC_Management::(\w+)", code)) == {
+        "canister_status",
+        "stop_canister",
+        "start_canister",
+        "upload_chunk",
+        "clear_chunk_store",
+        "install_chunked_code",
+        "take_canister_snapshot",
+        "list_canister_snapshots",
+        "load_canister_snapshot",
+        "delete_canister_snapshot",
+        "update_settings",
+    }
     # No other way to write it either, such as an alias
-    assert "IC_Management" not in code
-    calls = re.findall(r"IC_Call::\w+\(([^;]*?)\)\s*\.", code)
-    assert calls == ['CandidTypePrincipal{g_self}, "work"']
+    named = re.findall(r"\bIC_Management\b(?!::)", code)
+    assert named == []
+    # The one way it installs: neither install nor reinstall, which erases
+    assert set(re.findall(r"IC_InstallMode::Kind::(\w+)", code)) == {"Upgrade"}
+    assert not re.search(r"\b(Install|Reinstall)\b", code)
+    calls = re.findall(
+        r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
+    )
+    assert sorted(calls) == [
+        ("canister", "upgrade_health"),
+        ("g_self", "work"),
+        ("job.canister", "upgrade_finish"),
+    ]
     assert len(calls) == len(re.findall(r"\bIC_Call\b", code))
     # Nor through the system API itself
     assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)

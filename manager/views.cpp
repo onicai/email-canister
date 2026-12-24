@@ -8,6 +8,7 @@
 #include "api.h"
 #include "database.h"
 #include "ic_api.h"
+#include "jobs.h"
 #include "rules.h"
 #include "version.h"
 
@@ -61,8 +62,12 @@ CandidTypeRecord settings_value(const rules::Settings &s) {
   r.append("routine", level_value(s.routine));
   r.append("release", level_value(s.release));
   r.append("urgent", level_value(s.urgent));
+  r.append("restore", level_value(s.restore));
   r.append("settings", level_value(s.settings));
   r.append("expire_seconds", CandidTypeNat64{s.expire_seconds});
+  r.append("hold_seconds", CandidTypeNat64{s.hold_seconds});
+  r.append("look_again_seconds", CandidTypeNat64{s.look_again_seconds});
+  r.append("keep_seconds", CandidTypeNat64{s.keep_seconds});
   return r;
 }
 
@@ -112,6 +117,20 @@ CandidType deployment_value(const std::string &canister, int64_t added_ns) {
   return r;
 }
 
+CandidType job_value(const jobs::Job &job) {
+  CandidTypeRecord r;
+  r.append("id", nat64(job.id));
+  r.append("kind", CandidTypeText{job.kind});
+  r.append("canister", CandidTypePrincipal{job.canister});
+  r.append("version", CandidTypeText{job.version});
+  r.append("step", CandidTypeText{job.step});
+  r.append("note", CandidTypeText{job.note});
+  r.append("snapshot", CandidTypeText{job.snapshot});
+  r.append("created_ns", nat64(job.created_ns));
+  r.append("ended_ns", opt_time(job.ended_ns));
+  return r;
+}
+
 CandidType event_value(int64_t id, int64_t at_ns, const std::string &who,
                        const std::string &what) {
   std::optional<std::string> by;
@@ -134,6 +153,7 @@ void status() {
   CandidTypeRecord r;
   r.append("version", CandidTypeText{k_version});
   r.append("paused", CandidTypeOptText{paused});
+  r.append("idle", CandidTypeBool{jobs::idle()});
   r.append("settings", settings_value(rules::present()));
   r.append("open_proposals",
            nat64(database::number(
@@ -185,6 +205,17 @@ void proposals() {
     values.push_back(proposal_value(p));
   }
   ic_api.to_wire(CandidTypeVecOf(proposal_value(Proposal{}), values));
+}
+
+void upgrades() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  const Page page = read_page(ic_api);
+  std::vector<CandidType> values;
+  for (const jobs::Job &job : jobs::list(page.before, page.limit))
+    values.push_back(job_value(job));
+  jobs::Job none;
+  none.canister = "aaaaa-aa";
+  ic_api.to_wire(CandidTypeVecOf(job_value(none), values));
 }
 
 void deployments() {

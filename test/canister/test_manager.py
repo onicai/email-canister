@@ -46,6 +46,7 @@ APPROVER_CALLS = {
     "upload_chunk": '(0 : nat64, blob "x")',
     "propose": "(variant { resume })",
     "approve": '(1 : nat64, "x")',
+    "start_upgrades": '("1.3.0", vec {})',
     "cancel": "(1 : nat64)",
     "pause": '("x")',
     "wake": "()",
@@ -76,8 +77,12 @@ def settings(approvers: List[str], **changed: Any) -> str:
         "routine": level(2, 0),
         "release": level(2, 12),
         "urgent": level(3, 3),
+        "restore": level(3, 0),
         "settings": level(3, 12),
         "expire_seconds": "3600 : nat64",
+        "hold_seconds": "1800 : nat64",
+        "look_again_seconds": "300 : nat64",
+        "keep_seconds": "604800 : nat64",
         **changed,
     }
     who = "; ".join(f'principal "{approver}"' for approver in approvers)
@@ -222,7 +227,7 @@ def test__only_approvers_may_use_it(identity: str) -> None:
 
 def test__every_method_is_listed() -> None:
     did = (ROOT / "manager" / "manager.did").read_text()
-    public = {"status", "releases", "proposals", "deployments", "events"}
+    public = {"status", "releases", "proposals", "upgrades", "deployments", "events"}
     assert set(re.findall(r'^    "(\w+)" :', did, re.M)) == (
         set(APPROVER_CALLS) | public | {"work"}
     )
@@ -432,12 +437,15 @@ def test__settings_that_would_lock_everyone_out_are_refused(
         settings(everyone, routine=level(0, 1)): "an action needs 1 approval",
         settings(everyone, settings=level(3, 31 * 86_400)): "at most 30 days",
         settings(everyone, urgent=level(1, 1)): "at least the approvals of a release",
+        settings(everyone, restore=level(1, 1)): "at least the approvals of a release",
         settings(
             everyone, settings=level(2, 12)
         ): "approvals and the wait of every other",
         settings(
             everyone, settings=level(3, 11)
         ): "approvals and the wait of every other",
+        settings(everyone, hold_seconds="1801 : nat64"): "10 to 30 minutes",
+        settings(everyone, hold_seconds="599 : nat64"): "10 to 30 minutes",
         settings(everyone, expire_seconds="0 : nat64"): "expires after a minute",
     }
     for argument, why in wrong.items():

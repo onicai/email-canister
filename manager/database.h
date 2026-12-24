@@ -75,6 +75,7 @@ template <class... Args> int64_t number(const char *sql, const Args &...args) {
 }
 
 int64_t now(); // in nanoseconds
+const int64_t k_second_ns = 1'000'000'000;
 
 // Adds a line to the public log. `who` is empty for the manager itself.
 void log(const std::string &who, const std::string &what);
