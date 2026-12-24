@@ -184,6 +184,11 @@ void carry_out(int64_t id) {
   } else if (kind == "settings") {
     set_state("settings", std::to_string(row.integer(2)));
     uploads::drop_strangers(row.integer(2));
+    // For good, also for when they become an approver again
+    run("DELETE FROM approvals WHERE principal NOT IN "
+        "(SELECT principal FROM approvers WHERE settings = ?) AND proposal IN "
+        "(SELECT id FROM proposals WHERE state = 'open' AND id <> ?)",
+        row.integer(2), id);
   } else {
     IC_API::trap("no such kind of proposal: " + kind);
   }
@@ -264,7 +269,7 @@ const Level &level_of(const Settings &settings, const std::string &kind) {
 }
 
 int64_t due_ns(int64_t proposal, const Level &level) {
-  Query last("SELECT at_ns FROM present_approvals WHERE proposal = ? "
+  Query last("SELECT at_ns FROM approvals WHERE proposal = ? "
              "ORDER BY at_ns LIMIT 1 OFFSET ?",
              proposal, level.approvals - 1);
   if (!last.next()) return 0;

@@ -176,7 +176,7 @@ void proposals() {
     p.state = row.text(6);
     p.ended_ns = row.integer(7);
     if (p.state == "open") p.due_ns = rules::due_ns(p.id, level);
-    Query by("SELECT principal FROM present_approvals WHERE proposal = ? "
+    Query by("SELECT principal FROM approvals WHERE proposal = ? "
              "ORDER BY at_ns",
              p.id);
     while (by.next())

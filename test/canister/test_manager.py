@@ -367,9 +367,14 @@ def test__adding_a_deployment_takes_two(identity: str) -> None:
     assert "no deployment's backend" in ask("propose", itself, USER_A)
 
 
-def test__new_settings_replace_the_approvers(four: Dict[str, str]) -> None:
+def test__new_settings_replace_the_approvers(
+    identity: str, four: Dict[str, str]
+) -> None:
     lost, others = four[USER_C], [p for who, p in four.items() if who != USER_C]
-    pending = release()
+    pending, once = release(), propose(
+        f'add_deployment = principal "{fake_principal(5)}"'
+    )
+    approve(once, USER_C)
     upload(WASM + b"\1", USER_C)
 
     removal = propose(f"settings = {settings(others, release=level(2, 1))}")
@@ -398,6 +403,15 @@ def test__new_settings_replace_the_approvers(four: Dict[str, str]) -> None:
     assert state(pending) == "open" and not approved()
     approve(pending, USER_A)
     wait_for(pending)
+
+    # An approver again, but not with the approvals from before
+    back = propose(f"settings = {settings(list(four.values()))}")
+    approve(back, USER_A, USER_B, identity)
+    wait_for(back)
+    approve(once, USER_A)
+    assert state(once) == "open"
+    approve(once, USER_C)
+    assert state(once) == "done"
 
 
 def test__settings_that_would_lock_everyone_out_are_refused(

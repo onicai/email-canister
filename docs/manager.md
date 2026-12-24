@@ -24,7 +24,7 @@ The settings name the approvers, how many of them each kind of action needs, and
 
 - A proposal says in full what it does, and has a hash. An approval names both the proposal and its hash, so that nobody approves something else than they read.
 - Proposing counts for no approval. The proposer approves like everyone else.
-- The wait starts with the last approval needed. Only the present approvers count. When the settings change, the wait of every open proposal starts again, and so does the time after which it expires.
+- The wait starts with the last approval needed. An approver who is taken off takes their approvals of open proposals with them. When the settings change, the wait of every open proposal starts again, and so does the time after which it expires.
 - One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Cancelling an approved release withdraws it.
 - A proposal without enough approvals expires. New settings end every other proposal for settings, as it would undo the change.
 - An urgent release needs at least the approvals of a release. New settings need at least the approvals and the wait of every other action, so that they are no way around them.
