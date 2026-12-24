@@ -417,6 +417,34 @@ test('refuses an output that is or overlaps the input, and deletes nothing', () 
   )
 })
 
+test("refuses another deployment's webmail as the build, so none of its files go along", () => {
+  const first = brand({
+    network: 'ic',
+    origin: CANISTER_ORIGIN,
+    customDomains: ['mail.example.com'],
+  })
+  expect(first.ok, first.output).toBe(true)
+  const again = (name: string) => {
+    const out = path.join(scratch, name)
+    const run = spawnSync(
+      process.execPath,
+      [
+        'brand/brand.mjs',
+        ...['--dist', first.out, '--out', out],
+        ...['--backend', 'aaaaa-aa', '--network', 'local'],
+      ],
+      { cwd: webmail, encoding: 'utf8' }
+    )
+    expect(run.status).toBe(1)
+    expect(existsSync(out)).toBe(false)
+    return run.stderr
+  }
+  expect(again('from-output')).toContain('it has .brand-output')
+  // Copied without the hidden marker
+  rmSync(path.join(first.out, '.brand-output'))
+  expect(again('from-copy')).toContain('it has settings.json')
+})
+
 test('a run that fails on its input leaves an earlier output in place', () => {
   const out = path.join(scratch, 'kept')
   expect(brand({ out }).ok).toBe(true)
@@ -709,7 +737,7 @@ test('refuses an unknown role, a missing token, a path outside the brand and uns
   ).toBe(true)
 })
 
-test('the build deployed without settings says it is not configured, and one whose settings cannot be read says to reload', async ({
+test('the build deployed without settings says it is not configured, and one whose settings cannot be read tries again by itself', async ({
   page,
 }) => {
   const port = 4600 + Math.floor(Math.random() * 300)
@@ -773,10 +801,12 @@ test('the build deployed without settings says it is not configured, and one who
     await page.reload()
     await expect(failed).toBeVisible()
     failing = 'cut'
-    await page.reload()
-    await expect(failed).toBeVisible()
-    failing = null
+    const again = page.waitForEvent('framenavigated')
     await page.getByRole('button', { name: 'Reload' }).click()
+    await again
+    await expect(failed).toBeVisible()
+    // Back, without a click
+    failing = null
     await expect(
       page.getByRole('heading', { name: 'Back again' })
     ).toBeVisible()

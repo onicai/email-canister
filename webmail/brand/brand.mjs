@@ -519,6 +519,12 @@ export function writeWebmail({
   if (within(to, from) || within(from, to))
     fail(`--out ${out} must not be --dist ${dist} or overlap it`)
   // Everything that can fail on the input runs before out is touched
+  // Its page is the build's own, but its other files are another deployment's
+  for (const file of [OUTPUT_MARKER, 'settings.json'])
+    if (existsSync(path.join(dist, file)))
+      fail(
+        `--dist ${dist} is a deployment's webmail, not the build: it has ${file}`
+      )
   if (!readFileSync(index, 'utf8').includes('href="/settings.json"'))
     fail(`${index} reads no /settings.json: use the build of this release`)
   if (existsSync(out) && readdirSync(out).length > 0) {

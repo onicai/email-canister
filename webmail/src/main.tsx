@@ -1,11 +1,11 @@
 // First: it must not wait for the settings, which the modules below do
 import './keptTheme'
-import { StrictMode } from 'react'
+import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { App } from './App'
 import { IconButton } from './Buttons'
-import { settings, settingsText, type Brand } from './settings'
+import { fetchSettings, settings, settingsText, type Brand } from './settings'
 import { reload, UpdateBanner } from './Update'
 import './styles.css'
 
@@ -26,12 +26,38 @@ function NotConfigured() {
   )
 }
 
+// How often a page that could not read its settings asks for them again
+const AGAIN_MS = 5_000
+
+// Such as a tab that a phone brings back before its network is there: the
+// page loads again once the server answers
 function NotLoaded() {
+  useEffect(() => {
+    let asking = false
+    const again = () => {
+      if (asking || document.visibilityState !== 'visible') return
+      asking = true
+      fetchSettings('no-store')
+        .then(() => window.location.reload())
+        .catch(() => {})
+        .finally(() => {
+          asking = false
+        })
+    }
+    const timer = window.setInterval(again, AGAIN_MS)
+    window.addEventListener('online', again)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('online', again)
+      document.removeEventListener('visibilitychange', again)
+    }
+  }, [])
   return (
     <main className="centered">
       <div className="card">
         <h1>The webmail could not load</h1>
-        <p>Check your connection, then reload the page.</p>
+        <p>Check your connection. This page tries again by itself.</p>
         <IconButton label="Reload" icon="refresh" onClick={reload} />
       </div>
     </main>
