@@ -19,10 +19,11 @@ namespace {
 const std::string k_code = "0123456789abcdef0123456789abcdef";
 const std::string k_refused = "this link does not work";
 
-// A link with k_code that works until so many seconds from now
-void set_link(const std::string &test, int64_t seconds) {
-  const std::string hash = sha256_hex(
-      reinterpret_cast<const uint8_t *>(k_code.data()), k_code.size());
+// A link with the code that works until so many seconds from now
+void set_link(const std::string &test, int64_t seconds,
+              const std::string &code = k_code) {
+  const std::string hash =
+      sha256_hex(reinterpret_cast<const uint8_t *>(code.data()), code.size());
   check(test,
         store::set_claim(hash, static_cast<int64_t>(IC_API::time()) +
                                    seconds * 1'000'000'000),
@@ -36,8 +37,8 @@ void test_setup() {
   const std::string role = "(principal \"" + USER_B + "\")";
   TRAPS("an installation without a link has none", claim_admin, link, USER_B,
         k_refused);
-  TRAPS("an empty code opens nothing", claim_admin, "(\"\")", USER_B,
-        k_refused);
+  set_link("a link with an empty code", 3600, "");
+  TRAPS("a link with an empty code", claim_admin, "(\"\")", USER_B, k_refused);
 
   set_link("a link past its time", 0);
   TRAPS("a link past its time", claim_admin, link, USER_B, k_refused);

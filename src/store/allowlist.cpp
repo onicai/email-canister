@@ -277,6 +277,8 @@ bool set_claim(const std::string &code_hash, int64_t until_ns) {
 }
 
 bool claim_open(const std::string &code, int64_t now_ns) {
+  // Whoever hashed an empty code by mistake has given it to everyone
+  if (code.empty()) return false;
   const std::string hash = db::setting("claim_hash");
   const std::string until = db::setting("claim_until_ns");
   return !hash.empty() && !until.empty() && now_ns < std::stoll(until) &&
