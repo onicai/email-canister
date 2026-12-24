@@ -803,8 +803,13 @@ test('the build deployed without settings says it is not configured, and one who
     const failed = page.getByRole('heading', {
       name: 'The webmail could not load',
     })
+    // The theme kept in this browser stays, as the brand is not known yet
+    const theme = () =>
+      page.evaluate(() => document.documentElement.dataset.theme)
+    await page.evaluate(() => window.localStorage.setItem('theme', 'dark'))
     await page.reload()
     await expect(failed).toBeVisible()
+    expect(await theme()).toBe('dark')
     failing = 'cut'
     const again = page.waitForEvent('framenavigated')
     await page.getByRole('button', { name: 'Reload' }).click()
@@ -816,6 +821,8 @@ test('the build deployed without settings says it is not configured, and one who
       page.getByRole('heading', { name: 'Back again' })
     ).toBeVisible()
     await expect(page).toHaveTitle('Back <again>')
+    // This brand has no dark theme
+    expect(await theme()).toBeUndefined()
     const icon = page.locator('link[rel="icon"]')
     await expect(icon).toHaveAttribute('href', '/a.svg')
     await expect(icon).toHaveAttribute('type', 'image/svg+xml')

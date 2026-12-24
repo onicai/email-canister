@@ -88,8 +88,10 @@ function applyHead(brand: Brand): void {
 
 // Once the settings are read, or could not be
 function start(): void {
-  if (settings) applyHead(settings.brand)
-  startTheme()
+  if (settings) {
+    applyHead(settings.brand)
+    startTheme()
+  }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       {settings ? (
