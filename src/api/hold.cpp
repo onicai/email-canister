@@ -1,8 +1,8 @@
 #include "hold.h"
 
 #include <cstdint>
+#include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -22,8 +22,8 @@ const size_t k_max_opened = 32;
 
 uint64_t g_until = 0; // when the hold ends by itself, 0 without one
 uint64_t g_free_since = 0;
-// The mailboxes that needed repair before this release started
-std::set<int64_t> g_repair_before;
+// The mailboxes that needed repair before this release started, and why
+std::map<int64_t, std::string> g_repair_before;
 
 void end() {
   if (g_until == 0) return;
@@ -46,7 +46,8 @@ namespace hold {
 void begin(IC_API &ic_api) {
   g_free_since = IC_API::time();
   for (const store::Entry &entry : store::list_entries())
-    if (!entry.needs_repair.empty()) g_repair_before.insert(entry.id);
+    if (!entry.needs_repair.empty())
+      g_repair_before[entry.id] = entry.needs_repair;
   if (no_argument(ic_api.get_B_in().vec_uint8_t())) return;
   uint64_t seconds = 0;
   CandidTypeRecord in;
@@ -91,7 +92,9 @@ void upgrade_health() {
     ++mailboxes;
     if (!entry.needs_repair.empty()) {
       ++repair;
-      if (!g_repair_before.contains(entry.id))
+      const auto before = g_repair_before.find(entry.id);
+      if (before == g_repair_before.end() ||
+          before->second != entry.needs_repair)
         problems.push_back("a mailbox: " + entry.needs_repair);
     } else if (entry.schema < db::mailbox_version()) {
       ++waiting;
