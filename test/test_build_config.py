@@ -187,7 +187,7 @@ def test__the_manager_makes_only_these_calls() -> None:
         ("g_self", "work"),
         ("job.canister", "upgrade_finish"),
     ]
-    assert len(calls) == len(re.findall(r"\bIC_Call::", code))
+    assert len(calls) == len(re.findall(r"\bIC_Call\b", code))
     # Nor through the system API itself
     assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
 
