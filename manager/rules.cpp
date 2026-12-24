@@ -411,7 +411,9 @@ void cancel(const std::string &who, int64_t id) {
   const std::string kind = row.text(1);
   const bool withdrawn =
       row.text(0) == "done" && (kind == "release" || kind == "urgent");
-  require(row.text(0) == "open" || withdrawn, "the proposal is " + row.text(0));
+  require(row.text(0) == "open" || withdrawn ||
+              (row.text(0) == "done" && jobs::call_off(id)),
+          "the proposal is " + row.text(0));
   // Or one stolen key could keep its own removal off for ever
   require(kind != "settings" ||
               number("SELECT count(*) FROM approvers WHERE settings = ? AND "

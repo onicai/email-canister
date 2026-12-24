@@ -200,6 +200,12 @@ void end_watch(const std::string &canister) {
   end(*job, "cancelled");
 }
 
+bool call_off(int64_t proposal) {
+  return run("UPDATE jobs SET step = 'cancelled', ended_ns = ? "
+             "WHERE proposal = ? AND kind != 'upgrade' AND step = 'queued'",
+             now(), proposal) != 0;
+}
+
 void handed_back(Job &job) {
   run("DELETE FROM deployments WHERE canister = ?", job.canister);
   run("UPDATE jobs SET step = 'cancelled', ended_ns = ? WHERE canister = ? AND "

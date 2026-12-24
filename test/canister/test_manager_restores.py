@@ -16,6 +16,7 @@ import pytest
 from .fake_backend import module
 from .manager_group import (
     FAR,
+    MANAGER,
     NEAR,
     PAGE,
     Group,
@@ -164,13 +165,14 @@ def test__a_wasm_installed_during_a_restore_stays(group: Group, how: str) -> Non
     put_old(group)
     version = group.next_version()
     group.approve(backend(version, problems=["a table is broken"]), version)
-    group.fail("undo_load", how, grace=30)
+    group.fail("undo_load", how, grace=60)
     group.start(version, NEAR)
     wait_until(lambda: group.at("undo_load"), "the restore")
     theirs = module(f"theirs during {version}", {})
     group.upgrade_by_hand(theirs)
     if how == "vanish":
         # The load could still land: only after that it is decided
+        time.sleep(12)
         assert group.at("undo_load")
     assert group.ended() == "failed" and sha(theirs) in group.runs(NEAR)
     assert "installed another wasm" in group.note()
@@ -279,3 +281,43 @@ def test__a_release_that_gives_no_answer_stays_for_people(
     assert group.state(twice) == "void"
     assert number(group.ask("upgrades", PAGE), "id") == undone + 1
     assert sha(old) in group.runs(NEAR)
+
+
+def test__a_stop_that_lands_late_does_not_leave_it_down(group: Group) -> None:
+    put_old(group)
+    version = group.next_version()
+    begun = time.time()
+    # Too late to go back from 45 seconds after this
+    until = time.time_ns() + 165 * 10**9
+    broken = ["a table is broken"]
+    new = backend(version, problems=broken, held_until_ns=until)
+    group.approve(new, version)
+    group.fail("undo_stop", "vanish", grace=60)
+    group.start(version, NEAR)
+    wait_until(lambda: group.at("undo_stop"), "the stop")
+    time.sleep(max(0.0, begun + 50 - time.time()))
+    group.ask("wake")
+    group.run("canister", "stop", NEAR)
+    assert group.ended() == "failed" and "too late to restore" in group.note()
+    assert sha(new) in group.runs(NEAR)
+
+
+def test__an_approved_restore_can_be_called_off_until_it_begins(group: Group) -> None:
+    put_old(group)
+    put_old(group, FAR)
+    version = group.next_version()
+    new = backend(version)
+    group.approve(new, version)
+    group.start(version, FAR)
+    assert group.ended() == "done"
+    undone = group.newest()
+    while_it_sends(group, version)
+    wanted = group.settle(f"restore = {undone} : nat64")
+    assert text(group.job(), "step") == "queued"
+    assert group.ask("cancel", f"({wanted} : nat64)") == "()"
+    assert group.state(wanted) == "cancelled"
+    assert text(group.job(), "step") == "cancelled"
+    assert group.ended(1) == "done" and sha(new) in group.runs(FAR)
+    assert "the proposal is cancelled" in group.call(
+        MANAGER, "cancel", f"({wanted} : nat64)"
+    )
