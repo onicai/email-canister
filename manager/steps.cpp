@@ -261,7 +261,7 @@ bool before_stop(const Job &job) {
 }
 
 // Why this deployment is not upgraded now, and how its job then ends:
-// cancelled, skipped or failed. Or "check" when it runs the release already, and an
+// cancelled or failed. Or "check" when it runs the release already, and an
 // empty `how` when it can be upgraded.
 struct Unfit {
   std::string how;
@@ -273,15 +273,11 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
     return {"cancelled", "a newer release took its place"};
   if (status.status != IC_API::CanisterStatus::Running)
     return {"failed", "it is not running"};
-  // The groups may have changed while it was in the queue
-  if (rollout::group_of(rules::present(), job.canister) > release->group)
-    return {"skipped", "the release has not reached its group yet"};
   const std::string present = runs(status);
   if (present == job.sha256) return {"check", ""};
   Query known("SELECT version FROM known WHERE sha256 = ?", present);
   if (!known.next())
     return {"failed", "it runs a wasm that is no approved release: " + present};
-  // A release with the same number can take the place of a withdrawn one
   if (uploads::order_of(known.text(0)) > uploads::order_of(job.version))
     return {"cancelled", "it runs " + known.text(0) + ", which is newer"};
   if (status.settings.snapshot_visibility.kind !=
@@ -871,7 +867,7 @@ IC_Task<bool> load(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::go(job, "reopen");
     co_return true;
   }
-  rollout::changes(job.canister);
+  rollout::goes_back(job.canister);
   asking(job, status);
   if (runs(status) == job.old_sha256) {
     job.asked_at = std::numeric_limits<int64_t>::max();
@@ -942,7 +938,7 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
   if (gone(run)) co_return false;
   (void)cleared;
   const bool well = job.note.empty();
-  rollout::checked(job, well);
+  if (well) rollout::passes(job);
   // One that ran the release before the manager came, and that is too old for
   // the check, says nothing about the others: it does not pass, nor pause them
   const bool untouched = job.old_sha256.empty();
@@ -965,7 +961,7 @@ IC_Task<bool> look_back(Job job, uint64_t run) {
     co_return false;
   }
   // An upgrade can be undone before its last look
-  jobs::end_upgrades(job.canister);
+  jobs::end_watch(job.canister);
   job.note.clear();
   jobs::go(job, "undo_stop");
   co_return true;
@@ -1056,13 +1052,15 @@ IC_Task<bool> step(uint64_t run) {
   std::optional<Job> found = jobs::next();
   if (!found || jobs::waits(*found)) co_return co_await tidy(run);
   Job job = *found;
-  if (job.id == 0) job.id = jobs::add(job);
+  if (job.id == 0) {
+    job.id = jobs::add(job);
+    rollout::begins(job.canister);
+  }
   if (job.next_ns > now()) co_return false;
 #ifdef MANAGER_TEST_HOOKS
   g_in_hand = job.canister;
 #endif
   if (job.step == "queued") {
-    if (job.kind == jobs::k_upgrade) rollout::changes(job.canister);
     jobs::go(job, job.kind == jobs::k_upgrade   ? "look"
                   : job.kind == jobs::k_restore ? "look_back"
                                                 : "hand_back");

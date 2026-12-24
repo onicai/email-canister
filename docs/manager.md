@@ -27,7 +27,7 @@ The settings name the approvers, how many of them each kind of action needs, and
 - A proposal says in full what it does, and has a hash. An approval names both the proposal and its hash, so that nobody approves something else than they read. Work the hash out yourself from the text you read, as one node answers a query: `printf '%s\n%s\n%s' <the manager's id> <the proposal's id> '<the text>' | shasum -a 256`. The text never has a quote in it: do not paste one that does.
 - Proposing counts for no approval. The proposer approves like everyone else.
 - The wait starts with the last approval needed. An approver who is taken off takes their approvals of open proposals with them. When the settings change, the wait of every open proposal starts again, and so does the time after which it expires.
-- One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Cancelling an approved release withdraws it, and an approved restore or hand-back can be cancelled until it begins.
+- One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Cancelling an approved release withdraws it for good, as a version and a wasm are approved only once: a corrected release takes a new version. And an approved restore or hand-back can be cancelled until it begins.
 - A proposal without enough approvals expires. New settings end every other proposal for settings, as it would undo the change.
 - An urgent release and a restore need at least the approvals of a release. New settings need at least the approvals and the wait of every other action, so that they are no way around them.
 - A pause stops upgrades from starting. It does not stop proposals. Going on ends every other proposal to go on, so that none of them can end a later pause.
@@ -42,12 +42,12 @@ The settings name the deployments of group 1, such as a test deployment, and of 
 
 1. A release that was approved goes to group 1 by itself.
 2. Once the release passed the last look at every deployment of the group, it waits. `status` says since when. An approver now checks those deployments by hand.
-3. One approver calls `confirm_check` with the release's sha256 and the group, and the release goes to group 2. There it waits again, and after the second check it goes to group 3.
+3. One approver calls `confirm_check` with the version and the group, and the release goes to group 2. There it waits again, and after the second check it goes to group 3.
 
 - **It always stops**, also at a group without deployments, and also for an urgent release. So a mistake in the settings cannot send a release to everyone at once.
 - **A newer release takes the place of the one on its way**, and starts at group 1. Withdrawing a release stops it at once. Neither touches the deployment in hand once its wasm is being sent, except that a withdrawn release is not installed any more.
-- **A failure pauses everything.** After people let it go on, the deployment that failed is left as it is until an approver calls `try_again` for it, or a newer release comes. Until then its group is not done.
-- **Only a check counts.** `deployments` shows as `passed` the wasm that passed its last look there. That is cleared when another upgrade begins there, also one that fails, and before a restore. When a deployment runs the release already, the manager installs nothing and only checks it. One that gives no answer to that check does not pass, but pauses nothing. The same goes for one that runs a newer release: as long as it is in group 1 or 2, the older one goes no further.
+- **A failure pauses everything.** After people let it go on, the deployment that failed is left as it is until an approver calls `try_again` for it, or a newer release comes. Until then its group is not done. That try comes when the deployment in hand is done, and a restore in the meantime calls it off.
+- **Only a check counts.** `deployments` shows as `passed` the wasm that passed its last look there. A restore clears that. When a deployment runs the release already, the manager installs nothing and only checks it. One that gives no answer to that check does not pass, but pauses nothing. The same goes for one that runs a newer release: as long as it is in group 1 or 2, the older one goes no further.
 - **A deployment with too few cycles is skipped.** That pauses nothing. The manager looks at it again each day, and upgrades it once it can pay for that.
 - **A deployment without a program**, as the IC removes that once the cycles are gone, is marked as ended. The manager installs nothing into it until it is added again. The same goes for one that the manager no longer controls, after a failure that pauses the queue once.
 

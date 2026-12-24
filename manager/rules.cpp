@@ -245,7 +245,7 @@ void carry_out(int64_t id) {
     void_resumes();
   } else if (kind == "release" || kind == "urgent") {
     run("UPDATE releases SET approved_ns = ? WHERE proposal = ?", now(), id);
-    run("INSERT OR REPLACE INTO known SELECT sha256, version FROM releases "
+    run("INSERT INTO known SELECT sha256, version FROM releases "
         "WHERE proposal = ?",
         id);
     rollout::begin(id);
@@ -379,6 +379,10 @@ int64_t propose_release(const std::string &who, const std::string &self,
                  "sha256 = ?",
                  version, sha256) == 0,
           "this version or this wasm is a release already, or proposed as one");
+  // Else one name could stand for two wasms, here or in what people checked
+  require(number("SELECT count(*) FROM known WHERE version = ? OR sha256 = ?",
+                 version, sha256) == 0,
+          "this version or this wasm was approved before: it takes a new one");
   const int64_t id = add(who, self, urgent ? "urgent" : "release",
                          std::string(urgent ? "urgent release " : "release ") +
                              version + ", sha256 " + sha256);

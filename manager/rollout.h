@@ -53,22 +53,25 @@ std::optional<jobs::Job> due();
 int64_t waits_since(const Release &release);
 
 // An approver looked at the deployments of this group by hand: the release may
-// go to the next one. Named by its hash, as a corrected one can have the same
-// version.
-void confirm(const std::string &who, const std::string &sha256, int64_t group);
+// go to the next one.
+void confirm(const std::string &who, const std::string &version, int64_t group);
 
-// Queues the present release once more for one deployment where it failed, was
+// Sends the present release once more to one deployment where it failed, was
 // undone or was skipped
 void try_again(const std::string &who, const std::string &canister);
 
-// The deployment is about to get another program, by an install or a restore:
-// what passed its check there counts no more. Called when an upgrade begins,
-// however that ends, and before a snapshot is loaded.
-void changes(const std::string &canister);
+// The upgrade that due() gave begins
+void begins(const std::string &canister);
 
-// The one place where a release passes at a deployment, or does not: the last
-// look asked the deployment itself, and the IC says that it runs this wasm
-void checked(const jobs::Job &job, bool well);
+// The one place where a release passes at a deployment: the last look asked the
+// deployment itself, and the IC says that it runs this wasm. Each release has a
+// wasm of its own, so an install needs no word here: what passed before it was
+// another one.
+void passes(const jobs::Job &job);
+
+// A snapshot is about to be loaded there: what passed counts no more, nor does
+// it get the release again until people ask for that once more
+void goes_back(const std::string &canister);
 
 // The deployment is out of the manager's hands, as its program or the manager's
 // control of it is gone: it gets no release until people add it again

@@ -41,8 +41,9 @@ bool passed(const std::string &canister, const std::string &sha256) {
                 canister, sha256) != 0;
 }
 
-void set_passed(const std::string &canister, const std::string &sha256) {
-  run("UPDATE deployments SET passed = ? WHERE canister = ?", sha256, canister);
+bool wanted_again(const std::string &canister) {
+  return number("SELECT again FROM deployments WHERE canister = ?", canister) !=
+         0;
 }
 
 bool busy(const std::string &canister) {
@@ -139,7 +140,8 @@ std::optional<Job> due() {
   for (const std::string &canister : reached(*release)) {
     if (busy(canister)) continue;
     const Last last = last_of(release->proposal, canister);
-    if (last.step.empty() || (last.step == "skipped" && last.next_ns <= now()))
+    if (last.step.empty() || wanted_again(canister) ||
+        (last.step == "skipped" && last.next_ns <= now()))
       return upgrade_of(*release, canister);
   }
   return std::nullopt;
@@ -153,9 +155,10 @@ int64_t waits_since(const Release &release) {
                          release.proposal));
 }
 
-void confirm(const std::string &who, const std::string &sha256, int64_t group) {
+void confirm(const std::string &who, const std::string &version,
+             int64_t group) {
   const std::optional<Release> release = present();
-  if (!release || release->sha256 != sha256)
+  if (!release || release->version != version)
     IC_API::trap("this is not the release that goes out");
   // Named, so that a second click for one group does not count for the next
   if (release->group != group || group >= k_last_group)
@@ -164,7 +167,7 @@ void confirm(const std::string &who, const std::string &sha256, int64_t group) {
     IC_API::trap("upgrades are paused: " + rules::paused());
   if (const std::string canister = without_it(*release); !canister.empty())
     IC_API::trap(canister + " does not have the release yet");
-  log(who, "confirmed the check of release " + release->version + " on group " +
+  log(who, "confirmed the check of release " + version + " on group " +
                std::to_string(group));
   go_to(*release, group + 1);
 }
@@ -178,7 +181,8 @@ void try_again(const std::string &who, const std::string &canister) {
              "ended_ns = 0",
              canister) == 0)
     IC_API::trap("it is not one of the deployments");
-  if (busy(canister)) IC_API::trap("it is in the queue already");
+  if (busy(canister) || wanted_again(canister))
+    IC_API::trap("it is in the queue already");
   // Of a group that the release has not reached, this says the same
   const Last last = last_of(release->proposal, canister);
   if (last.step.empty() ||
@@ -186,20 +190,29 @@ void try_again(const std::string &who, const std::string &canister) {
     IC_API::trap("the release was not sent to it yet");
   if (passed(canister, release->sha256))
     IC_API::trap("it has the release already");
-  jobs::add(upgrade_of(*release, canister));
+  run("UPDATE deployments SET again = 1 WHERE canister = ?", canister);
   log(who,
       "asked to try release " + release->version + " again on " + canister);
 }
 
-void changes(const std::string &canister) { set_passed(canister, ""); }
+void begins(const std::string &canister) {
+  run("UPDATE deployments SET again = 0 WHERE canister = ?", canister);
+}
 
-void checked(const Job &job, bool well) {
-  set_passed(job.canister, well ? job.sha256 : "");
+void goes_back(const std::string &canister) {
+  run("UPDATE deployments SET passed = '', again = 0 WHERE canister = ?",
+      canister);
+}
+
+void passes(const Job &job) {
+  run("UPDATE deployments SET passed = ? WHERE canister = ?", job.sha256,
+      job.canister);
 }
 
 void leave(const std::string &canister, const std::string &why) {
-  run("UPDATE deployments SET ended_ns = ?, passed = '' WHERE canister = ?",
-      now(), canister);
+  goes_back(canister);
+  run("UPDATE deployments SET ended_ns = ? WHERE canister = ?", now(),
+      canister);
   log("", canister + " gets no more releases: " + why);
 }
 

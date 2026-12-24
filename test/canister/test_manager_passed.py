@@ -55,7 +55,7 @@ class Rules:
         self.group.began(before + 1)
 
     def confirm(self) -> str:
-        argument = f'("{sha(self.wasm)}", 1 : nat64)'
+        argument = f'("{self.version}", 1 : nat64)'
         return self.group.call(MANAGER, "confirm_check", argument)
 
     def hold(self, after: str, well: bool) -> None:
@@ -90,10 +90,6 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     rules.hold("another try", False)
     group.upgrade_manager()
     rules.hold("an upgrade of the manager", False)
-    group.withdraw()
-    rules.goes_out(broken, version)
-    group.went("failed")
-    rules.hold("the same wasm approved again", False)
 
     # Out of the manager's hands, and added again
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
@@ -110,8 +106,9 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     rules.hold("added again", False)
     group.fail("", "")
 
-    # A corrected one with the same number
+    # A corrected one
     group.withdraw()
+    version = group.next_version()
     good = backend(version)
     rules.goes_out(good, version)
     group.went("done")
@@ -120,7 +117,7 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     group.upgrade_manager()
     rules.hold("an upgrade of the manager, once well", True)
 
-    # Undone, sent again, withdrawn and approved again
+    # Undone, and sent again
     group.settle(f"restore = {upgrade} : nat64")
     group.went("restored")
     assert sha(good) not in group.runs(NEAR)
@@ -130,14 +127,11 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     rules.hold("another try after the restore", True)
     group.withdraw()
     assert "not the release that goes out" in rules.confirm()
-    rules.goes_out(good, version)
-    group.went("done")
-    rules.hold("a good wasm approved again", True)
 
-    # Approved again while it is stopped: the pass of before is no answer
-    group.withdraw()
+    # A newer one while it is stopped: the pass of before is no answer
+    version = group.next_version()
     group.run("canister", "stop", NEAR)
-    rules.goes_out(good, version)
+    rules.goes_out(backend(version), version)
     group.went("failed")
     rules.hold("one that is stopped", False)
     group.run("canister", "start", NEAR)
@@ -184,6 +178,8 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
 
     # Only now it goes on
     group.withdraw()
+    version = group.next_version()
+    newest = backend(version)
     rules.goes_out(newest, version)
     group.went("done")
     rules.hold("the end", True)

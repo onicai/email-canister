@@ -46,8 +46,7 @@ def waits(group: Group) -> bool:
 
 
 def refused(group: Group, version: str, checked: int) -> str:
-    argument = f'("{group.hashes[version]}", {checked} : nat64)'
-    return group.call(MANAGER, "confirm_check", argument)
+    return group.call(MANAGER, "confirm_check", f'("{version}", {checked} : nat64)')
 
 
 def test__a_release_waits_for_a_check_of_each_group(group: Group) -> None:
@@ -170,37 +169,9 @@ def test__trying_again_checks_what_runs_there(group: Group) -> None:
     assert group.ended() == "failed" and "a table is broken" in group.note()
     assert group.paused() and not waits(group)
     assert taken in group.snapshots(NEAR)
-    # Nor is it well because the same wasm is approved once more
-    group.withdraw()
-    group.settle("resume")
-    before = group.newest()
-    group.approve(new, version)
-    group.began(before + 1)
-    assert group.ended() == "failed" and "a table is broken" in group.note()
 
 
-def test__a_corrected_release_can_have_the_same_version(group: Group) -> None:
-    put_old(group)
-    group.groups([NEAR])
-    version = group.next_version()
-    before = group.newest()
-    withdrawn = backend(version)
-    group.approve(withdrawn, version)
-    group.began(before + 1)
-    group.went("done")
-    group.withdraw()
-    corrected = backend(version)  # another end of the hold: another wasm
-    group.approve(corrected, version)
-    group.began(before + 2)
-    group.went("done")
-    assert sha(corrected) in group.runs(NEAR) and waits(group)
-    # A late click for the one that was withdrawn
-    late = f'("{sha(withdrawn)}", 1 : nat64)'
-    said = group.call(MANAGER, "confirm_check", late)
-    assert "not the release that goes out" in said and group.group_reached() == 1
-
-
-def again_in_the_queue(group: Group) -> str:
+def asked_again(group: Group) -> str:
     """Group 1 is NEAR, where the install failed, and FAR, whose last look is
     an hour away. NEAR's second try waits for that."""
     group.groups([NEAR, FAR])
@@ -214,13 +185,14 @@ def again_in_the_queue(group: Group) -> str:
     group.settle("resume")
     group.began(before + 2)
     wait_until(lambda: group.at("watch"), "the watch of the other one")
-    group.try_again(NEAR)
+    group.try_again(NEAR, begins=False)
     group.nothing_begins()
-    assert text(group.job(), "step") == "queued"
+    twice = group.call(MANAGER, "try_again", f'(principal "{group.ids[NEAR]}")')
+    assert "in the queue already" in twice
     return version
 
 
-def test__a_restore_ends_the_upgrade_in_the_queue(group: Group) -> None:
+def test__a_restore_calls_off_the_next_try(group: Group) -> None:
     old = put_old(group)
     put_old(group, FAR)
     group.groups([NEAR])
@@ -231,10 +203,9 @@ def test__a_restore_ends_the_upgrade_in_the_queue(group: Group) -> None:
     group.went("failed")
     undone = group.newest()
     group.settle("resume")
-    again_in_the_queue(group)
+    asked_again(group)
     group.settle(f"restore = {undone} : nat64")
     group.went("restored")
-    assert text(group.job(1), "step") == "cancelled"
     group.change(look_again=1)
     group.settle("resume")
     group.nothing_begins()
@@ -243,20 +214,19 @@ def test__a_restore_ends_the_upgrade_in_the_queue(group: Group) -> None:
     group.went("restored")
 
 
-def test__an_upgrade_in_the_queue_obeys_the_new_groups(group: Group) -> None:
+def test__the_next_try_obeys_the_new_groups(group: Group) -> None:
     old = put_old(group)
     put_old(group, FAR)
     put_old(group, MAILS)
-    version = again_in_the_queue(group)
-    waiting = group.newest()
+    version = asked_again(group)
     group.groups([FAR])
-    group.settle(f"restore = {waiting - 1} : nat64")  # ends FAR's watch
+    group.settle(f"restore = {group.newest()} : nat64")  # ends FAR's watch
     group.went("restored")
     group.change(look_again=1)
     group.settle("resume")
     # NEAR is in group 3 now, which the release has not reached
-    group.went("skipped", 1)
-    assert "not reached its group" in group.note(1) and sha(old) in group.runs(NEAR)
+    group.nothing_begins()
+    assert sha(old) in group.runs(NEAR)
     group.try_again(FAR)
     group.went("done")
     before = group.newest()

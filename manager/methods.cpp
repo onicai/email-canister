@@ -173,13 +173,13 @@ void approve() {
 void confirm_check() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   const std::string who = deciding_approver(ic_api);
-  std::string sha256;
+  std::string version;
   uint64_t group = 0;
   CandidArgs args;
-  args.append(CandidTypeText{&sha256});
+  args.append(CandidTypeText{&version});
   args.append(CandidTypeNat64{&group});
   ic_api.from_wire(args);
-  rollout::confirm(who, sha256, static_cast<int64_t>(group));
+  rollout::confirm(who, version, static_cast<int64_t>(group));
   steps::wake();
   ic_api.to_wire();
 }

@@ -46,7 +46,7 @@ APPROVER_CALLS = {
     "upload_chunk": '(0 : nat64, blob "x")',
     "propose": "(variant { resume })",
     "approve": '(1 : nat64, "x")',
-    "confirm_check": '("x", 1 : nat64)',
+    "confirm_check": '("1.3.0", 1 : nat64)',
     "try_again": '(principal "aaaaa-aa")',
     "cancel": "(1 : nat64)",
     "pause": '("x")',
@@ -344,6 +344,12 @@ def test__one_approver_cancels_or_withdraws_a_release() -> None:
     assert ask("cancel", f"({again} : nat64)", USER_B) == "()"
     assert state(again) == "cancelled" and "version" not in ask("releases")
     assert "the proposal is cancelled" in ask("cancel", f"({again} : nat64)", USER_B)
+    # Not any more once it was approved: neither its version nor its wasm
+    for version, data in (("1.3.0", WASM + b"\0"), ("1.4.0", WASM)):
+        sha256 = upload(data)
+        action = f'release = record {{ version = "{version}"; sha256 = "{sha256}"; '
+        said = ask("propose", f"(variant {{ {action} urgent = false }} }})", USER_A)
+        assert "was approved before" in said
 
 
 def test__pausing_takes_one_and_going_on_two() -> None:

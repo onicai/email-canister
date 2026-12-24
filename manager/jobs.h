@@ -66,9 +66,8 @@ void again(Job &job, int64_t seconds);
 // `how` is done, restored, cancelled, skipped or failed. A failure pauses the
 // queue.
 void end(Job &job, const std::string &how);
-// People decided to go back: no last look at its upgrade any more, and none
-// that waits in the queue puts the release there again
-void end_upgrades(const std::string &canister);
+// Before the last look at its upgrade: people decided to go back
+void end_watch(const std::string &canister);
 // Takes the restore or hand-back that this proposal queued out of the queue.
 // False when it began already.
 bool call_off(int64_t proposal);

@@ -149,10 +149,7 @@ std::optional<Job> next() {
               "a.ended_ns = 0)) ORDER BY id"))
     return job;
   if (rules::paused().empty()) {
-    std::optional<Job> job =
-        one("WHERE ended_ns = 0 AND step = 'queued' AND kind = 'upgrade' "
-            "ORDER BY id");
-    if (!job) job = rollout::due();
+    const std::optional<Job> job = rollout::due();
     if (job && may_begin(*job)) return job;
   }
   return one("WHERE ended_ns = 0 AND step != 'queued' ORDER BY next_ns");
@@ -210,11 +207,7 @@ void end(Job &job, const std::string &how) {
     rules::halt(name_of(job) + " " + how + ": " + job.note);
 }
 
-void end_upgrades(const std::string &canister) {
-  run("UPDATE jobs SET step = 'cancelled', ended_ns = ?, note = 'people went "
-      "back to a snapshot' WHERE canister = ? AND step = 'queued' AND "
-      "kind = 'upgrade'",
-      now(), canister);
+void end_watch(const std::string &canister) {
   std::optional<Job> job =
       one("WHERE canister = ? AND step = 'watch' ORDER BY id", canister);
   if (!job) return;

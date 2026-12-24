@@ -71,7 +71,6 @@ class Group:  # pylint: disable=too-many-public-methods
         self.folder, self.identity = folder, identity
         self.ids: Dict[str, str] = {}
         self.releases = 0
-        self.hashes: Dict[str, str] = {}  # of the newest wasm of each version
         self.present: Dict[str, Any] = {}  # what the settings have of their own
         self.me = self.run("identity", "principal").strip().splitlines()[-1]
 
@@ -148,7 +147,6 @@ class Group:  # pylint: disable=too-many-public-methods
         return wanted
 
     def approve(self, wasm: bytes, version: str) -> None:
-        self.hashes[version] = sha(wasm)
         self.ask("upload_start", f"({len(wasm)} : nat64)")
         for n, at in enumerate(range(0, len(wasm), MIB)):
             piece = wasm[at : at + MIB]
@@ -194,7 +192,7 @@ class Group:  # pylint: disable=too-many-public-methods
         return number(self.ask("status"), "group")
 
     def confirm(self, version: str, group: int) -> None:
-        self.ask("confirm_check", f'("{self.hashes[version]}", {group} : nat64)')
+        self.ask("confirm_check", f'("{version}", {group} : nat64)')
 
     def start(self, version: str, *canisters: str, begins: bool = True) -> None:
         """Lets the release go to these alone: they are group 2, and it waits
@@ -225,8 +223,11 @@ class Group:  # pylint: disable=too-many-public-methods
         time.sleep(3)
         assert self.newest() == before
 
-    def try_again(self, canister: str) -> None:
+    def try_again(self, canister: str, begins: bool = True) -> None:
+        before = self.newest()
         self.ask("try_again", f'(principal "{self.ids[canister]}")')
+        if begins:
+            self.began(before + 1)
 
     def reserve(self, canister: str) -> int:
         """Its freezing threshold, in seconds"""
@@ -273,7 +274,19 @@ class Group:  # pylint: disable=too-many-public-methods
         return text(self.job(back), "step")
 
     def went(self, how: str, back: int = 0) -> None:
-        """The job ended like this; else the test shows why it did not"""
+        """The job ended like this; else the test shows why it did not. The IC
+        refuses an install for some minutes after many of them, which the manager
+        reports as a failure: then the same once more, after a while."""
+        for _ in range(20):
+            self.ended(back)
+            if back or how == "failed" or "rate limited" not in self.note():
+                break
+            canister = re.search(r'canister = principal "([^"]+)"', self.job())
+            assert canister and self.paused()
+            self.settle("resume")
+            time.sleep(20)
+            [name] = [n for n, i in self.ids.items() if i == canister.group(1)]
+            self.try_again(name)
         assert self.ended(back) == how, f"{self.job(back)} {self.events()[:6000]}"
 
     def note(self, back: int = 0) -> str:
