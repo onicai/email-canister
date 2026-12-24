@@ -4,6 +4,7 @@
 |---|---|---|
 | SQLite 3.54.1, with FTS5 | `vendor/sqlite3/` | Public domain |
 | libetpan, commit `13c00bd3` (RFC 5322 and MIME parsers only) | `vendor/libetpan/`, local changes in `PATCHES.md` | BSD-3-Clause, see `vendor/libetpan/COPYRIGHT` |
+| certified-assets 0.1.0, which serves the webmail wasm's files with certificates; the release archive, sha256 `2510b4f6750e55e0c738b0352687928ac24d974ea256e0869764eb284c9706d7`, unchanged | `vendor/certified-assets/` | MIT, see `vendor/certified-assets/LICENSE` |
 | The build toolchain's IC runtime, linked into the wasm | from the build toolchain | MIT |
 | ic-wasi-polyfill, commit `9f379a4c` | from the build toolchain | MIT |
 | stable-fs 0.13.1, the file system on stable memory | through ic-wasi-polyfill | MIT |

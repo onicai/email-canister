@@ -131,6 +131,8 @@ icp deploy webmail --environment ic
 
 Without a brand of your own, the webmail has its default look: the email-canister logo and icons, in the onicai brand's colours, with "email-canister" in the browser tab and "Mail" on the sign-in page. To show your own name, logo and colours instead, put a `brand.json` and your files in a `brand/` folder, as `vendor/email-canister/webmail/README.md` describes, and add `--brand brand` to the `node` command. To replace only the logo, start from a copy of `vendor/email-canister/webmail/default-brand/` and follow that README's steps, which include deleting the copy's `manifest.json`. The script writes the settings into `settings.json` and writes `.well-known/ic-smtp-canister-id`, which names the backend. To have the webmail also answer on an address of your own, such as `mail.example.com`, see step 9.
 
+The release also has this webmail as one wasm, which shows on the IC which release runs and lets nobody upload files: see [The webmail as one wasm](webmail-canister.md). It can be the domain canister of step 6 too. The rest of this guide is the same.
+
 ## 5. Set up the sending side
 
 Skip this step if you only want to receive mail for now. With a domain bought through Caffeine you still need the app itself, for step 6.

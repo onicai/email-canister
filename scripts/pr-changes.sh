@@ -43,7 +43,7 @@ if grep -qx 'docs/upgrade-guide\.md' <<<"$files"; then replica=true; fi
 build=false
 if [ "$replica" = true ] || [ "$webmail" = true ]; then build=true; fi
 toolchain=false
-if grep -qE '^(docker/|\.dockerignore$|scripts/build_(wasm|webmail)_docker\.sh$|scripts/make-release-zip\.sh$)' <<<"$code"; then
+if grep -qE '^(docker/|\.dockerignore$|scripts/build_(wasm|webmail|webmail_wasm)_docker\.sh$|scripts/make-release-zip\.sh$)' <<<"$code"; then
   toolchain=true
 fi
 echo "build=$build"

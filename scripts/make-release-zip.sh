@@ -12,6 +12,7 @@ version=$(cat version.txt)
 name="email-canister_v$version"
 [[ -f "docs/release-notes/v$version.md" ]] || { echo "docs/release-notes/v$version.md is missing" >&2; exit 1; }
 for file in out/email-canister.wasm out/email-canister.wasm.sha256 out/email-canister.did out/BUILD-PROVENANCE.txt \
+  out/webmail.wasm out/webmail.wasm.sha256 out/webmail.did \
   out/webmail/dist/index.html out/webmail/dist.sha256 out/webmail/PROVENANCE.txt; do
   [[ -f "$file" ]] || { echo "$file is missing: run make docker-build" >&2; exit 1; }
 done
@@ -20,8 +21,13 @@ grep -qx "version=$version" out/BUILD-PROVENANCE.txt || { echo "out/ was built f
 head=$(git rev-parse HEAD)
 grep -qx "commit=$head" out/BUILD-PROVENANCE.txt && grep -qx "webmail_commit=$head" out/webmail/PROVENANCE.txt ||
   { echo "out/ was not built from $head without local changes: commit, then make docker-build" >&2; exit 1; }
-[[ "$(sha256sum out/email-canister.wasm | cut -d ' ' -f 1)" == "$(cat out/email-canister.wasm.sha256)" ]] ||
-  { echo "out/email-canister.wasm does not match its sha256" >&2; exit 1; }
+for wasm in out/email-canister.wasm out/webmail.wasm; do
+  [[ "$(sha256sum "$wasm" | cut -d ' ' -f 1)" == "$(cat "$wasm.sha256")" ]] ||
+    { echo "$wasm does not match its sha256" >&2; exit 1; }
+done
+# Built from this very webmail
+grep -qx "webmail_wasm_sha256=$(cat out/webmail.wasm.sha256)" out/webmail/PROVENANCE.txt ||
+  { echo "out/webmail.wasm is not of the webmail in out/: rebuild" >&2; exit 1; }
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -30,7 +36,8 @@ mkdir -p "$root/build" "$root/webmail" "$root/domain" "$root/scripts" "$root/doc
 
 cp version.txt README.md README-Release-Guide.md LICENSE THIRD_PARTY.md ROADMAP.md "$root/"
 cat out/BUILD-PROVENANCE.txt out/webmail/PROVENANCE.txt >"$root/BUILD-PROVENANCE.txt"
-cp out/email-canister.wasm out/email-canister.wasm.sha256 out/email-canister.did "$root/build/"
+cp out/email-canister.wasm out/email-canister.wasm.sha256 out/email-canister.did \
+  out/webmail.wasm out/webmail.wasm.sha256 out/webmail.did "$root/build/"
 cp -R out/webmail/dist "$root/webmail/dist"
 cp out/webmail/dist.sha256 out/webmail/dist.sha256sums out/webmail/brand.mjs out/webmail/brand.d.mts \
   out/webmail/default.json out/webmail/README.md "$root/webmail/"
@@ -38,7 +45,7 @@ cp -R out/webmail/default-brand "$root/webmail/default-brand"
 cp -R bridge "$root/bridge"
 cp domain/domain.mjs "$root/domain/"
 cp scripts/configure.sh scripts/check.sh "$root/scripts/"
-cp docs/design.md docs/setup-guide.md docs/upgrade-guide.md docs/how-it-works.html "$root/docs/"
+cp docs/design.md docs/setup-guide.md docs/upgrade-guide.md docs/webmail-canister.md docs/how-it-works.html "$root/docs/"
 cp docs/release-notes/v*.md "$root/docs/release-notes/"
 # macOS metadata files, present when the repo is on a drive such as exFAT
 find "$root" \( -name '._*' -o -name .DS_Store \) -delete

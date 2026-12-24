@@ -454,12 +454,13 @@ jobs:
           persist-credentials: ${{ env.CHECKOUT_CREDENTIALS }}
       - name: build the toolchain image
         run: make docker-build-base
-      - name: build the wasm and the webmail
+      - name: build the wasm, the webmail and its wasm
         run: make docker-build
       - name: hashes
         run: |
           echo "wasm    $(cat out/email-canister.wasm.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "webmail $(cat out/webmail/dist.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "webmail wasm $(cat out/webmail.wasm.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: the release zip, as the release workflow packs it
         env:
           NEUTRAL_DENYLIST_TEXT: ${{ secrets.NEUTRAL_DENYLIST_TEXT }}

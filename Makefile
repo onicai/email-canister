@@ -60,7 +60,7 @@ endif
 	  --name webmail_files --exclude .ic-assets.json5
 	rm -f build/*.o
 	trap 'rm -f build/*.o' EXIT INT TERM; \
-	icpp build-wasm --to-compile mine-no-lib --config icpp-webmail.toml
+	icpp build-wasm --to-compile mine-no-lib --config icpp-webmail.toml --generate-bindings no
 
 # The test build adds hooks that inject failures; never deploy it
 build-test:
@@ -195,7 +195,7 @@ print-%:
 # ---------------------------------------------------------------------------
 # Reproducible builds, as a release makes them. Results go to out/.
 #   make docker-build-base      once: the pinned toolchain image (slow)
-#   make docker-build           the wasm and the webmail, with their hashes
+#   make docker-build           the wasm, the webmail and its wasm, with their hashes
 #   make release-zip            out/email-canister_v<version>.zip
 COMPOSE := docker compose -f docker/docker-compose.yml
 # Recorded in the provenance; -dirty when tracked files differ from the commit
@@ -204,12 +204,12 @@ export SOURCE_COMMIT := $(shell git rev-parse HEAD)$(shell git diff --quiet HEAD
 VERIFY_CANISTER ?=
 VERIFY_NETWORK ?= ic
 
-.PHONY: docker-build-base docker-build docker-build-wasm docker-build-webmail docker-verify-wasm docker-shell release-zip
+.PHONY: docker-build-base docker-build docker-build-wasm docker-build-webmail docker-build-webmail-wasm docker-verify-wasm docker-shell release-zip
 
 docker-build-base:
 	$(COMPOSE) build base
 
-docker-build: docker-build-wasm docker-build-webmail
+docker-build: docker-build-webmail-wasm
 
 docker-build-wasm:
 	@# Docker's bind mount tags out/ with an extended attribute; on a drive
@@ -222,6 +222,10 @@ docker-build-wasm:
 docker-build-webmail:
 	mkdir -p out
 	$(COMPOSE) run --rm webmail
+
+# In the image that docker-build-wasm makes
+docker-build-webmail-wasm: docker-build-wasm docker-build-webmail
+	$(COMPOSE) run --rm wasm bash scripts/build_webmail_wasm_docker.sh
 
 # Rebuilds the wasm and compares it with what a canister runs
 docker-verify-wasm: docker-build-wasm
