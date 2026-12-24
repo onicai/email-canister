@@ -42,12 +42,12 @@ The settings name the deployments of group 1, such as a test deployment, and of 
 
 1. A release that was approved goes to group 1 by itself.
 2. Once the release passed the last look at every deployment of the group, it waits. `status` says since when. An approver now checks those deployments by hand.
-3. One approver calls `confirm_check` with the version and the group, and the release goes to group 2. There it waits again, and after the second check it goes to group 3.
+3. One approver calls `confirm_check` with the release's sha256 and the group, and the release goes to group 2. There it waits again, and after the second check it goes to group 3.
 
 - **It always stops**, also at a group without deployments, and also for an urgent release. So a mistake in the settings cannot send a release to everyone at once.
 - **A newer release takes the place of the one on its way**, and starts at group 1. Withdrawing a release stops it at once. Neither touches the deployment in hand once its wasm is being sent, except that a withdrawn release is not installed any more.
 - **A failure pauses everything.** After people let it go on, the deployment that failed is left as it is until an approver calls `try_again` for it, or a newer release comes. Until then its group is not done.
-- **Only a check counts.** `deployments` shows as `passed` the wasm that passed its last look there. An install or a restore clears that, and so does a check that fails. When a deployment runs the release already, the manager installs nothing and only checks it. One that gives no answer to that check does not pass, but pauses nothing. The same goes for one that runs a newer release: as long as it is in group 1 or 2, the older one goes no further.
+- **Only a check counts.** `deployments` shows as `passed` the wasm that passed its last look there. That is cleared when another upgrade begins there, also one that fails, and before a restore. When a deployment runs the release already, the manager installs nothing and only checks it. One that gives no answer to that check does not pass, but pauses nothing. The same goes for one that runs a newer release: as long as it is in group 1 or 2, the older one goes no further.
 - **A deployment with too few cycles is skipped.** That pauses nothing. The manager looks at it again each day, and upgrades it once it can pay for that.
 - **A deployment without a program**, as the IC removes that once the cycles are gone, is marked as ended. The manager installs nothing into it until it is added again. The same goes for one that the manager no longer controls, after a failure that pauses the queue once.
 

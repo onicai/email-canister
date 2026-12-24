@@ -53,15 +53,17 @@ std::optional<jobs::Job> due();
 int64_t waits_since(const Release &release);
 
 // An approver looked at the deployments of this group by hand: the release may
-// go to the next one
-void confirm(const std::string &who, const std::string &version, int64_t group);
+// go to the next one. Named by its hash, as a corrected one can have the same
+// version.
+void confirm(const std::string &who, const std::string &sha256, int64_t group);
 
 // Queues the present release once more for one deployment where it failed, was
 // undone or was skipped
 void try_again(const std::string &who, const std::string &canister);
 
 // The deployment is about to get another program, by an install or a restore:
-// what passed its check there counts no more. Called before the IC is asked.
+// what passed its check there counts no more. Called when an upgrade begins,
+// however that ends, and before a snapshot is loaded.
 void changes(const std::string &canister);
 
 // The one place where a release passes at a deployment, or does not: the last

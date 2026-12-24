@@ -210,7 +210,11 @@ void end(Job &job, const std::string &how) {
     rules::halt(name_of(job) + " " + how + ": " + job.note);
 }
 
-void end_watch(const std::string &canister) {
+void end_upgrades(const std::string &canister) {
+  run("UPDATE jobs SET step = 'cancelled', ended_ns = ?, note = 'people went "
+      "back to a snapshot' WHERE canister = ? AND step = 'queued' AND "
+      "kind = 'upgrade'",
+      now(), canister);
   std::optional<Job> job =
       one("WHERE canister = ? AND step = 'watch' ORDER BY id", canister);
   if (!job) return;

@@ -71,6 +71,7 @@ class Group:  # pylint: disable=too-many-public-methods
         self.folder, self.identity = folder, identity
         self.ids: Dict[str, str] = {}
         self.releases = 0
+        self.hashes: Dict[str, str] = {}  # of the newest wasm of each version
         self.present: Dict[str, Any] = {}  # what the settings have of their own
         self.me = self.run("identity", "principal").strip().splitlines()[-1]
 
@@ -147,6 +148,7 @@ class Group:  # pylint: disable=too-many-public-methods
         return wanted
 
     def approve(self, wasm: bytes, version: str) -> None:
+        self.hashes[version] = sha(wasm)
         self.ask("upload_start", f"({len(wasm)} : nat64)")
         for n, at in enumerate(range(0, len(wasm), MIB)):
             piece = wasm[at : at + MIB]
@@ -192,7 +194,7 @@ class Group:  # pylint: disable=too-many-public-methods
         return number(self.ask("status"), "group")
 
     def confirm(self, version: str, group: int) -> None:
-        self.ask("confirm_check", f'("{version}", {group} : nat64)')
+        self.ask("confirm_check", f'("{self.hashes[version]}", {group} : nat64)')
 
     def start(self, version: str, *canisters: str, begins: bool = True) -> None:
         """Lets the release go to these alone: they are group 2, and it waits
@@ -269,6 +271,10 @@ class Group:  # pylint: disable=too-many-public-methods
 
         wait_until(over, f"the job's end: {self.job(back)}", seconds)
         return text(self.job(back), "step")
+
+    def went(self, how: str, back: int = 0) -> None:
+        """The job ended like this; else the test shows why it did not"""
+        assert self.ended(back) == how, f"{self.job(back)} {self.events()[:6000]}"
 
     def note(self, back: int = 0) -> str:
         return text(self.job(back), "note")

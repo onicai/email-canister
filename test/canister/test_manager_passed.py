@@ -55,7 +55,7 @@ class Rules:
         self.group.began(before + 1)
 
     def confirm(self) -> str:
-        argument = f'("{self.version}", 1 : nat64)'
+        argument = f'("{sha(self.wasm)}", 1 : nat64)'
         return self.group.call(MANAGER, "confirm_check", argument)
 
     def hold(self, after: str, well: bool) -> None:
@@ -82,29 +82,31 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     version = group.next_version()
     broken = backend(version, held_until_ns=None, problems=["a table is broken"])
     rules.goes_out(broken, version)
-    assert group.ended() == "failed" and sha(broken) in group.runs(NEAR)
+    group.went("failed")
+    assert sha(broken) in group.runs(NEAR)
     rules.hold("a failed check", False)
     group.try_again(NEAR)
-    assert group.ended() == "failed"
+    group.went("failed")
     rules.hold("another try", False)
     group.upgrade_manager()
     rules.hold("an upgrade of the manager", False)
     group.withdraw()
     rules.goes_out(broken, version)
-    assert group.ended() == "failed"
+    group.went("failed")
     rules.hold("the same wasm approved again", False)
 
     # Out of the manager's hands, and added again
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
     group.fail("", "", grace=5)
     group.try_again(NEAR)
-    assert group.ended() == "failed" and group.ended_at(NEAR)
+    group.went("failed")
+    assert group.ended_at(NEAR)
     group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     before = group.newest()
     group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
     group.settle("resume")
     group.began(before + 1)
-    assert group.ended() == "failed"
+    group.went("failed")
     rules.hold("added again", False)
     group.fail("", "")
 
@@ -112,7 +114,7 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     group.withdraw()
     good = backend(version)
     rules.goes_out(good, version)
-    assert group.ended() == "done"
+    group.went("done")
     rules.hold("a good release", True)
     upgrade = group.newest()
     group.upgrade_manager()
@@ -120,16 +122,42 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
 
     # Undone, sent again, withdrawn and approved again
     group.settle(f"restore = {upgrade} : nat64")
-    assert group.ended() == "restored" and sha(good) not in group.runs(NEAR)
+    group.went("restored")
+    assert sha(good) not in group.runs(NEAR)
     rules.hold("a restore", False)
     group.try_again(NEAR)
-    assert group.ended() == "done"
+    group.went("done")
     rules.hold("another try after the restore", True)
     group.withdraw()
     assert "not the release that goes out" in rules.confirm()
     rules.goes_out(good, version)
-    assert group.ended() == "done"
+    group.went("done")
     rules.hold("a good wasm approved again", True)
+
+    # Approved again while it is stopped: the pass of before is no answer
+    group.withdraw()
+    group.run("canister", "stop", NEAR)
+    rules.goes_out(good, version)
+    group.went("failed")
+    rules.hold("one that is stopped", False)
+    group.run("canister", "start", NEAR)
+    group.try_again(NEAR)
+    group.went("done")
+    rules.hold("once it runs again", True)
+
+    # Its databases are only looked at once all mailboxes are converted
+    group.withdraw()
+    version = group.next_version()
+    slow = backend(version, held_until_ns=None, waiting=3)
+    rules.goes_out(slow, version)
+    group.went("failed")
+    rules.hold("mailboxes that wait", False)
+    group.fail("", "", grace=5)
+    group.try_again(NEAR)
+    group.went("failed")
+    assert "still wait for their conversion" in group.note()
+    rules.hold("mailboxes that wait for ever", False)
+    group.withdraw()
 
     # Set aside, and back
     older, version = group.next_version(), group.next_version()
@@ -144,22 +172,24 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     wait_until(aside, "that it is set aside")
     rules.hold("set aside", False)
     group.fail("", "")
-    assert group.ended() == "done"
+    group.went("done")
     rules.hold("no longer aside", True)
 
     # An older release than the one that runs there
     group.withdraw()
     rules.goes_out(backend(older), older)
-    assert group.ended() == "cancelled" and sha(newest) in group.runs(NEAR)
+    group.went("cancelled")
+    assert sha(newest) in group.runs(NEAR)
     rules.hold("an older release", False)
 
     # Only now it goes on
     group.withdraw()
     rules.goes_out(newest, version)
-    assert group.ended() == "done"
+    group.went("done")
     rules.hold("the end", True)
     before = group.newest()
     group.confirm(version, 1)
     group.began(before + 1)
-    assert group.ended() == "done" and sha(newest) in group.runs(FAR)
+    group.went("done")
+    assert sha(newest) in group.runs(FAR)
     assert passed(group, FAR) == sha(newest)

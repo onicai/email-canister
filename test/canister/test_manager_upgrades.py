@@ -427,6 +427,25 @@ def test__only_a_known_older_release_is_upgraded(group: Group) -> None:
     assert "waits_since_ns = null" in group.ask("status")
 
 
+def test__an_upgrade_that_installed_nothing_leaves_nothing(group: Group) -> None:
+    old = put_old(group)
+    group.set_reserve(NEAR, 90)
+    group.change(keep=1)
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.fail("install", "refuse")
+    group.start(version, NEAR)
+    group.went("failed")
+    assert sha(old) in group.runs(NEAR)
+
+    def tidy() -> bool:
+        group.ask("wake")
+        return not group.snapshots(NEAR) and group.reserve(NEAR) == 90 * DAY
+
+    wait_until(tidy, "its own reserve, without the snapshot")
+    group.change(keep=3600)
+
+
 def test__a_deployment_that_does_not_stop_goes_on(group: Group) -> None:
     stub = (ROOT / "test/relay_stub/build/relay_stub.wasm").read_bytes()
     known = group.next_version()

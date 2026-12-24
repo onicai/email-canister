@@ -261,7 +261,7 @@ bool before_stop(const Job &job) {
 }
 
 // Why this deployment is not upgraded now, and how its job then ends:
-// cancelled or failed. Or "check" when it runs the release already, and an
+// cancelled, skipped or failed. Or "check" when it runs the release already, and an
 // empty `how` when it can be upgraded.
 struct Unfit {
   std::string how;
@@ -273,6 +273,9 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
     return {"cancelled", "a newer release took its place"};
   if (status.status != IC_API::CanisterStatus::Running)
     return {"failed", "it is not running"};
+  // The groups may have changed while it was in the queue
+  if (rollout::group_of(rules::present(), job.canister) > release->group)
+    return {"skipped", "the release has not reached its group yet"};
   const std::string present = runs(status);
   if (present == job.sha256) return {"check", ""};
   Query known("SELECT version FROM known WHERE sha256 = ?", present);
@@ -437,6 +440,11 @@ std::string wrong(const Job &job, const Health &health) {
     return plain("it says that it is version " + health.version);
   if (!health.problems.empty()) return plain(health.problems.front());
   return "";
+}
+
+std::string still_wait(const Health &health) {
+  return "mailboxes that still wait for their conversion: " +
+         std::to_string(health.waiting);
 }
 
 // The steps of a job. Each replies whether to go on at once.
@@ -695,7 +703,6 @@ IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   const std::vector<IC_Blob> pieces = piece_hashes(job.proposal);
-  rollout::changes(job.canister);
   asking(job, status);
   auto installed = co_await made(
       job.step, IC_Management::install_chunked_code(
@@ -736,6 +743,11 @@ IC_Task<bool> start_it(Job job, IC_CanisterStatus status, uint64_t run) {
     // A release that people withdrew halfway is no failure
     const bool withdrawn = job.kind == jobs::k_upgrade && !approved(job) &&
                            runs(status) != job.sha256;
+    // Nothing was installed, so there is nothing to go back from
+    if (job.step == "reopen" && !job.snapshot.empty() &&
+        runs(status) == job.old_sha256)
+      jobs::keep_snapshot(job.id,
+                          static_cast<int64_t>(rules::present().keep_seconds));
     if (job.step == "start") jobs::go(job, "check");
     else if (job.step == "undo_start") jobs::end(job, "restored");
     else jobs::end(job, withdrawn ? "cancelled" : "failed");
@@ -822,8 +834,7 @@ IC_Task<bool> check(Job job, uint64_t run) {
       jobs::again(job, 5);
       co_return false;
     }
-    job.note = "mailboxes that still wait for their conversion: " +
-               std::to_string(health->waiting);
+    job.note = still_wait(*health);
     jobs::go(job, "undo_stop");
     co_return true;
   }
@@ -904,10 +915,18 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
     std::optional<Health> health = co_await ask_health(job, run);
     if (gone(run)) co_return false;
     if (!health) {
-      jobs::again(job, 20);
+      jobs::again(job, soon(20));
       co_return false;
     }
     job.note = wrong(job, *health);
+    // The backend looks at its databases only once all of them are converted
+    if (job.note.empty() && health->waiting != 0) {
+      job.note = still_wait(*health);
+      if (job.tries < k_max_tries) {
+        jobs::again(job, soon(20));
+        co_return false;
+      }
+    }
     job.tries = 0;
     jobs::save(job);
   } else {
@@ -946,7 +965,7 @@ IC_Task<bool> look_back(Job job, uint64_t run) {
     co_return false;
   }
   // An upgrade can be undone before its last look
-  jobs::end_watch(job.canister);
+  jobs::end_upgrades(job.canister);
   job.note.clear();
   jobs::go(job, "undo_stop");
   co_return true;
@@ -1043,6 +1062,7 @@ IC_Task<bool> step(uint64_t run) {
   g_in_hand = job.canister;
 #endif
   if (job.step == "queued") {
+    if (job.kind == jobs::k_upgrade) rollout::changes(job.canister);
     jobs::go(job, job.kind == jobs::k_upgrade   ? "look"
                   : job.kind == jobs::k_restore ? "look_back"
                                                 : "hand_back");

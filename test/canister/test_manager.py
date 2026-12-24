@@ -46,7 +46,7 @@ APPROVER_CALLS = {
     "upload_chunk": '(0 : nat64, blob "x")',
     "propose": "(variant { resume })",
     "approve": '(1 : nat64, "x")',
-    "confirm_check": '("1.3.0", 1 : nat64)',
+    "confirm_check": '("x", 1 : nat64)',
     "try_again": '(principal "aaaaa-aa")',
     "cancel": "(1 : nat64)",
     "pause": '("x")',

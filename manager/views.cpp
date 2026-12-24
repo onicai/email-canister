@@ -167,15 +167,18 @@ void status() {
   r.append("paused", CandidTypeOptText{paused});
   r.append("idle", CandidTypeBool{jobs::idle()});
   std::optional<std::string> version;
+  std::optional<std::string> sha256;
   int64_t group = 0;
   int64_t waits_since = 0;
   if (const std::optional<rollout::Release> release = rollout::present()) {
     version = release->version;
+    sha256 = release->sha256;
     group = release->group;
     waits_since = rollout::waits_since(*release);
   }
   CandidTypeRecord going_out;
   going_out.append("version", CandidTypeOptText{version});
+  going_out.append("sha256", CandidTypeOptText{sha256});
   going_out.append("group", nat64(group));
   going_out.append("waits_since_ns", opt_time(waits_since));
   r.append("rollout", going_out);

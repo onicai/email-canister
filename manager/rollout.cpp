@@ -153,10 +153,9 @@ int64_t waits_since(const Release &release) {
                          release.proposal));
 }
 
-void confirm(const std::string &who, const std::string &version,
-             int64_t group) {
+void confirm(const std::string &who, const std::string &sha256, int64_t group) {
   const std::optional<Release> release = present();
-  if (!release || release->version != version)
+  if (!release || release->sha256 != sha256)
     IC_API::trap("this is not the release that goes out");
   // Named, so that a second click for one group does not count for the next
   if (release->group != group || group >= k_last_group)
@@ -165,7 +164,7 @@ void confirm(const std::string &who, const std::string &version,
     IC_API::trap("upgrades are paused: " + rules::paused());
   if (const std::string canister = without_it(*release); !canister.empty())
     IC_API::trap(canister + " does not have the release yet");
-  log(who, "confirmed the check of release " + version + " on group " +
+  log(who, "confirmed the check of release " + release->version + " on group " +
                std::to_string(group));
   go_to(*release, group + 1);
 }
