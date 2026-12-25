@@ -1,7 +1,9 @@
 // The manager of a group of mail deployments: it upgrades their backends and
 // webmails to the releases that its approvers approved. An approver is a principal in the
-// settings. What it holds is public, and names no deployment but by its
-// canister id.
+// settings, and operators prepare what they decide. What it holds is public,
+// but only approvers and operators see which canisters are under it: for others,
+// a text has "(hidden)" in place of each id, domain and mail address. That is no
+// secrecy, as anyone can look up the canisters that another one controls.
 
 // How many approvals an action needs, and how long it then waits
 type Level = record { approvals : nat64; wait_seconds : nat64 };
@@ -22,6 +24,11 @@ type Settings = record {
   hold_seconds : nat64; // how long a new version refuses mail at most, 600 to 1800
   look_again_seconds : nat64; // from letting mail in to the last look
   keep_seconds : nat64; // a snapshot, after its upgrade
+  // Up to 20, none of them an approver: they upload, propose, ask for another
+  // try and see everything, but decide nothing
+  operators : vec principal;
+  creator : opt principal; // the canister that may call set_up
+  new_per_day : nat64; // how many new deployments it may ask for, up to 100
 };
 
 type Action = variant {
@@ -53,7 +60,8 @@ type Proposal = record {
   id : nat64;
   text : text; // what it does, in full
   // The sha256 of three lines: this manager's id, the proposal's and the text,
-  // without a newline at the end. An approval names it.
+  // without a newline at the end. An approval names it. Empty for others, when
+  // something is hidden from them in the text.
   hash : text;
   proposed_by : principal;
   created_ns : nat64;
@@ -104,18 +112,20 @@ type Deployment = record {
 // the backend and after it for the others; finish, and watch for each. After a
 // failure undo_stop, undo_load and undo_start restore the snapshots, the last
 // part first, and reopen starts what is there. A restore: look_back, then the
-// undo steps.
+// undo steps. A setup, for each part: vet, then send, found and try. It installs
+// the newest release that was confirmed for group 3.
 type Upgrade = record {
   id : nat64;
-  kind : text; // upgrade, restore or hand_back
-  canister : principal; // the deployment's backend
+  kind : text; // upgrade, restore, hand_back or setup
+  canister : opt principal; // the deployment's backend, null for others
   version : text; // of the release
   part : text; // the one in hand: backend, webmail or domain canister
   // A step, or how it ended: done, restored, cancelled, failed, or skipped: it
   // has too few cycles, and is looked at again the next day
   step : text;
   note : text; // what went wrong
-  // Of its parts, from before the upgrade, each by its id in hex
+  // Of its parts, from before the upgrade, each by its id in hex. Empty
+  // for others.
   snapshots : vec record { canister : principal; snapshot : text };
   // It could not be reached or started for 30 minutes: the others go on
   // without it, and the manager still tries
@@ -145,10 +155,24 @@ type Status = record {
   paused : opt text; // since when and why no upgrade starts
   idle : bool; // no canister is in hand: the time to upgrade the manager
   rollout : Rollout;
-  settings : Settings;
+  settings : Settings; // group_1 and group_2 are empty for others
   open_proposals : nat64;
   cycles : nat;
   memory_bytes : nat64;
+};
+
+// A deployment in canisters that nobody used yet: each was made by the creator,
+// with the manager as its only controller, a freezing threshold of 90 to 360
+// days, no other settings of its own, and nothing done to it since
+type NewDeployment = record {
+  number : nat64; // the creator's own
+  backend : principal;
+  webmail : principal;
+  domain : opt principal; // that answers on the bare domain, with its website
+  website : opt text; // https://www.example.com
+  mail_domain : text; // example.com
+  addresses : vec text; // of the webmail, up to 10: mail.example.com
+  claim_hash : blob; // the SHA-256 of the code in the first admin's link
 };
 
 type Page = record { before : opt nat64; limit : nat64 }; // newest first, up to 100
@@ -156,7 +180,7 @@ type Page = record { before : opt nat64; limit : nat64 }; // newest first, up to
 type BackupPiece = record { mark : text; size : nat64; data : blob };
 
 service : (Settings) -> {
-    // For approvers only
+    // For approvers and operators
 
     // Begins the caller's upload of the backend or the webmail, a wasm of so
     // many bytes, at most 20 MiB, in place of one they began before
@@ -165,8 +189,15 @@ service : (Settings) -> {
     // Replies how many pieces are still to come.
     "upload_chunk" : (text, nat64, blob) -> (nat64);
     // Replies the proposal's id. It counts for no approval, not even the
-    // caller's own. An approver has at most 5 proposals open.
+    // caller's own. Everyone has at most 5 proposals open.
     "propose" : (Action) -> (nat64);
+    // The same release once more for one deployment where it failed, was undone
+    // or was skipped
+    "try_again" : (principal) -> ();
+    "wake" : () -> (); // looks at once for what is due
+
+    // For approvers only
+
     "approve" : (nat64, text) -> (); // the proposal's id and its hash
     // Ends an open proposal, or withdraws a release that was approved. Whoever
     // a proposal takes off the approvers cannot cancel it.
@@ -176,22 +207,28 @@ service : (Settings) -> {
     // it waits: an approver looks at them by hand and names the version and the
     // group, 1 or 2, and the release goes on to the next one.
     "confirm_check" : (text, nat64) -> ();
-    // The same release once more for one deployment where it failed, was undone
-    // or was skipped
-    "try_again" : (principal) -> ();
     "pause" : (text) -> (); // no upgrade starts any more; says why
-    "wake" : () -> (); // looks at once for what is due
     // The database, an SQLite file, from the offset on, up to 1.9 MB. The mark
     // of the first piece goes with the calls for the others, which are refused
     // once the database changed.
     "backup" : (record { offset : nat64; mark : opt text }) -> (BackupPiece) query;
+
+    // For the creator only. Replies how it goes: queued, a step, done, failed or
+    // cancelled. The same number with the same content asks for nothing new, so
+    // it is also how to look again. One that failed is not tried again, and its
+    // canisters cannot be used for another.
+    "set_up" : (NewDeployment) -> (text);
+
+    // For approvers and operators
+    "deployments" : () -> (vec Deployment) query;
 
     // For everyone
     "status" : () -> (Status) query;
     "releases" : () -> (vec Release) query;
     "proposals" : (Page) -> (vec Proposal) query;
     "upgrades" : (Page) -> (vec Upgrade) query;
-    "deployments" : () -> (vec Deployment) query;
+    // The one that this canister is a part of, if there is one
+    "deployment" : (principal) -> (vec Deployment) query;
     "events" : (Page) -> (vec Event) query;
     "dev_fail" : (text, text, nat64, nat64) -> (); // see manager/steps.cpp
 }

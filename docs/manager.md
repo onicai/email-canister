@@ -1,12 +1,12 @@
 # The manager
 
-An operator of several deployments can put one canister in charge of upgrading them: the manager, in `manager/`. Its approvers decide together, on-chain, which releases it may install and where. Its rules and its log are public.
+Whoever runs several deployments can put one canister in charge of them: the manager, in `manager/`. It upgrades them, and sets up new ones. Its approvers decide together, on-chain, which releases it may install and where. Its rules and its log are public.
 
-> **Status: in development.** It upgrades backends and webmails, and restores their snapshots. Later: topping up cycles, and creating canisters. It has its own version number and is not part of a release. Have it reviewed from outside before it controls mail that matters.
+> **Status: in development.** It upgrades backends and webmails, restores their snapshots, and installs new deployments in canisters that another canister makes. Later: topping up cycles. It has its own version number and is not part of a release. Have it reviewed from outside before it controls mail that matters.
 
 ## What it can do
 
-A canister that upgrades a deployment has to be one of its controllers, and a controller could also read, erase or replace it. The manager's limit is its code: it has no method that reads mail, downloads a deployment's snapshot, reinstalls, uninstalls or deletes a canister, or installs a wasm that was not approved. `test/test_build_config.py` holds the list of the calls it makes, and fails when the code makes another one.
+A canister that upgrades a deployment has to be one of its controllers, and a controller could also read, erase or replace it. The manager's limit is its code: it has no method that reads mail, downloads a deployment's snapshot, reinstalls, uninstalls or deletes a canister, or installs a wasm that was not approved. The first installation of a [new deployment](#a-new-deployment) is the one that is no upgrade, and the IC refuses that for a canister with a program. `test/test_build_config.py` holds the list of the calls it makes, and fails when the code makes another one.
 
 Whoever controls the manager can replace that code, and so controls every deployment under it. Choose its controllers as carefully as those of a deployment.
 
@@ -22,18 +22,20 @@ The manager upgrades all of them to the same release, or none. It checks that th
 
 ## Approvals
 
-The settings name the approvers, how many of them each kind of action needs, and how long the action then waits. The operator chooses them at the installation:
+The settings name the approvers, how many of them each kind of action needs, and how long the action then waits. You choose them at the installation:
 
-| Action                                                          | Setting      |
-| --------------------------------------------------------------- | ------------ |
-| Add a deployment, or go on after a pause                        | `routine`    |
-| Approve a release                                               | `release`    |
-| Approve an urgent release, with a shorter wait                  | `urgent`     |
-| Go back to a snapshot after mail came in, which loses that mail | `restore`    |
-| Change the settings, or hand a deployment back                  | `settings`   |
-| Upload a wasm, propose, cancel, pause, download a backup        | one approver |
-| Confirm the check of a group, or try one deployment again       | one approver |
+| Action                                                          | Setting                  |
+| --------------------------------------------------------------- | ------------------------ |
+| Add a deployment, or go on after a pause                        | `routine`                |
+| Approve a release                                               | `release`                |
+| Approve an urgent release, with a shorter wait                  | `urgent`                 |
+| Go back to a snapshot after mail came in, which loses that mail | `restore`                |
+| Change the settings, or hand a deployment back                  | `settings`               |
+| Cancel, pause, or download a backup                             | one approver             |
+| Confirm the check of a group                                    | one approver             |
+| Upload a wasm, propose, or try one deployment again             | one approver or operator |
 
+- **Operators** prepare: they upload, propose, and ask for another try, and they see everything. They approve, confirm and stop nothing, so none of them can be an approver too. For a program that uploads releases, for example.
 - A proposal says in full what it does, and has a hash. An approval names both the proposal and its hash, so that nobody approves something else than they read. Work the hash out yourself from the text you read, as one node answers a query: `printf '%s\n%s\n%s' <the manager's id> <the proposal's id> '<the text>' | shasum -a 256`. The text never has a quote in it: do not paste one that does.
 - Proposing counts for no approval. The proposer approves like everyone else.
 - The wait starts with the last approval needed. An approver who is taken off takes their approvals of open proposals with them. When the settings change, the wait of every open proposal starts again, and so does the time after which it expires.
@@ -44,11 +46,11 @@ The settings name the approvers, how many of them each kind of action needs, and
 
 ## A release
 
-A release is one version with two wasms: the backend and the webmail. An approver uploads both in pieces of 1 MiB, then proposes them together, with the version and the SHA-256 of each. The manager computes the hashes itself, and refuses the proposal when one differs. The other approvers compare both hashes with those in the release's notes, which anyone can reproduce from the source, before they approve.
+A release is one version with two wasms: the backend and the webmail. An approver or an operator uploads both in pieces of 1 MiB, then proposes them together, with the version and the SHA-256 of each. The manager computes the hashes itself, and refuses the proposal when one differs. The other approvers compare both hashes with those in the release's notes, which anyone can reproduce from the source, before they approve.
 
 ## From group to group
 
-The settings name the deployments of group 1, such as a test deployment, and of group 2, such as the operator's own. All others are group 3. A deployment that new settings move to a group that the release has reached gets it at once.
+The settings name the deployments of group 1, such as a test deployment, and of group 2, such as your own. All others are group 3. A deployment that new settings move to a group that the release has reached gets it at once.
 
 1. A release that was approved goes to group 1 by itself.
 2. Once the release passed the last look at every deployment of the group, it waits. `status` says since when. An approver now checks those deployments by hand.
@@ -56,7 +58,7 @@ The settings name the deployments of group 1, such as a test deployment, and of 
 
 - **It always stops**, also at a group without deployments, and also for an urgent release. So a mistake in the settings cannot send a release to everyone at once.
 - **A newer release takes the place of the one on its way**, and starts at group 1. Withdrawing a release stops it at once. Neither touches the deployment in hand once its wasm is being sent, except that a withdrawn release is not installed any more.
-- **A failure pauses everything.** After people let it go on, the deployment that failed is left as it is until an approver calls `try_again` for it, or a newer release comes. Until then its group is not done. That try comes when the deployment in hand is done, and a restore in the meantime calls it off.
+- **A failure pauses everything.** After people let it go on, the deployment that failed is left as it is until an approver or an operator calls `try_again` for it, or a newer release comes. Until then its group is not done. That try comes when the deployment in hand is done, and a restore in the meantime calls it off. When that try goes well, the snapshots of the one that failed get their end too.
 - **Only a check counts.** `deployments` shows as `passed` the release, by its backend's hash, that passed its last look there on all parts. An install and a restore of any part clear that. When a deployment runs the release already, the manager installs nothing and only checks it. One that gives no answer to that check does not pass, but pauses nothing. The same goes for one that runs a newer release: as long as it is in group 1 or 2, the older one goes no further.
 - **A deployment with too few cycles is skipped.** That pauses nothing. The manager looks at it again each day, and upgrades it once it can pay for that.
 - **A deployment without a program**, as the IC removes that once the cycles are gone, is marked as ended. The manager installs nothing into it until it is added again. The same goes for one of which the manager no longer controls a part, after a failure that pauses the queue once. It can be added again, also with another webmail, once its last job has ended; the manager then does nothing more with the old one, so take the manager off its controllers.
@@ -72,7 +74,7 @@ The manager upgrades one deployment at a time, and writes each step down before 
 5. **Install** the release as an upgrade, with the argument that makes the backend refuse mail for a while (`hold_seconds`): senders try again later, so no mail is lost.
 6. **Start** it, and **check** it with `upgrade_health`: the version, whether mail is still refused, the databases, and whether every mailbox file is converted.
 7. **The other parts**: the same for the webmail, then for the domain canister. Their check is `info`: the version, and the backend they belong to. Whether the page works in a browser is for the people who check a group by hand.
-8. **Finish**: mail comes in. A last look at all parts follows after `look_again_seconds`. The snapshots are deleted after `keep_seconds`, and then each part gets its own freezing threshold back. The manager tries that each hour until it works, also when the deployment has too few cycles for it and so refuses mail until a top-up; `deployments` shows it meanwhile.
+8. **Finish**: mail comes in. A last look at all parts follows after `look_again_seconds`. The snapshots are deleted after `keep_seconds`, or later while a `restore` of them is proposed (an operator's proposal counts once somebody approved it), and then each part gets its own freezing threshold back. The manager tries that each hour until it works, also when the deployment has too few cycles for it and so refuses mail until a top-up; `deployments` shows it meanwhile.
 
 What happens when something goes wrong:
 
@@ -87,12 +89,34 @@ What happens when something goes wrong:
 
 A release can only be installed this way when it knows the hold and `upgrade_health`: v1.2.4 and earlier don't. `upgrades` shows each upgrade's step and what went wrong.
 
+## A new deployment
+
+The settings can name a **creator**: a canister that makes empty canisters, for example for customers who sign up, and asks the manager to set a deployment up in them with `set_up`. It gives the mail domain, the addresses of the webmail, and the hash of the first admin's one-time link. Nobody approves that, as the creator can only cause new, empty deployments, and at most `new_per_day` of them in 24 hours.
+
+1. **Vet**, for each part, before anything is sent. The IC keeps the history of a canister, and the manager wants exactly one entry in it: that the creator made it, with the manager as its only controller. So nobody can have left anything in it, and a canister that ever held mail cannot get here. It has no program and no environment variables, only its controllers can read its snapshots, its status and its log, it has no limits of its own on memory or calls, its freezing threshold is from 90 to 360 days, and it has half a trillion cycles or more. Give each 3 trillion: the setup itself uses some, and an upgrade needs more than a trillion in each, or the deployment is skipped until a top-up.
+2. **Send** the wasm, vet the canister once more, and install it with its settings (`found`). Then see whether it answers well (`try`). First the backend, then the others.
+3. The deployment is on the list, in group 3. The normal last look follows, as `passed` shows. While a newer release is on its way, that look comes with the newer one, and when people withdrew that one, with the next release.
+
+- It gets the newest release that people confirmed for group 3, also while a newer one is on its way to groups 1 and 2. Without one, `set_up` is refused. A setup that still waits when its release is withdrawn takes the one before.
+- `set_up` replies how far it is, and the creator asks again with the same number and the same content to look again: that never makes a second deployment.
+- A setup that fails stops there, and pauses nothing. The manager does not try the same canisters again, and refuses them in another request. `upgrades` says what went wrong. The canisters stay under the manager, with cycles in them.
+- What comes next is worked out anew each time: a `restore` or `hand_back`, then an urgent release, then new deployments in the order they came, then other releases. A pause holds up all but the first.
+- When a call fails before anything is installed, the setup goes back to wait, from a minute up to an hour, and holds nobody up. After a day of that it gives up, and at once when the program itself refuses to be installed. Once its backend is installed, it goes on to its end like an upgrade, and gives up after `hold_seconds` without an answer.
+- The new webmail has a plain look, with the mail domain as its name.
+- An approver can still add a deployment that the creator did not make, with `add_deployment`.
+
+## What others can read
+
+Approvers and operators read everything. For everyone else, `deployments` is refused, `status` leaves out the deployments of groups 1 and 2, `upgrades` leaves out the canisters and their snapshots, and every text has `(hidden)` in place of an id, a domain or a mail address. The hash of a proposal with such a text is left out too. `deployment` still replies to whoever names one of its canisters. The approvers, the operators and the creator are public, and so is what they decided.
+
+This keeps the list off the manager's own pages. It is no secrecy: the canisters that a manager controls can be found on the IC in other ways, as public dashboards do.
+
 ## Setting it up
 
 1. Install the manager with your settings. Give it a freezing threshold of 180 days (`icp canister settings update`), so that it cannot run out of cycles halfway through an upgrade, and enough cycles.
 2. Add the manager as a controller of all parts of a deployment, and propose `add_deployment`.
 3. Upload and approve the release that the deployment runs, then the new one.
-4. Start with a deployment of your own. Keep a controller of your own next to the manager until you trust it: `hand_back` replaces all the controllers of all parts of a deployment, the manager included, the backend's last. It also gives the deployment its own freezing threshold back, unless it lacks the cycles for that while its snapshots are there: `events` then says so. A deployment that the manager upgraded no longer asks for new releases itself (`managed`): its new controllers turn that on again with `managed = opt false` in the argument of their next upgrade.
+4. Start with a deployment of your own. Keep a controller of your own next to the manager until you trust it: `hand_back` replaces all the controllers of all parts of a deployment, the manager included, the backend's last. It also gives the deployment its own freezing threshold back, unless it lacks the cycles for that while its snapshots are there: `events` then says so. A webmail or domain canister that the manager no longer controlled is left out, and the job's note says which. A deployment that the manager upgraded no longer asks for new releases itself (`managed`): its new controllers turn that on again with `managed = opt false` in the argument of their next upgrade.
 5. Then name the groups in the settings.
 
 Upgrade the manager itself only when `status` says `idle = true`, and stop it first: it then waits for the answers to its calls. While it runs, it refuses an upgrade as long as one of its calls is open, and it calls itself each minute.
@@ -105,4 +129,4 @@ Everything is in one SQLite file in stable memory, which survives the manager's 
 
 ## Build and test
 
-`make build-manager` builds `build/manager.wasm`, after `make build-all`. The rules' tests are in `test/canister/test_manager.py`. Those of the upgrades and the restores, in `test_manager_upgrades.py`, `test_manager_restores.py`, `test_manager_rollout.py`, `test_manager_passed.py` and `test_manager_parts.py` next to it, make every step fail once, and need `make build-manager-test`, the last one also `make build-webmail`.
+`make build-manager` builds `build/manager.wasm`, after `make build-all`. The rules' tests are in `test/canister/test_manager.py`. Those of the upgrades and the restores, in `test_manager_upgrades.py`, `test_manager_restores.py`, `test_manager_rollout.py`, `test_manager_passed.py` and `test_manager_parts.py` next to it, make every step fail once, and need `make build-manager-test`, the last one also `make build-webmail`. Those of new deployments, in `test_manager_setups.py`, run the real backend and webmail.

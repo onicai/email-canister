@@ -61,7 +61,8 @@ std::optional<jobs::Job> one(const std::string &where, const Args &...args) {
 }
 
 // The snapshots to delete some day, but not one that a proposal asks to go back
-// to, nor a later one, as a part may go back to that: add()
+// to (an operator's only once somebody approved it), nor a later one, as a part
+// may go back to that: add()
 template <class T>
 std::vector<jobs::Snapshot> snapshots_with(const std::string &condition,
                                            const T &value) {
@@ -71,7 +72,9 @@ std::vector<jobs::Snapshot> snapshots_with(const std::string &condition,
       condition +
       " AND NOT EXISTS (SELECT 1 FROM proposals o WHERE o.state = 'open' AND "
       "o.kind = 'restore' AND o.canister = jobs.canister AND "
-      "o.upgrade <= jobs.id) AND NOT EXISTS (SELECT 1 FROM jobs r WHERE "
+      "o.upgrade <= jobs.id AND (EXISTS (SELECT 1 FROM approvals a WHERE "
+      "a.proposal = o.id) OR o.proposed_by NOT IN (SELECT principal FROM "
+      "operators WHERE settings = o.present))) AND NOT EXISTS (SELECT 1 FROM jobs r WHERE "
       "r.kind = 'restore' AND r.canister = jobs.canister AND "
       "r.of <= jobs.id AND r.ended_ns = 0) "
       "ORDER BY delete_ns";
@@ -121,6 +124,12 @@ void fill(jobs::Job &job) {
         "q.job >= ?2 AND u.canister = ?3 AND u.kind = 'upgrade' AND "
         "q.undone = 0 AND (q.snapshot != '' OR q.deleted != 0))",
         job.id, job.of, job.canister);
+  else if (job.kind == k_setup)
+    run("INSERT INTO job_parts(job, part, target) "
+        "SELECT ?1, 0, backend FROM setups WHERE id = ?2 UNION ALL "
+        "SELECT ?1, 1, webmail FROM setups WHERE id = ?2 UNION ALL "
+        "SELECT ?1, 2, domain FROM setups WHERE id = ?2 AND domain != ''",
+        job.id, job.of);
   else
     run("INSERT INTO job_parts(job, part, target) SELECT ?, part, canister "
         "FROM parts WHERE deployment = ?",
@@ -172,29 +181,44 @@ Job add(const Job &job) {
 }
 
 void begin(Job &job) {
+  // From its first part, also after a failed call at another one. The release it
+  // was asked with may be withdrawn since, or an older one.
+  if (job.kind == k_setup)
+    if (const std::optional<rollout::Release> release = rollout::proven())
+      run("UPDATE jobs SET version = ?, sha256 = ?, webmail_sha256 = ?, "
+          "proposal = ?, part = 0 WHERE id = ?",
+          release->version, release->sha256, release->webmail_sha256,
+          release->proposal, job.id);
   // Another job may have changed more parts, or people the deployment
   if (job.kind != k_upgrade) fill(job);
   go(job, job.kind == k_upgrade   ? "look"
+          : job.kind == k_setup   ? "vet"
           : job.kind == k_restore ? "look_back"
                                   : "hand_back");
 }
 
-std::string restorable(int64_t upgrade) {
+std::string not_restorable(int64_t upgrade) {
   const std::optional<Job> job = one("WHERE id = ?", upgrade);
-  if (!job || job->kind != k_upgrade) IC_API::trap("no such upgrade");
+  if (!job || job->kind != k_upgrade) return "no such upgrade";
   if (job->ended_ns == 0 && job->step != "watch")
-    IC_API::trap("the upgrade has not ended yet");
+    return "the upgrade has not ended yet";
   // Else the webmail alone would go back
   if (number("SELECT count(*) FROM job_parts WHERE job = ? AND part = 0 AND "
              "snapshot != ''",
              upgrade) == 0)
-    IC_API::trap("the upgrade has no snapshot of the backend");
+    return "the upgrade has no snapshot of the backend";
   if (number("SELECT count(*) FROM job_parts p JOIN parts s ON "
              "s.canister = p.target AND s.part = p.part WHERE p.job = ? AND "
              "s.deployment = ? AND p.deleted != 0 AND p.undone = 0",
              upgrade, job->canister) != 0)
-    IC_API::trap("the upgrade has no snapshot of all its parts any more");
-  return job->canister;
+    return "the upgrade has no snapshot of all its parts any more";
+  return "";
+}
+
+std::string restorable(int64_t upgrade) {
+  if (const std::string why = not_restorable(upgrade); !why.empty())
+    IC_API::trap(why);
+  return one("WHERE id = ?", upgrade)->canister;
 }
 
 void add_restore(int64_t proposal, int64_t upgrade) {
@@ -227,21 +251,42 @@ std::optional<Job> next() {
     return job;
   // People approved these for this one deployment, so a pause, as after the
   // very failure that a restore repairs, does not hold them up
-  if (std::optional<Job> job =
-          one("WHERE ended_ns = 0 AND step = 'queued' AND kind != 'upgrade' "
-              "AND (kind = 'hand_back' OR NOT EXISTS (SELECT 1 FROM jobs a "
-              "WHERE a.canister = jobs.canister AND a.aside = 1 AND "
-              "a.ended_ns = 0)) ORDER BY id"))
+  if (std::optional<Job> job = one(
+          "WHERE ended_ns = 0 AND step = 'queued' AND "
+          "kind IN ('restore', 'hand_back') AND (kind = 'hand_back' OR NOT EXISTS (SELECT 1 FROM jobs a "
+          "WHERE a.canister = jobs.canister AND a.aside = 1 AND "
+          "a.ended_ns = 0)) ORDER BY id"))
     return job;
   if (rules::paused().empty()) {
-    const std::optional<Job> job = rollout::due();
-    if (job && may_begin(*job)) return job;
+    // An urgent release, then new deployments, as somebody waits for each and
+    // there are only so many a day, then the other releases
+    std::optional<Job> upgrade = rollout::due();
+    if (upgrade && !may_begin(*upgrade)) upgrade.reset();
+    if (upgrade && number("SELECT count(*) FROM proposals WHERE id = ? AND "
+                          "kind = 'urgent'",
+                          upgrade->proposal) != 0)
+      return upgrade;
+    if (std::optional<Job> setup =
+            one("WHERE ended_ns = 0 AND step = 'queued' AND kind = 'setup' "
+                "AND next_ns <= ? ORDER BY id",
+                now());
+        setup && rollout::proven())
+      return setup;
+    if (upgrade) return upgrade;
   }
-  return one("WHERE ended_ns = 0 AND step != 'queued' ORDER BY next_ns");
+  return one("WHERE ended_ns = 0 AND (step != 'queued' OR next_ns > ?) "
+             "ORDER BY next_ns",
+             now());
 }
 
 bool waits(const Job &job) {
-  return (job.step == "watch" || job.aside != 0) && job.next_ns > now();
+  return (job.step == "watch" || job.step == "queued" || job.aside != 0) &&
+         job.next_ns > now();
+}
+
+bool begun(const Job &job) {
+  return job.kind != k_setup || job.step == "try" || job.asked_ns != 0 ||
+         (job.part != k_backend && job.step != "vet");
 }
 
 bool idle() {
@@ -264,7 +309,9 @@ void save(const Job &job) {
 void go(Job &job, const std::string &step) {
   job.step = step;
   job.asked_ns = job.asked_at = job.next_ns = job.tries = 0;
-  job.trouble_ns = job.aside = 0;
+  // A setup that went back to the queue has not come further than before yet
+  if (begun(job)) job.trouble_ns = 0;
+  job.aside = 0;
   save(job);
   log("", name_of(job) + ": " + step +
               (job.note.empty() ? "" : " (" + job.note + ")"));
@@ -318,7 +365,7 @@ void end(Job &job, const std::string &how) {
         "kind = 'upgrade')",
         now() + keep * k_second_ns, job.id, job.canister);
   // Every deployment runs the same code: the next one would fail as well
-  if (how == "failed" || how == "restored")
+  if ((how == "failed" || how == "restored") && job.kind != k_setup)
     rules::halt(name_of(job) + " " + how + ": " + job.note);
 }
 
@@ -332,11 +379,29 @@ void end_watch(const std::string &canister) {
 
 bool call_off(int64_t proposal) {
   return run("UPDATE jobs SET step = 'cancelled', ended_ns = ? "
-             "WHERE proposal = ? AND kind != 'upgrade' AND step = 'queued'",
+             "WHERE proposal = ? AND kind IN ('restore', 'hand_back') AND "
+             "step = 'queued'",
              now(), proposal) != 0;
 }
 
+void left_out(const Job &job) {
+  run("UPDATE job_parts SET undone = 1 WHERE job = ? AND part = ?", job.id,
+      job.part);
+}
+
 void handed_back(Job &job) {
+  {
+    // Else it would look as if its new controllers had all of it
+    job.note.clear();
+    Query left("SELECT target FROM job_parts WHERE job = ? AND undone = 1 "
+               "ORDER BY part",
+               job.id);
+    while (left.next())
+      job.note += (job.note.empty() ? "not handed back, as the manager is no "
+                                      "controller of it any more: "
+                                    : ", ") +
+                  left.text(0);
+  }
   run("DELETE FROM deployments WHERE canister = ?", job.canister);
   run("DELETE FROM parts WHERE deployment = ?", job.canister);
   run("UPDATE jobs SET step = 'cancelled', ended_ns = ? WHERE canister = ? AND "
@@ -382,9 +447,7 @@ void went_back(const Job &job) {
   keep_snapshot(job.id, job.part,
                 static_cast<int64_t>(rules::present().keep_seconds));
   // The backend's snapshot can still be wanted, for its mail
-  if (job.part != k_backend)
-    run("UPDATE job_parts SET undone = 1 WHERE job = ? AND part = ?", job.id,
-        job.part);
+  if (job.part != k_backend) left_out(job);
 }
 
 void keep_snapshot(int64_t job, int64_t part, int64_t seconds) {

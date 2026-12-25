@@ -300,6 +300,8 @@ jobs:
             tests: test/canister/test_manager_parts.py -k "not (after_a_failure or not_well or withdrawn or too_late)"
           - part: the parts of a deployment, steps that fail
             tests: test/canister/test_manager_parts.py -k "after_a_failure or not_well or withdrawn or too_late"
+          - part: new deployments
+            tests: test/canister/test_manager_setups.py
           - part: the other modules
             tests: >-
               test/canister --ignore=test/canister/test_outbox.py
@@ -307,6 +309,7 @@ jobs:
               --ignore=test/canister/test_manager.py --ignore=test/canister/test_manager_upgrades.py
               --ignore=test/canister/test_manager_restores.py --ignore=test/canister/test_manager_rollout.py
               --ignore=test/canister/test_manager_passed.py --ignore=test/canister/test_manager_parts.py
+              --ignore=test/canister/test_manager_setups.py
     name: replica tests (${{ matrix.part }})
     env:
       # A dispatch that names its tests runs them in the last part alone: a

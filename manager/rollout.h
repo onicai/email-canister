@@ -46,6 +46,10 @@ void begin(int64_t proposal);
 // withdrew it
 std::optional<Release> present();
 
+// The newest one that people confirmed for all groups, also while a newer one is
+// on its way: a new deployment begins with it
+std::optional<Release> proven();
+
 int64_t group_of(const rules::Settings &settings, const std::string &canister);
 
 // The upgrade of the next deployment, not in the queue yet: none when all that

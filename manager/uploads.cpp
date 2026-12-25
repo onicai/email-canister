@@ -129,7 +129,8 @@ void drop_release(int64_t proposal) {
 
 void drop_strangers(int64_t settings) {
   run("DELETE FROM uploads WHERE principal NOT IN "
-      "(SELECT principal FROM approvers WHERE settings = ?)",
+      "(SELECT principal FROM approvers WHERE settings = ?1 UNION "
+      "SELECT principal FROM operators WHERE settings = ?1)",
       settings);
   run("DELETE FROM upload_pieces WHERE principal NOT IN "
       "(SELECT principal FROM uploads)");

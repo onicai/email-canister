@@ -348,6 +348,26 @@ def test__a_restore_also_undoes_the_second_half(group: Group, approved: str) -> 
     assert hashes(group) == old
 
 
+def test__a_webmail_without_cycles_pauses_nobody(group: Group) -> None:
+    """It gives no answer then, which is no fault of the release"""
+    put_old(group, FAR)
+    old = hashes(group)
+    memory = ("canister", "settings", "update", WEB, "--memory-allocation")
+    group.run(*memory, "20gib", "-f")
+    group.set_reserve(WEB, 90)  # 48 T for that memory, and it has 20
+    try:
+        release(group)
+        group.went("skipped")
+        assert "its webmail has too few cycles" in group.note()
+        assert not group.paused()
+        group.withdraw()
+    finally:
+        # First, as a frozen canister cannot pay for any other call
+        group.set_reserve(WEB, 30)
+        group.run(*memory, "0", "-f")
+    assert hashes(group) == old
+
+
 def test__one_part_without_cycles_leaves_all_as_they_are(group: Group) -> None:
     put_old(group, FAR)
     old = hashes(group)
@@ -422,11 +442,16 @@ def test__a_part_that_is_not_the_deployments_stops_it(
     assert not group.snapshots(FAR)
 
 
-def hand_back(group: Group, backend_of: str = FAR) -> None:
-    group.settle(
+def handing_back(group: Group, backend_of: str = FAR) -> str:
+    """The action, to this test's identity"""
+    return (
         f'hand_back = record {{ canister = principal "{group.ids[backend_of]}"; '
         f'controllers = vec {{ principal "{group.me}" }} }}'
     )
+
+
+def hand_back(group: Group, backend_of: str = FAR) -> None:
+    group.settle(handing_back(group, backend_of))
 
 
 def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
@@ -466,7 +491,10 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     assert group.reserve(DOMAIN) == 30 * DAY
     group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     group.settle("resume")
+    # Whoever approves this read of the parts from before
+    waits = new_id(group.ask("propose", f"(variant {{ {handing_back(group)} }})"))
     group.settle(deployment(group.ids[FAR], group.ids[WEB]))
+    assert group.state(waits) == "void"
     assert not group.ended_at(FAR)
     group.fail("", "", grace=5)
     for part in (FAR, DOMAIN):

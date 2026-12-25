@@ -11,6 +11,7 @@
 #include "ic_api.h"
 #include "rollout.h"
 #include "rules.h"
+#include "setups.h"
 #include "steps.h"
 #include "uploads.h"
 #include "version.h"
@@ -37,6 +38,19 @@ std::string deciding_approver(IC_API &ic_api) {
   return require_approver(ic_api);
 }
 
+// The caller, once it is an approver or an operator: what they may do decides
+// nothing by itself
+std::string require_member(IC_API &ic_api) {
+  std::string caller = ic_api.get_caller().get_text();
+  if (!rules::is_member(caller)) IC_API::trap(rules::k_members_only);
+  return caller;
+}
+
+std::string preparing_member(IC_API &ic_api) {
+  rules::settle();
+  return require_member(ic_api);
+}
+
 CandidTypeRecord level(rules::Level &level) {
   CandidTypeRecord r;
   r.append("approvals", CandidTypeNat64{&level.approvals});
@@ -59,6 +73,9 @@ CandidTypeRecord settings(rules::Settings &s) {
   r.append("hold_seconds", CandidTypeNat64{&s.hold_seconds});
   r.append("look_again_seconds", CandidTypeNat64{&s.look_again_seconds});
   r.append("keep_seconds", CandidTypeNat64{&s.keep_seconds});
+  r.append("operators", CandidTypeVecPrincipal{&s.operators});
+  r.append("creator", CandidTypeOptPrincipal{&s.creator});
+  r.append("new_per_day", CandidTypeNat64{&s.new_per_day});
   return r;
 }
 
@@ -87,14 +104,14 @@ void canister_post_upgrade() {
 void canister_inspect_message() {
   IC_API ic_api(CanisterInspectMessage{std::string(__func__)}, false);
   // Before a call costs anything. No public method is an update.
-  if (!rules::is_approver(ic_api.get_caller().get_text()))
-    IC_API::trap(k_approvers_only);
+  // The creator's calls come from a canister, and so not through here.
+  require_member(ic_api);
   ic_api.accept_message();
 }
 
 void upload_start() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  const std::string who = require_approver(ic_api);
+  const std::string who = require_member(ic_api);
   std::string program;
   uint64_t size = 0;
   CandidArgs args;
@@ -107,7 +124,7 @@ void upload_start() {
 
 void upload_chunk() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  const std::string who = require_approver(ic_api);
+  const std::string who = require_member(ic_api);
   std::string program;
   uint64_t number = 0;
   std::vector<uint8_t> data;
@@ -122,7 +139,7 @@ void upload_chunk() {
 
 void propose() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  const std::string who = deciding_approver(ic_api);
+  const std::string who = preparing_member(ic_api);
 
   std::string kind;
   std::string canister;
@@ -172,6 +189,40 @@ void propose() {
   ic_api.to_wire(CandidTypeNat64{static_cast<uint64_t>(id)});
 }
 
+void set_up() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  rules::settle();
+  const std::string who = ic_api.get_caller().get_text();
+  if (rules::present().creator != who) IC_API::trap("the creator only");
+  setups::Setup asked;
+  asked.creator = who;
+  uint64_t number = 0;
+  std::optional<std::string> domain;
+  std::optional<std::string> website;
+  CandidTypeRecord in;
+  in.append("number", CandidTypeNat64{&number});
+  in.append("backend", CandidTypePrincipal{&asked.backend});
+  in.append("webmail", CandidTypePrincipal{&asked.webmail});
+  in.append("domain", CandidTypeOptPrincipal{&domain});
+  in.append("website", CandidTypeOptText{&website});
+  in.append("mail_domain", CandidTypeText{&asked.mail_domain});
+  in.append("addresses", CandidTypeVecText{&asked.addresses});
+  in.append("claim_hash", CandidTypeVecNat8{&asked.claim_hash});
+  ic_api.from_wire(in);
+  if (number > static_cast<uint64_t>(INT64_MAX))
+    IC_API::trap("the number is too large");
+  if (domain.has_value() != website.has_value())
+    IC_API::trap("a domain canister needs its website, and only that one");
+  asked.number = static_cast<int64_t>(number);
+  asked.domain = domain.value_or("");
+  asked.website = website.value_or("");
+  const std::string state = setups::request(
+      asked, g_self,
+      steps::can_pay(ic_api.get_canister_liquid_cycle_balance()));
+  steps::wake();
+  ic_api.to_wire(CandidTypeText{state});
+}
+
 void approve() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   const std::string who = deciding_approver(ic_api);
@@ -202,7 +253,7 @@ void confirm_check() {
 
 void try_again() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  const std::string who = deciding_approver(ic_api);
+  const std::string who = preparing_member(ic_api);
   std::string canister;
   ic_api.from_wire(CandidTypePrincipal{&canister});
   rollout::try_again(who, canister);
@@ -230,7 +281,7 @@ void pause_upgrades() {
 
 void wake() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  require_approver(ic_api);
+  require_member(ic_api);
   ic_api.from_wire();
   rules::settle();
   steps::wake();

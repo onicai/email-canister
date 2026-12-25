@@ -29,7 +29,8 @@ from .manager_group import (
     while_it_sends,
 )
 from .support import number, text, wait_until
-from .test_manager import new_id
+from .test_mailbox import USER_A, principal_of
+from .test_manager import new_id, principals
 
 
 @pytest.mark.parametrize("how", ["", "lose"])
@@ -352,3 +353,30 @@ def test__an_approved_restore_can_be_called_off_until_it_begins(group: Group) ->
     assert "the proposal is cancelled" in group.call(
         MANAGER, "cancel", f"({wanted} : nat64)"
     )
+
+
+def test__an_operators_proposal_keeps_no_snapshot(group: Group) -> None:
+    """Else an operator could fill a deployment up with them, unapproved"""
+    put_old(group)
+    group.change(keep=60, operators=principals([principal_of(USER_A)]))
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.start(version, NEAR)
+    assert group.ended() == "done"
+    taken = group.snapshot()
+    assert taken in group.snapshots(NEAR)
+    restore = f"(variant {{ restore = {group.newest()} : nat64 }})"
+    wanted = new_id(group.call(MANAGER, "propose", restore, USER_A))
+
+    def gone() -> bool:
+        group.ask("wake")
+        return taken not in group.snapshots(NEAR)
+
+    wait_until(gone, "the end of the snapshot", 180)
+    assert group.state(wanted) == "open"
+    # Too late, and that is no failure that pauses everything
+    before = group.newest()
+    group.agree(wanted)
+    assert group.state(wanted) == "void" and group.newest() == before
+    assert not group.paused()
+    group.change(keep=3600, operators="vec {}")

@@ -37,6 +37,7 @@ PARTS = {
     name: [name, WEBMAIL[name]] + ([DOMAIN_OF[name]] if name in DOMAIN_OF else [])
     for name in (NEAR, FAR, MAILS)
 }
+CREATOR = "creator"  # only test_manager_setups.py makes it
 ALL_CANISTERS = [
     MANAGER,
     *(part for parts in PARTS.values() for part in parts),
@@ -47,7 +48,7 @@ ICP_YAML = (
     + "".join(
         f"  - name: {name}\n    build:\n      steps:\n"
         f"        - type: pre-built\n          path: {name}.wasm\n"
-        for name in ALL_CANISTERS
+        for name in [*ALL_CANISTERS, CREATOR]
     )
     + """
 networks:
@@ -91,6 +92,7 @@ class Group:  # pylint: disable=too-many-public-methods
         self.folder, self.identity = folder, identity
         self.ids: Dict[str, str] = {}
         self.releases = 0
+        self.apps: List[str] = []  # the two subnets
         self.present: Dict[str, Any] = {}  # what the settings have of their own
         self.me = self.run("identity", "principal").strip().splitlines()[-1]
 
@@ -108,14 +110,16 @@ class Group:  # pylint: disable=too-many-public-methods
         assert done.returncode == 0 or not ok, f"{args}: {done.stdout}{done.stderr}"
         return done.stdout + done.stderr
 
-    def call(self, canister: str, method: str, argument: str = "()") -> str:
+    def call(
+        self, canister: str, method: str, argument: str = "()", who: str = ""
+    ) -> str:
         return call_canister_api(
             icp_yaml_path=self.folder / "icp.yaml",
             canister_name=canister,
             canister_method=method,
             canister_argument=argument,
             network="local",
-            identity=self.identity,
+            identity=who or self.identity,
         )
 
     def ask(self, method: str, argument: str = "()") -> str:
@@ -197,10 +201,14 @@ class Group:  # pylint: disable=too-many-public-methods
     def settle(self, action: str) -> int:
         """Proposes and approves: one approval is enough here, without a wait"""
         wanted = new_id(self.ask("propose", f"(variant {{ {action} }})"))
+        self.agree(wanted)
+        return wanted
+
+    def agree(self, wanted: int) -> None:
+        """Approves the proposal, by this test's identity"""
         page = f"(record {{ before = opt ({wanted + 1} : nat64); limit = 1 : nat64 }})"
         told = text(self.ask("proposals", page), "hash")
         self.ask("approve", f'({wanted} : nat64, "{told}")')
-        return wanted
 
     def upload(self, program: str, wasm: bytes) -> None:
         self.ask("upload_start", f'("{program}", {len(wasm)} : nat64)')
@@ -222,13 +230,17 @@ class Group:  # pylint: disable=too-many-public-methods
             )
 
     def approve(
-        self, wasm: bytes, version: str, webmail: Optional[bytes] = None
+        self,
+        wasm: bytes,
+        version: str,
+        webmail: Optional[bytes] = None,
+        urgent: bool = False,
     ) -> None:
         """Approves this backend as a release, with a good webmail or this one"""
         webmail = webmail or webmail_module(version)
         self.upload("backend", wasm)
         self.upload("webmail", webmail)
-        self.settle(release_action(version, sha(wasm), sha(webmail)))
+        self.settle(release_action(version, sha(wasm), sha(webmail), urgent))
 
     def next_version(self) -> str:
         self.releases += 1
@@ -358,7 +370,7 @@ class Group:  # pylint: disable=too-many-public-methods
             self.ended(back)
             if back or how == "failed" or "rate limited" not in self.note():
                 break
-            canister = re.search(r'canister = principal "([^"]+)"', self.job())
+            canister = re.search(r'canister = opt principal "([^"]+)"', self.job())
             assert canister and self.paused()
             self.settle("resume")
             time.sleep(20)
@@ -417,6 +429,7 @@ def group(
             subnets = json.load(answer)["subnet_configs"]
         apps = [k for k, v in subnets.items() if v["subnet_kind"] == "Application"]
         assert len(apps) == 2
+        the.apps = apps
         for canister in ALL_CANISTERS:
             subnet = apps[canister in PARTS[FAR] + PARTS[MAILS]]
             the.run("canister", "create", canister, "--subnet", subnet)

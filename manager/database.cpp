@@ -25,9 +25,16 @@ CREATE TABLE settings(
   restore_approvals INTEGER NOT NULL, restore_wait INTEGER NOT NULL,
   settings_approvals INTEGER NOT NULL, settings_wait INTEGER NOT NULL,
   expire INTEGER NOT NULL, -- seconds, as the others
-  hold INTEGER NOT NULL, look_again INTEGER NOT NULL, keep INTEGER NOT NULL
+  hold INTEGER NOT NULL, look_again INTEGER NOT NULL, keep INTEGER NOT NULL,
+  creator TEXT NOT NULL, -- the canister that asks for new deployments, or ''
+  new_per_day INTEGER NOT NULL
 );
 CREATE TABLE approvers(
+  settings INTEGER NOT NULL,
+  principal TEXT NOT NULL,
+  PRIMARY KEY(settings, principal)
+) WITHOUT ROWID;
+CREATE TABLE operators( -- they prepare, and decide nothing
   settings INTEGER NOT NULL,
   principal TEXT NOT NULL,
   PRIMARY KEY(settings, principal)
@@ -98,7 +105,9 @@ CREATE TABLE releases(
   approved_ns INTEGER NOT NULL DEFAULT 0,
   -- The last group it may go to: 0 for all but the present one
   reached INTEGER NOT NULL DEFAULT 0,
-  since_ns INTEGER NOT NULL DEFAULT 0 -- since when
+  since_ns INTEGER NOT NULL DEFAULT 0, -- since when
+  -- When people confirmed the last check, so that it may go to everyone
+  proven_ns INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE release_pieces( -- 1 MiB each, as an install takes them
   proposal INTEGER NOT NULL,
@@ -134,6 +143,21 @@ CREATE TABLE parts( -- the canisters of the deployments: jobs.h
   reserve_next_ns INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
+CREATE TABLE setups( -- the new deployments that the creator asked for: setups.h
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  creator TEXT NOT NULL,
+  number INTEGER NOT NULL, -- the creator's own for it
+  backend TEXT NOT NULL,
+  webmail TEXT NOT NULL,
+  domain TEXT NOT NULL, -- canister, or empty
+  website TEXT NOT NULL, -- of the domain canister, or empty
+  mail_domain TEXT NOT NULL,
+  addresses TEXT NOT NULL, -- of the webmail, each followed by a space
+  claim_hash BLOB NOT NULL,
+  created_ns INTEGER NOT NULL,
+  UNIQUE(creator, number)
+);
+
 CREATE TABLE jobs( -- see jobs.h
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,
@@ -167,7 +191,8 @@ CREATE TABLE job_parts( -- what a job does to each canister
   snapshots_before TEXT NOT NULL DEFAULT '',
   delete_ns INTEGER NOT NULL DEFAULT 0, -- when to delete the snapshot
   deleted INTEGER NOT NULL DEFAULT 0, -- 1 once that is done
-  undone INTEGER NOT NULL DEFAULT 0, -- 1 when this part went back by itself
+  -- 1 when this part went back by itself, or was left out of a hand-back
+  undone INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(job, part)
 ) WITHOUT ROWID;
 CREATE INDEX jobs_open ON jobs(id) WHERE ended_ns = 0;

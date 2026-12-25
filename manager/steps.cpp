@@ -13,6 +13,16 @@
 //                     back to the snapshot, only while no mail can have come in
 //   finish, watch     mail comes in: from here on, only people can undo it
 //
+// A new deployment (setups.h) has steps of its own, for canisters that never
+// held anything:
+//
+//   vet               each part is new, and only the manager's
+//   send, found, try  one part after the other: its wasm, the first
+//                     installation, and whether it answers well
+//
+// Only found installs without an upgrade. It asks for the history again right
+// before, and the IC refuses it for a canister that has a program.
+//
 // A deployment has more than one part (jobs.h). look asks all of them, then
 // reserve and send make all of them ready. stop to check changes one part after
 // the other, the backend first: it refuses mail until all are well. When one
@@ -38,6 +48,7 @@
 #include "jobs.h"
 #include "rollout.h"
 #include "rules.h"
+#include "setups.h"
 #include "sha256.h"
 #include "uploads.h"
 
@@ -81,6 +92,13 @@ const __uint128_t k_trillion = 1'000'000'000'000;
 // The freezing threshold, in seconds, of a deployment with a snapshot: at more,
 // a snapshot would need cycles for twice that time
 const __uint128_t k_low_reserve = 30 * 86'400;
+// What a new canister has at least
+const __uint128_t k_first_reserve = 90 * 86'400;
+const __uint128_t k_first_cycles = k_trillion / 2; // a setup uses some of them
+const __uint128_t k_least_memory = 3'221'225'472;  // the IC's default, 3 GiB
+// A new deployment that has nothing yet waits up to an hour between two tries,
+// and gives up after so many hours of trouble
+const int64_t k_hours_of_trouble = 24;
 // A deployment that cannot be reached or started for so long is set aside
 const int64_t k_aside_seconds = 1800;
 // For the upgrade in hand to end in any case. The freezing threshold in the
@@ -189,6 +207,7 @@ template <class T>
 IC_Task<IC_CallResult<T>> made(std::string step,
                                IC_Task<IC_CallResult<T>> call) {
 #ifdef MANAGER_TEST_HOOKS
+  if (injected(step, "ok")) co_return co_await std::move(call);
   if (injected(step, "refuse"))
     co_return injected_error(IC_RejectCode::CanisterReject);
   if (injected(step, "vanish"))
@@ -209,6 +228,8 @@ IC_Task<IC_CallResult<T>> made(std::string step,
   }
   if (injected(step, "lose"))
     co_return injected_error(IC_RejectCode::SysUnknown);
+  if (injected(step, "crash"))
+    co_return injected_error(IC_RejectCode::CanisterError);
   // As if somebody else did the same right after a refusal
   if (injected(step, "deny"))
     co_return injected_error(IC_RejectCode::CanisterReject);
@@ -228,6 +249,12 @@ bool contains(const std::string &ids, const std::string &id) {
 IC_InstallMode upgrade_mode() {
   IC_InstallMode mode;
   mode.kind = IC_InstallMode::Kind::Upgrade;
+  return mode;
+}
+
+IC_InstallMode first_mode() {
+  IC_InstallMode mode;
+  mode.kind = IC_InstallMode::Kind::Install;
   return mode;
 }
 
@@ -304,7 +331,7 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
       IC_Visibility::Kind::Controllers)
     return {"failed", "others than its controllers can read its snapshots, and "
                       "so its mail"};
-  if (g_own_cycles < k_own_cycles)
+  if (!steps::can_pay(g_own_cycles))
     return {"failed", "the manager has too few cycles itself"};
   return {};
 }
@@ -316,6 +343,15 @@ bool enough_cycles(const IC_CanisterStatus &status) {
       status.idle_cycles_burned_per_day *
       std::min(status.settings.freezing_threshold, k_low_reserve) / 86'400;
   return status.cycles >= 2 * frozen + k_trillion;
+}
+
+// Whether it has no more than its reserve, or so little more that the IC refuses
+// a call to it, as that is paid in advance
+bool frozen(const IC_CanisterStatus &status) {
+  return status.cycles + status.reserved_cycles <=
+         status.idle_cycles_burned_per_day *
+                 status.settings.freezing_threshold / 86'400 +
+             k_trillion / 10;
 }
 
 // Not upgraded now, which stops nobody else: it is looked at again in a day,
@@ -447,7 +483,7 @@ answer_of(Job &job, uint64_t run, std::string method,
   const bool refuses = refused(reply.error());
   if (none) *none = refuses;
   // The IC says so, not the version: the check has a limit of its own
-  if (job.step == "check" && !refuses) --job.tries;
+  if ((job.step == "check" || job.step == "try") && !refuses) --job.tries;
   job.note = plain(job.step + ": " + reply.error().to_string());
   jobs::save(job);
   co_return std::nullopt;
@@ -563,6 +599,11 @@ IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   if (job.part != jobs::k_backend) {
+    // It would give no answer, which is no fault of the release
+    if (frozen(status)) {
+      skip(job, subject(job) + " has too few cycles");
+      co_return true;
+    }
     // Before it asks once more: an answer that traps never gets further
     bool none = job.tries >= k_max_tries;
     std::optional<Info> info;
@@ -689,6 +730,35 @@ IC_Task<bool> reserve(Job job, IC_CanisterStatus status, uint64_t run) {
   co_return true;
 }
 
+// The setup of a new deployment ends here. Its canisters stay as they are, and
+// nobody uses them.
+bool given_up(Job &job, const std::string &why) {
+  job.note = plain(subject(job) + ": " + why);
+  jobs::end(job, "failed");
+  return true;
+}
+
+// A call of a setup failed. Until it installs something it goes back to the
+// queue, and holds nobody up. After that it goes on like an upgrade, so that no
+// deployment stays half done for long. Time alone ends neither: the last call
+// failed too.
+bool trouble(Job &job, const std::string &why) {
+  job.note = plain(why);
+  if (job.trouble_ns == 0) job.trouble_ns = now();
+  const int64_t since =
+      now() - (job.asked_ns != 0 ? job.asked_ns : job.trouble_ns);
+  if (jobs::begun(job)) {
+    if (since >= hold_ns()) return given_up(job, job.note);
+    jobs::again(job, soon(20));
+    return true;
+  }
+  if (since >= k_hours_of_trouble * soon(3600) * k_second_ns)
+    return given_up(job, job.note);
+  job.step = "queued";
+  jobs::again(job, soon(std::clamp<int64_t>(since / k_second_ns, 60, 3600)));
+  return true;
+}
+
 IC_Task<bool> send(Job job, uint64_t run) {
   IC_Blob piece;
   {
@@ -696,6 +766,10 @@ IC_Task<bool> send(Job job, uint64_t run) {
               "program = ? AND number = ?",
               job.proposal, jobs::program_of(job.part), job.sent);
     if (!row.next()) { // all of them are there
+      if (job.kind == jobs::k_setup) {
+        jobs::go(job, "found");
+        co_return true;
+      }
       const int64_t next =
           jobs::part_after(job, job.part, jobs::Among::Changed);
       if (next >= 0) jobs::turn_to(job, next, "reserve");
@@ -716,6 +790,8 @@ IC_Task<bool> send(Job job, uint64_t run) {
     jobs::save(job);
     co_return true;
   }
+  if (job.kind == jobs::k_setup)
+    co_return trouble(job, "send: " + sent.error().to_string());
   retry(job, sent.error()); // sent twice, a piece is there once
   co_return false;
 }
@@ -1227,6 +1303,179 @@ IC_Task<bool> hand_back(Job job, IC_CanisterStatus status, uint64_t run) {
   co_return false;
 }
 
+bool called_off(Job &job) {
+  job.note = k_withdrawn;
+  jobs::end(job, "cancelled");
+  return true;
+}
+
+// Why this is no empty canister that the creator made for the manager alone, or
+// empty when it is one
+std::string not_new(const Job &job, const setups::Setup &setup,
+                    const IC_CanisterInfo &info,
+                    const IC_CanisterStatus &status) {
+  if (rules::present().creator != setup.creator)
+    return "the settings name another creator by now";
+  if (number("SELECT count(*) FROM parts WHERE canister = ?", job.on) != 0)
+    return "it is part of a deployment";
+  if (info.module_hash || status.module_hash) return "it has a program";
+  if (info.total_num_changes != 1 || info.recent_changes.size() != 1)
+    return "something was done to it since it was made";
+  const IC_Change &made = info.recent_changes.front();
+  if (made.details.kind != IC_ChangeDetails::Kind::Creation ||
+      made.origin.kind != IC_ChangeOrigin::Kind::FromCanister ||
+      made.origin.canister_id != setup.creator)
+    return "the creator did not make it";
+  const std::vector<std::string> only = {g_self};
+  if (made.details.controllers != only || info.controllers != only ||
+      status.settings.controllers != only)
+    return "the manager is not its only controller";
+  const auto closed = [](const IC_Visibility &visibility) {
+    return visibility.kind == IC_Visibility::Kind::Controllers;
+  };
+  if (!closed(status.settings.snapshot_visibility) ||
+      !closed(status.settings.status_visibility) ||
+      !closed(status.settings.log_visibility))
+    return "others can read its snapshots, its status or its log";
+  if (!status.settings.environment_variables.empty())
+    return "it has environment variables";
+  if (status.settings.freezing_threshold < k_first_reserve ||
+      status.settings.freezing_threshold > 4 * k_first_reserve)
+    return "its freezing threshold is not from 90 to 360 days";
+  // Too tight a limit could let this pass and make a later release fail there,
+  // which would pause the releases of all others
+  if (status.settings.compute_allocation != 0 ||
+      status.settings.memory_allocation != 0 ||
+      status.settings.minimum_incoming_canister_call_cycles != 0 ||
+      status.settings.reserved_cycles_limit < k_trillion ||
+      (status.settings.wasm_memory_limit != 0 &&
+       status.settings.wasm_memory_limit < k_least_memory))
+    return "it has limits of its own";
+  if (status.cycles < k_first_cycles) return "it has too few cycles";
+  return "";
+}
+
+// Asks for the canister's history, and replies whether it is a new one. When it
+// is not, or cannot be asked, the job is dealt with already.
+IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
+                     const IC_CanisterStatus &status, uint64_t run) {
+  // Counted before the call, as a trap undoes what follows it
+  if (++job.tries > k_max_tries) {
+    given_up(job, "it cannot be set up: " + job.note);
+    co_return false;
+  }
+  jobs::save(job);
+  auto info = co_await made(
+      "history", IC_Management::canister_info(CandidTypePrincipal{job.on}, 1));
+  if (gone(run)) co_return false;
+  --job.tries; // it only counts traps
+  if (!info) {
+    trouble(job, "its history: " + info.error().to_string());
+    co_return false;
+  }
+  if (const std::string why = not_new(job, setup, *info, status);
+      !why.empty()) {
+    given_up(job, why);
+    co_return false;
+  }
+  co_return true;
+}
+
+IC_Task<bool> vet(Job job, IC_CanisterStatus status, uint64_t run) {
+  const setups::Setup setup = setups::of(job.of);
+  const bool fresh = co_await is_new(job, setup, status, run);
+  if (gone(run)) co_return false;
+  if (!fresh) co_return true;
+  job.note.clear();
+  const int64_t next = jobs::part_after(job, job.part, jobs::Among::All);
+  if (next >= 0) jobs::turn_to(job, next, "vet");
+  else jobs::turn_to(job, jobs::k_backend, "send");
+  co_return true;
+}
+
+// The first installation. Only the manager controls the canister, so what runs
+// there by now is what it installed.
+IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
+  if (const std::string present = runs(status); !present.empty()) {
+    if (present != job.wanted())
+      co_return given_up(job, "it runs another wasm");
+    job.note.clear();
+    jobs::go(job, "try");
+    co_return true;
+  }
+  if (next_of(job) == Next::Wait) {
+    jobs::again(job, 20);
+    co_return false;
+  }
+  if (job.asked_ns != 0) { // it had no effect, which would show by now
+    job.asked_ns = 0;
+    co_return trouble(job, job.note);
+  }
+  if (!approved(job)) co_return called_off(job);
+  const setups::Setup setup = setups::of(job.of);
+  const bool fresh = co_await is_new(job, setup, status, run);
+  if (gone(run)) co_return false;
+  if (!fresh) co_return true;
+  if (!approved(job)) co_return called_off(job);
+  const std::vector<IC_Blob> pieces = piece_hashes(job.proposal, job.part);
+  asking(job, status);
+  auto installed = co_await made(
+      job.step, IC_Management::install_chunked_code(
+                    CandidTypePrincipal{job.on}, first_mode(), pieces,
+                    from_hex(job.wanted()), setups::argument(setup, job.part)));
+  if (gone(run)) co_return false;
+  answered(job, error_of(installed));
+  if (installed) co_return true;
+  // The program itself refused what it was given, and would again
+  if (installed.error().kind == IC_CallError::Kind::CallRejected &&
+      installed.error().reject_code == IC_RejectCode::CanisterError)
+    co_return given_up(job, job.note);
+  if (lost(installed.error())) { // the next look at the facts tells
+    jobs::again(job, soon(20));
+    co_return true;
+  }
+  job.asked_ns = 0;
+  co_return trouble(job, job.note);
+}
+
+IC_Task<bool> try_it(Job job, uint64_t run) {
+  if (job.tries >= k_max_tries)
+    co_return given_up(job, "it gives no answer: " + job.note);
+  bool answers = false;
+  if (job.part == jobs::k_backend) {
+    const std::optional<Health> health = co_await ask_health(job, run);
+    if (gone(run)) co_return false;
+    if (health) job.note = wrong(job, *health);
+    answers = health.has_value();
+  } else {
+    const std::optional<Info> info = co_await ask_info(job, run);
+    if (gone(run)) co_return false;
+    if (info) job.note = wrong(job, *info);
+    answers = info.has_value();
+  }
+  if (!answers) co_return trouble(job, job.note);
+  if (!job.note.empty()) co_return given_up(job, job.note);
+  // What is left in the store costs cycles, and does no harm
+  auto cleared = co_await made(
+      job.step, IC_Management::clear_chunk_store(CandidTypePrincipal{job.on}));
+  if (gone(run)) co_return false;
+  (void)cleared;
+  if (const int64_t next = jobs::part_after(job, job.part, jobs::Among::All);
+      next >= 0) {
+    jobs::turn_to(job, next, "send");
+    co_return true;
+  }
+  // From here on it is a deployment like the others, of the last group. An
+  // upgrade to the same release follows, whose last look lets it pass, or one to
+  // a newer release that is on its way.
+  const setups::Setup setup = setups::of(job.of);
+  // First, as a canister of a setup under way cannot be added
+  jobs::end(job, "done");
+  if (!rules::enroll({setup.backend, setup.webmail, setup.domain}))
+    co_return given_up(job, "the deployment cannot be added");
+  co_return true;
+}
+
 // Puts a deployment's own reserve back, and replies whether that is settled
 IC_Task<bool> raise(jobs::Reserve reserve, uint64_t run) {
   // First, as a trap undoes what follows a call
@@ -1282,6 +1531,12 @@ IC_Task<bool> step(uint64_t run) {
   const bool dismissed =
       status ? !contains_text(status->settings.controllers, g_self)
              : not_ours(status.error());
+  if (job.kind == jobs::k_setup && dismissed)
+    co_return given_up(job, status
+                                ? "the manager is no controller of it"
+                                : "its status: " + status.error().to_string());
+  if (job.kind == jobs::k_setup && !status)
+    co_return trouble(job, "its status: " + status.error().to_string());
   if (!status || dismissed) {
     // A hand-back whose answer was lost took effect
     if (job.step == "hand_back" && dismissed && job.asked_ns > 1) {
@@ -1300,6 +1555,7 @@ IC_Task<bool> step(uint64_t run) {
       if (job.step == "hand_back" && dismissed && job.part != jobs::k_backend) {
         database::log("", job.on + " is not handed back: " + plain(why));
         job.unseen = 0;
+        jobs::left_out(job);
         given(job);
         co_return true;
       }
@@ -1348,6 +1604,9 @@ IC_Task<bool> step(uint64_t run) {
     jobs::end(job, "cancelled");
     co_return true;
   }
+  if (job.step == "vet") co_return co_await vet(job, *status, run);
+  if (job.step == "found") co_return co_await first_install(job, *status, run);
+  if (job.step == "try") co_return co_await try_it(job, run);
   if (job.step == "look") co_return co_await look(job, *status, run);
   if (job.step == "reserve") co_return co_await reserve(job, *status, run);
   if (job.step == "send") co_return co_await send(job, run);
@@ -1405,13 +1664,15 @@ void start(const std::string &self) {
 
 void wake() { IC_API::set_timer(0, on_timer); }
 
+bool can_pay(__uint128_t own_cycles) { return own_cycles >= k_own_cycles; }
+
 } // namespace steps
 
 #ifdef MANAGER_TEST_HOOKS
 // What becomes of the next commands of this step, or of this step on one
 // canister ("start <its id>"), a word for each: refuse,
-// deny (refused, but its effect is there), vanish (no answer, no effect), lose
-// (no answer, but its effect), late (the run's time is over before it) or trap
+// deny (refused, but its effect is there), crash (the canister trapped), vanish (no answer, no effect), lose
+// (no answer, but its effect), ok (nothing), late (the run's time is over before it) or trap
 // (after its answer); and how long the manager waits for an effect and for a
 // run, in seconds. The step "timer" can only trap: at the start of a run. An
 // empty step takes everything back.

@@ -562,6 +562,10 @@ def test__a_deployment_is_handed_back(group: Group) -> None:
     group.fail("hand_back", "lose", grace=2)
     group.settle(action(me))
     assert group.ended() == "done"
+    # The manager was no controller of the webmail any more: people must know
+    assert (
+        "not handed back" in group.note() and group.ids[WEBMAIL[NEAR]] in group.note()
+    )
     assert group.ids[MANAGER] not in group.runs(NEAR) and me in group.runs(NEAR)
     assert group.reserve(NEAR) == 90 * DAY  # its own again
     # Its webmail was already

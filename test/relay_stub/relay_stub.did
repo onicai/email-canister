@@ -21,6 +21,18 @@ type Stats = record {
     last_attachment : text;
 };
 
+// As in manager/manager.did
+type NewDeployment = record {
+  number : nat64; // the creator's own
+  backend : principal;
+  webmail : principal;
+  domain : opt principal; // that answers on the bare domain, with its website
+  website : opt text; // https://www.example.com
+  mail_domain : text; // example.com
+  addresses : vec text; // of the webmail, up to 10: mail.example.com
+  claim_hash : blob; // the SHA-256 of the code in the first admin's link
+};
+
 service : () -> {
     "relaySend" : (RelayRequest) -> (RelayStatus);
     "stub_commit" : () -> ();
@@ -31,6 +43,15 @@ service : () -> {
     // Calls a method of another canister, without an argument, and replies its
     // error, or "" when it had none
     "stub_forward" : (principal, text) -> (text);
+    // Makes an empty canister with only this controller, or replies the error.
+    // Then one thing is as it should not be: shared, touched, public_status,
+    // public_snapshots, public_log, variable, small,
+    // costly_calls, 30_days, 3000_days, poor, or nothing.
+    "stub_create" : (principal, text) -> (text);
+    // Calls set_up of the canister that stub_set_manager named, with this very
+    // argument, and replies its answer or its error
+    "stub_set_manager" : (principal) -> ();
+    "stub_set_up" : (NewDeployment) -> (text);
     // Replies only after a stub_wake, or when the canister stops
     "stub_sleep" : () -> ();
     "stub_wake" : () -> ();
