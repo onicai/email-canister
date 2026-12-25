@@ -11,6 +11,7 @@ $ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_manager_se
 
 import hashlib
 import re
+import time
 from itertools import count
 from typing import Any, List, Optional, Sequence
 
@@ -255,6 +256,10 @@ def test__only_new_canisters_of_the_creator(
         ("found", "history vanish"),
         ("found", "found lose"),
         ("found", "found vanish"),
+        ("found", "found refuse"),
+        # Of the webmail
+        ("found", "found ok vanish"),
+        ("found", "found ok" + " refuse" * 6),
         ("send", "send refuse"),
         ("try", "health vanish"),
         ("try", "info vanish"),
@@ -287,14 +292,27 @@ def test__an_outage_ends_no_setup(group: Group, creator: str) -> None:
 
 
 def test__a_setup_that_never_gets_anywhere_ends(group: Group, creator: str) -> None:
-    parts = made(group), made(group)
+    parts, others = ((made(group), made(group)) for _ in range(2))
     # A day is two minutes here
     group.fail(f"send {parts[0]}", " ".join(["refuse"] * 500), grace=5)
     assert asked(group, next(NUMBERS), parts) == "queued"
+
+    def waiting() -> bool:
+        job = job_of(group, parts[0])
+        return 'step = "queued"' in job and "send: " in job
+
+    wait_until(waiting, "the first refusal")
     assert ended(group, parts[0]) == "failed"
     assert "send: " in text(job_of(group, parts[0]), "note")
     assert not group.paused()
-    group.fail("", "", grace=5)
+    # The time of a pause does not count
+    group.fail(f"send {others[0]}", "refuse refuse", grace=5)
+    assert asked(group, next(NUMBERS), others) == "queued"
+    wait_until(lambda: "send: " in job_of(group, others[0]), "the first refusal")
+    group.ask("pause", '("for more than a day")')
+    time.sleep(125)
+    group.settle("resume")
+    assert ended(group, others[0]) == "done", job_of(group, others[0])
 
 
 def test__a_program_that_refuses_its_settings(group: Group, creator: str) -> None:

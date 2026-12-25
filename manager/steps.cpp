@@ -1351,7 +1351,8 @@ std::string not_new(const Job &job, const setups::Setup &setup,
        status.settings.wasm_memory_limit < k_least_memory))
     return "it has limits of its own";
   // It used some since the first look
-  if (status.cycles < (job.step == "vet" ? k_trillion : k_trillion / 2))
+  const bool first = job.step == "vet" && job.trouble_ns == 0;
+  if (status.cycles < (first ? k_trillion : k_trillion / 2))
     return "it has too few cycles";
   return "";
 }
@@ -1369,8 +1370,8 @@ IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
   auto info = co_await made(
       "history", IC_Management::canister_info(CandidTypePrincipal{job.on}, 1));
   if (gone(run)) co_return false;
+  --job.tries; // it only counts traps
   if (!info) {
-    --job.tries; // it only counts traps
     trouble(job, "its history: " + info.error().to_string());
     co_return false;
   }
@@ -1408,7 +1409,10 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::again(job, 20);
     co_return false;
   }
-  job.asked_ns = 0; // it had no effect, which would show by now
+  if (job.asked_ns != 0) { // it had no effect, which would show by now
+    job.asked_ns = 0;
+    co_return trouble(job, job.note);
+  }
   if (!approved(job)) co_return called_off(job);
   const setups::Setup setup = setups::of(job.of);
   const bool fresh = co_await is_new(job, setup, status, run);
@@ -1428,6 +1432,11 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
   if (installed.error().kind == IC_CallError::Kind::CallRejected &&
       installed.error().reject_code == IC_RejectCode::CanisterError)
     co_return given_up(job, job.note);
+  if (lost(installed.error())) { // the next look at the facts tells
+    jobs::again(job, soon(20));
+    co_return true;
+  }
+  job.asked_ns = 0;
   co_return trouble(job, job.note);
 }
 

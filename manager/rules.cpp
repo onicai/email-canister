@@ -329,6 +329,9 @@ void carry_out(int64_t id) {
     }
   } else if (kind == "resume") {
     set_state("paused", "");
+    // The time of the pause was no trouble of a new deployment that waits
+    run("UPDATE jobs SET trouble_ns = 0 WHERE kind = 'setup' AND "
+        "step = 'queued'");
     // The others are for this pause too, not for the next one
     end(id, "done");
     void_resumes();
