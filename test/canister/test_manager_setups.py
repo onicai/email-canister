@@ -141,6 +141,22 @@ def passed(group: Group, backend_id: str, wasm: bytes) -> None:
     wait_until(there, "the last look at the new deployment", 300)
 
 
+def given_to_me(group: Group, backend_id: str) -> None:
+    """Hands the deployment back, as only a controller may ask its parts"""
+    before = group.newest()
+    group.settle(
+        f'hand_back = record {{ canister = principal "{backend_id}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }}'
+    )
+
+    def over() -> bool:
+        group.ask("wake")
+        job = group.job()
+        return number(job, "id") > before and 'step = "done"' in job
+
+    wait_until(over, "the hand-back", 300)
+
+
 def by_id(group: Group, canister: str, method: str, argument: str = "()") -> str:
     return group.run("canister", "call", canister, method, argument)
 
@@ -168,6 +184,9 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     told = listed(group, parts[2])
     assert all(part in told for part in parts) and "group = 3" in told
     passed(group, parts[0], real("backend", FIRST))
+    given_to_me(group, parts[0])
+    health = by_id(group, parts[0], "upgrade_health")
+    assert f'version = "{FIRST}"' in health and "held_until_ns = null" in health
     webmail, domain = (by_id(group, part, "info") for part in parts[1:])
     for info in (webmail, domain):
         assert f'version = "{FIRST}"' in info and parts[0] in info
@@ -328,13 +347,14 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
     parts = made(group), made(group)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "done"
-    assert f'version = "{FIRST}"' in by_id(group, parts[1], "info")
+    assert f'version = "{FIRST}"' in job_of(group, parts[0])
     # Its last look comes with the newer one, which takes the older one's place
     assert "passed = null" in listed(group, parts[0])
     # From then on, it gets the others in its turn, and keeps its settings
     group.ids["new"] = parts[0]
     group.start(SECOND, "new")
     passed(group, parts[0], real("backend", SECOND))
+    given_to_me(group, parts[0])
     info = by_id(group, parts[1], "info")
     assert f'version = "{SECOND}"' in info
     assert 'mail_domain = opt "example.com"' in info
@@ -358,7 +378,6 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
     group.settle("resume")
     assert ended(group, parts[0]) == "done", job_of(group, parts[0])
     assert f'version = "{FIRST}"' in job_of(group, parts[0])
-    assert f'version = "{FIRST}"' in by_id(group, parts[1], "info")
 
 
 def test__a_withdrawn_release_goes_to_nobody_new(group: Group, creator: str) -> None:
