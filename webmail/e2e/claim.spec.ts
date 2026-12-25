@@ -138,6 +138,8 @@ test('the link is for the last sign-in, also when an earlier one ends first', as
 }) => {
   installed()
   const { context, page } = await follow(browser, `#claim=${CODE}`)
+  // Else the page signs in by itself, as it loads
+  await expect(notice(page)).toContainText('makes you the administrator')
   const held: (() => Promise<void>)[] = []
   await page.route('**/api/v*/canister/*/query', (route) => {
     held.push(() => route.continue())
