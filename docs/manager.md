@@ -103,6 +103,7 @@ The settings can name a **creator**: a canister that makes empty canisters, for 
 - What comes next is worked out anew each time: a `restore` or `hand_back`, then an urgent release, then new deployments in the order they came, then other releases. A pause holds up all but the first.
 - When a call fails before anything is installed, the setup goes back to wait, from a minute up to an hour, and holds nobody up. After a day of that it gives up, and at once when the program itself refuses to be installed. Once its backend is installed, it goes on to its end like an upgrade, and gives up after `hold_seconds` without an answer.
 - The new webmail has a plain look, with the mail domain as its name.
+- The new backend is told the ids of its webmail and of the canister on its mail domain, as every upgrade tells it. From them it checks its own names, registers them, and shows its admin which DNS records are missing. The manager has no part in that.
 - An approver can still add a deployment that the creator did not make, with `add_deployment`.
 
 ## What others can read

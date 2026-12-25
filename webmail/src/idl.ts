@@ -192,6 +192,21 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     domain: IDL.Text,
     bridge: IDL.Opt(IDL.Principal),
   })
+  const Names = IDL.Record({
+    names: IDL.Vec(
+      IDL.Record({
+        name: IDL.Text,
+        canister: IDL.Opt(IDL.Principal),
+        state: IDL.Text,
+        problem: IDL.Text,
+      })
+    ),
+    mx_wanted: IDL.Opt(IDL.Vec(IDL.Text)),
+    mx_found: IDL.Opt(IDL.Vec(IDL.Text)),
+    mx_ready: IDL.Bool,
+    problem: IDL.Text,
+    checked_ns: IDL.Opt(IDL.Nat64),
+  })
   const TimeZone = IDL.Record({ tzid: IDL.Text, block: IDL.Text })
   const CalendarEvent = IDL.Record({
     uid: IDL.Text,
@@ -323,6 +338,8 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     admin_set_domain: IDL.Func([IDL.Text], [], []),
     admin_set_bridge: IDL.Func([IDL.Principal], [], []),
     admin_settings: IDL.Func([], [Settings], ['query']),
+    admin_names: IDL.Func([], [IDL.Opt(Names)], ['query']),
+    admin_names_check: IDL.Func([], [Names], []),
     admin_create_mailbox: IDL.Func([NewMailbox], [], []),
     admin_add_member: IDL.Func(
       [IDL.Text, IDL.Principal, IDL.Opt(IDL.Nat64)],

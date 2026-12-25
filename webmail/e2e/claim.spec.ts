@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto'
 import { expect, type Browser, type Page, test } from '@playwright/test'
-import { env } from './local'
+import { env, icp } from './local'
 import {
   backend,
   DOMAIN,
@@ -18,7 +18,7 @@ const CODE = '0123456789abcdef0123456789abcdef'
 
 test.describe.configure({ mode: 'serial' })
 
-function installed() {
+function installed(more = '') {
   const hash = createHash('sha256').update(CODE).digest()
   const blob = Array.from(
     hash,
@@ -28,12 +28,12 @@ function installed() {
     onboard: false,
     settings: [
       '--args',
-      `(record { domain = "${DOMAIN}"; claim_hash = blob "${blob}" })`,
+      `(record { domain = "${DOMAIN}"; claim_hash = blob "${blob}"; ${more} })`,
     ],
   })
 }
 
-test.beforeAll(installed)
+test.beforeAll(() => installed())
 
 async function follow(browser: Browser, link: string, seed?: string) {
   const context = await browser.newContext()
@@ -113,5 +113,81 @@ test('a link opened over the webmail works too, also when the answer is lost', a
   await expect(page.getByTestId('welcome')).toBeVisible()
   expect(lost).toBeGreaterThan(0)
   expect(page.url()).not.toContain(CODE)
+  await context.close()
+})
+
+test('the new administrator sees which DNS records are missing', async ({
+  browser,
+}) => {
+  const webmail = icp('canister', 'status', 'webmail-wasm', '--id-only').trim()
+  const website = 'rrkah-fqaaa-aaaaa-aaaaq-cai' // any canister's id
+  installed(
+    `webmail = opt principal "${webmail}"; domain_canister = opt principal "${website}"`
+  )
+  const service = `GET https://icp0.io/custom-domains/v1/${DOMAIN}`
+  const answer = (asked: string, status: number, body: Buffer) => {
+    const bytes = Array.from(
+      body,
+      (b) => `\\${b.toString(16).padStart(2, '0')}`
+    ).join('')
+    backend(
+      'dev_names_answer',
+      `("${asked}", ${status} : nat64, blob "${bytes}")`
+    )
+  }
+  const says = (asked: string, status: number, said: object) =>
+    answer(asked, status, Buffer.from(JSON.stringify(said)))
+  // The two records of a DNS answer: MX, IN, a priority of 10 and a host
+  const hosts = (...names: string[]) =>
+    Buffer.concat([
+      Buffer.from([0, 0, 0x81, 0x80, 0, 0, 0, names.length, 0, 0, 0, 0]),
+      ...names.map((name) => {
+        const host = Buffer.concat([
+          ...name
+            .split('.')
+            .map((label) =>
+              Buffer.concat([Buffer.from([label.length]), Buffer.from(label)])
+            ),
+          Buffer.from([0]),
+        ])
+        return Buffer.concat([
+          Buffer.from([0, 0, 15, 0, 1, 0, 0, 0, 60, 0, 2 + host.length, 0, 10]),
+          host,
+        ])
+      }),
+    ])
+  const missing = `missing DNS TXT record at _canister-id.${DOMAIN}`
+  says(service, 404, { status: 'error', errors: 'not_found: not found' })
+  says(`${service}/validate`, 422, {
+    status: 'error',
+    errors: `unprocessable_entity: ${missing}`,
+  })
+  answer('MX boundary.dfinity.network', 200, hosts('mx1.gw', 'mx2.gw'))
+  answer(`MX ${DOMAIN}`, 200, hosts('mx1.gw', 'old.example'))
+
+  const { context, page } = await follow(browser, `#claim=${CODE}`, USER_A)
+  const domain = page.getByTestId(`name-${DOMAIN}`)
+  await expect(domain).toContainText('DNS records are missing or wrong')
+  await expect(domain).toContainText(missing)
+  await expect(
+    domain.getByRole('row', { name: `_canister-id.${DOMAIN}` })
+  ).toContainText(website)
+  const section = page.getByTestId('domain-names')
+  await expect(section).toContainText('Remove these MX records')
+  await expect(section).toContainText('10 old.example')
+  await expect(section.getByRole('cell', { name: '10 mx2.gw' })).toBeVisible()
+
+  // Once they are there, the page says so
+  says(service, 200, {
+    status: 'success',
+    data: { canister_id: website, registration_status: 'registered' },
+  })
+  answer(`MX ${DOMAIN}`, 200, hosts('mx1.gw', 'mx2.gw'))
+  await expect(async () => {
+    await section.getByRole('button', { name: 'Check again' }).click()
+    await expect(domain).toContainText('Works', { timeout: 3_000 })
+  }).toPass({ timeout: 60_000 })
+  await expect(section).toContainText('Mail: Works')
+  await expect(section.getByRole('table')).toHaveCount(0)
   await context.close()
 })

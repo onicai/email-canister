@@ -166,6 +166,25 @@ export type StorageTotals = {
   stable_memory_bytes: bigint
 }
 export type Settings = { domain: string; bridge: [] | [Principal] }
+// Whether a name of the deployment works. canister: the one that must answer
+// on it, none for a website elsewhere. state: ready, registering, records,
+// website or unknown.
+export type NameState = {
+  name: string
+  canister: [] | [Principal]
+  state: string
+  problem: string
+}
+// What the last check of them all found. An MX record is a priority and a
+// host.
+export type Names = {
+  names: NameState[]
+  mx_wanted: [] | [string[]]
+  mx_found: [] | [string[]]
+  mx_ready: boolean
+  problem: string
+  checked_ns: [] | [bigint]
+}
 // How many days each box keeps mail, 0 for ever: Inbox mail then moves to
 // Trash, the rest is deleted
 export type Retention = {
@@ -379,6 +398,9 @@ export type Backend = Named<Mailbox> & {
   admin_set_domain(domain: string): Promise<void>
   admin_set_bridge(bridge: Principal): Promise<void>
   admin_settings(): Promise<Settings>
+  // None when the deployment checks no names
+  admin_names(): Promise<[] | [Names]>
+  admin_names_check(): Promise<Names>
   admin_create_mailbox(mailbox: {
     local: string
     quota_bytes: [] | [bigint]

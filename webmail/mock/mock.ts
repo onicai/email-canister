@@ -10,6 +10,7 @@ import type {
   Entry,
   MeetingRooms,
   MailboxInfo,
+  Names,
   Person,
   StoredBackground,
   Summary,
@@ -198,7 +199,27 @@ const withNames = (e: Entry): Entry => ({
   })),
 })
 
-const asked = new URLSearchParams(window.location.search).get('newer')
+const query = new URLSearchParams(window.location.search)
+const asked = query.get('newer')
+
+const gateway = ['10 mx1.gateway.example', '10 mx2.gateway.example']
+const names: Names = {
+  names: [
+    { name: 'example.com', canister: [me], state: 'ready', problem: '' },
+    {
+      name: 'mail.example.com',
+      canister: [me],
+      state: 'records',
+      problem:
+        'missing DNS CNAME record from _acme-challenge.mail.example.com. to _acme-challenge.mail.example.com.icp2.io.',
+    },
+  ],
+  mx_wanted: [gateway],
+  mx_found: [['10 mx.old.example']],
+  mx_ready: false,
+  problem: '',
+  checked_ns: [1n],
+}
 
 const answers: Partial<Backend> = {
   // As the backend: whoever has a name, a role or a mailbox, and the caller
@@ -259,6 +280,9 @@ const answers: Partial<Backend> = {
   admin_retry_moves: async () => 0n,
   admin_check: async () => ({ result: 'ok', instructions: 0n }),
   admin_settings: async () => ({ domain: 'example.com', bridge: [] }),
+  // A deployment whose names are not all set up yet, with ?names
+  admin_names: async () => (query.has('names') ? [names] : []),
+  admin_names_check: async () => names,
   admin_storage_totals: async () => ({
     mailboxes: BigInt(entries.length),
     messages: entries.reduce((sum, e) => sum + e.message_count, 0n),

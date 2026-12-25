@@ -17,6 +17,7 @@ import {
 } from './api'
 import { BusyNote, ChangeForm, showOnPage } from './Busy'
 import { IconButton } from './Buttons'
+import { DomainNames } from './DomainNames'
 import { formatBytes as size, memberName, shortId } from './format'
 import { RoomEditor } from './MeetingRooms'
 import {
@@ -490,6 +491,8 @@ export function AdminPanel({
           {notice}
         </p>
       )}
+
+      {settings && <DomainNames backend={backend} domain={settings.domain} />}
 
       {totals && stats && (
         <dl className="stats" data-testid="totals">
