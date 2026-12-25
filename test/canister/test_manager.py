@@ -49,7 +49,8 @@ APPROVER_CALLS = {
     "upload_chunk": '(0 : nat64, blob "x")',
     "propose": "(variant { resume })",
     "approve": '(1 : nat64, "x")',
-    "start_upgrades": '("1.3.0", vec {})',
+    "confirm_check": '("1.3.0", 1 : nat64)',
+    "try_again": '(principal "aaaaa-aa")',
     "cancel": "(1 : nat64)",
     "pause": '("x")',
     "wake": "()",
@@ -67,8 +68,15 @@ def level(approvals: int, seconds: int) -> str:
     )
 
 
+def canisters(*seeds: int) -> str:
+    named = "; ".join(f'principal "{fake_principal(seed)}"' for seed in seeds)
+    return f"vec {{ {named} }}"
+
+
 def settings(approvers: List[str], **changed: Any) -> str:
     values = {
+        "group_1": "vec {}",
+        "group_2": "vec {}",
         "routine": level(2, 0),
         "release": level(2, 12),
         "urgent": level(3, 3),
@@ -331,6 +339,12 @@ def test__one_approver_cancels_or_withdraws_a_release() -> None:
     assert ask("cancel", f"({again} : nat64)", USER_B) == "()"
     assert state(again) == "cancelled" and "version" not in ask("releases")
     assert "the proposal is cancelled" in ask("cancel", f"({again} : nat64)", USER_B)
+    # Not any more once it was approved: neither its version nor its wasm
+    for version, data in (("1.3.0", WASM + b"\0"), ("1.4.0", WASM)):
+        sha256 = upload(data)
+        action = f'release = record {{ version = "{version}"; sha256 = "{sha256}"; '
+        said = ask("propose", f"(variant {{ {action} urgent = false }} }})", USER_A)
+        assert "was approved before" in said
 
 
 def test__pausing_takes_one_and_going_on_two() -> None:
@@ -355,6 +369,24 @@ def test__pausing_takes_one_and_going_on_two() -> None:
     assert "another bad release" in ask("status")
     approve(propose("resume"), USER_A, USER_B)
     assert "paused = null" in ask("status")
+
+
+def test__the_settings_name_the_groups(four: Dict[str, str]) -> None:
+    first, second, other = (fake_principal(seed) for seed in (5, 6, 7))
+    for canister in (first, second, other):
+        approve(propose(f'add_deployment = principal "{canister}"'), USER_A, USER_B)
+    assert ask("deployments").count("group = 3") == 3
+    groups = {"group_1": canisters(5), "group_2": canisters(6)}
+    wanted = propose(f"settings = {settings(list(four.values()), **groups)}")
+    assert f"; group 1: {first}; group 2: {second}; " in proposal(wanted)
+    approve(wanted, USER_A, USER_B, USER_C)
+    wait_for(wanted)
+    listed = ask("deployments").split("record {")[1:]
+    found = {
+        text(d.replace("principal ", ""), "canister"): number(d, "group")
+        for d in listed
+    }
+    assert found == {first: 1, second: 2, other: 3}
 
 
 def test__adding_a_deployment_takes_two(identity: str) -> None:
@@ -440,6 +472,12 @@ def test__settings_that_would_lock_everyone_out_are_refused(
         settings(
             everyone, settings=level(3, 11)
         ): "approvals and the wait of every other",
+        settings(everyone, group_1=canisters(5, 5)): "is in two groups",
+        settings(
+            everyone, group_1=canisters(5), group_2=canisters(5)
+        ): "is in two groups",
+        settings(everyone, group_2=canisters(*range(5, 106))): "at most 100",
+        settings(everyone, group_1='vec { principal "aaaaa-aa" }'): "is no deployment",
         settings(everyone, hold_seconds="1801 : nat64"): "10 to 30 minutes",
         settings(everyone, hold_seconds="599 : nat64"): "10 to 30 minutes",
         settings(everyone, expire_seconds="0 : nat64"): "expires after a minute",

@@ -9,6 +9,7 @@
 #include "database.h"
 #include "ic_api.h"
 #include "jobs.h"
+#include "rollout.h"
 #include "rules.h"
 #include "version.h"
 
@@ -22,7 +23,7 @@ CandidTypeNat64 nat64(int64_t value) {
   return CandidTypeNat64{static_cast<uint64_t>(value)};
 }
 
-// 0 is no time
+// 0 is none
 CandidTypeOptNat64 opt_time(int64_t ns) {
   std::optional<uint64_t> value;
   if (ns != 0) value = static_cast<uint64_t>(ns);
@@ -59,6 +60,8 @@ CandidTypeRecord level_value(const rules::Level &level) {
 CandidTypeRecord settings_value(const rules::Settings &s) {
   CandidTypeRecord r;
   r.append("approvers", CandidTypeVecPrincipal{s.approvers});
+  r.append("group_1", CandidTypeVecPrincipal{s.first});
+  r.append("group_2", CandidTypeVecPrincipal{s.second});
   r.append("routine", level_value(s.routine));
   r.append("release", level_value(s.release));
   r.append("urgent", level_value(s.urgent));
@@ -110,10 +113,18 @@ CandidType release_value(const std::string &version, const std::string &sha256,
   return r;
 }
 
-CandidType deployment_value(const std::string &canister, int64_t added_ns) {
+CandidType deployment_value(const std::string &canister, int64_t added_ns,
+                            int64_t group, int64_t ended_ns, int64_t reserve,
+                            const std::string &passed) {
   CandidTypeRecord r;
   r.append("canister", CandidTypePrincipal{canister});
   r.append("added_ns", nat64(added_ns));
+  r.append("group", nat64(group));
+  r.append("ended_ns", opt_time(ended_ns));
+  r.append("lowered_from_seconds", opt_time(reserve));
+  std::optional<std::string> sha256;
+  if (!passed.empty()) sha256 = passed;
+  r.append("passed", CandidTypeOptText{sha256});
   return r;
 }
 
@@ -126,6 +137,7 @@ CandidType job_value(const jobs::Job &job) {
   r.append("step", CandidTypeText{job.step});
   r.append("note", CandidTypeText{job.note});
   r.append("snapshot", CandidTypeText{job.snapshot});
+  r.append("aside", CandidTypeBool{job.aside != 0});
   r.append("created_ns", nat64(job.created_ns));
   r.append("ended_ns", opt_time(job.ended_ns));
   return r;
@@ -154,6 +166,19 @@ void status() {
   r.append("version", CandidTypeText{k_version});
   r.append("paused", CandidTypeOptText{paused});
   r.append("idle", CandidTypeBool{jobs::idle()});
+  std::optional<std::string> version;
+  int64_t group = 0;
+  int64_t waits_since = 0;
+  if (const std::optional<rollout::Release> release = rollout::present()) {
+    version = release->version;
+    group = release->group;
+    waits_since = rollout::waits_since(*release);
+  }
+  CandidTypeRecord going_out;
+  going_out.append("version", CandidTypeOptText{version});
+  going_out.append("group", nat64(group));
+  going_out.append("waits_since_ns", opt_time(waits_since));
+  r.append("rollout", going_out);
   r.append("settings", settings_value(rules::present()));
   r.append("open_proposals",
            nat64(database::number(
@@ -222,11 +247,16 @@ void deployments() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   ic_api.from_wire();
   std::vector<CandidType> values;
-  Query row("SELECT canister, added_ns FROM deployments ORDER BY added_ns, "
-            "canister");
+  const rules::Settings settings = rules::present();
+  Query row(
+      "SELECT canister, added_ns, ended_ns, reserve, passed FROM deployments "
+      "ORDER BY added_ns, canister");
   while (row.next())
-    values.push_back(deployment_value(row.text(0), row.integer(1)));
-  ic_api.to_wire(CandidTypeVecOf(deployment_value("aaaaa-aa", 0), values));
+    values.push_back(deployment_value(
+        row.text(0), row.integer(1), rollout::group_of(settings, row.text(0)),
+        row.integer(2), row.integer(3), row.text(4)));
+  ic_api.to_wire(
+      CandidTypeVecOf(deployment_value("aaaaa-aa", 0, 0, 0, 0, ""), values));
 }
 
 void events() {

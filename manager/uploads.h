@@ -14,6 +14,8 @@ int64_t add(const std::string &who, uint64_t number,
             const std::vector<uint8_t> &data);
 
 bool is_version(const std::string &text); // X.Y.Z
+// The version as one number, higher for a newer one
+int64_t order_of(const std::string &version);
 
 // Makes the caller's upload the release of the proposal. Traps unless it is
 // whole and its SHA-256 is `sha256`.

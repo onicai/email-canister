@@ -9,7 +9,7 @@
 #include "api.h"
 #include "database.h"
 #include "ic_api.h"
-#include "jobs.h"
+#include "rollout.h"
 #include "rules.h"
 #include "steps.h"
 #include "uploads.h"
@@ -48,6 +48,8 @@ CandidTypeRecord level(rules::Level &level) {
 CandidTypeRecord settings(rules::Settings &s) {
   CandidTypeRecord r;
   r.append("approvers", CandidTypeVecPrincipal{&s.approvers});
+  r.append("group_1", CandidTypeVecPrincipal{&s.first});
+  r.append("group_2", CandidTypeVecPrincipal{&s.second});
   r.append("routine", level(s.routine));
   r.append("release", level(s.release));
   r.append("urgent", level(s.urgent));
@@ -168,17 +170,26 @@ void approve() {
   ic_api.to_wire();
 }
 
-void start_upgrades() {
+void confirm_check() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  rules::settle();
-  const std::string who = require_approver(ic_api);
+  const std::string who = deciding_approver(ic_api);
   std::string version;
-  std::vector<std::string> canisters;
+  uint64_t group = 0;
   CandidArgs args;
   args.append(CandidTypeText{&version});
-  args.append(CandidTypeVecPrincipal{&canisters});
+  args.append(CandidTypeNat64{&group});
   ic_api.from_wire(args);
-  jobs::start_upgrades(who, version, canisters);
+  rollout::confirm(who, version, static_cast<int64_t>(group));
+  steps::wake();
+  ic_api.to_wire();
+}
+
+void try_again() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  const std::string who = deciding_approver(ic_api);
+  std::string canister;
+  ic_api.from_wire(CandidTypePrincipal{&canister});
+  rollout::try_again(who, canister);
   steps::wake();
   ic_api.to_wire();
 }

@@ -31,7 +31,6 @@ from .manager_group import (
     backend,
     going_on,
     group,
-    one_approver,
     put_old,
     sha,
     while_it_checks,
@@ -51,18 +50,17 @@ from .support import (
 from .test_manager import new_id
 from .test_release_upgrade import LAST_RELEASE, download
 
+DAY = 86_400
+
 
 def test__a_group_is_upgraded_on_both_subnets(group: Group) -> None:
     old = {canister: put_old(group, canister) for canister in (NEAR, FAR)}
     version = group.next_version()
     new = backend(version)
     group.approve(new, version)
-    named = f'principal "{group.ids[NEAR]}"'
-    twice = group.call(
-        MANAGER, "start_upgrades", f'("{version}", vec {{ {named}; {named} }})'
-    )
-    assert "in the queue already" in twice
+    before = group.newest()
     group.start(version, NEAR, FAR)
+    group.began(before + 2)
     assert group.ended() == "done" and group.ended(1) == "done"
     for canister in (NEAR, FAR):
         assert sha(new) in group.runs(canister)
@@ -82,6 +80,9 @@ def test__a_group_is_upgraded_on_both_subnets(group: Group) -> None:
     [
         # Nothing was touched yet: it tries again
         ("look", "refuse", "done"),
+        ("reserve", "refuse", "done"),
+        ("reserve", "lose", "done"),
+        ("reserve", "trap", "done"),
         ("send", "refuse", "done"),
         ("send", "lose", "done"),
         ("send", "trap", "done"),
@@ -112,6 +113,8 @@ def test__a_step_that_fails(group: Group, step: str, how: str, ends: str) -> Non
     version = group.next_version()
     new = backend(version)
     group.approve(new, version)
+    if step == "reserve":
+        group.set_reserve(NEAR, 90)
     # What it waits before it decides that a command did not happen
     group.fail(step, how, grace=5)
     group.start(version, NEAR)
@@ -126,12 +129,13 @@ def test__a_step_that_fails(group: Group, step: str, how: str, ends: str) -> Non
     if ends == "done":
         assert sha(new) in status and not group.paused()
         assert len(group.snapshots(NEAR)) >= 1
+        assert group.reserve(NEAR) == 30 * DAY
     else:
         assert sha(old) in status and group.paused()
         assert f"{step}: " in group.note()
         # The queue waits for people
-        refused = f'("{version}", vec {{ principal "{group.ids[FAR]}" }})'
-        assert "upgrades are paused" in group.call(MANAGER, "start_upgrades", refused)
+        refused = f'(principal "{group.ids[NEAR]}")'
+        assert "upgrades are paused" in group.call(MANAGER, "try_again", refused)
 
 
 def test__a_deployment_without_room_for_a_snapshot_is_not_touched(
@@ -147,6 +151,28 @@ def test__a_deployment_without_room_for_a_snapshot_is_not_touched(
     group.start(version, NEAR)
     assert group.ended() == "failed" and "no room for a snapshot" in group.note()
     assert sha(old) in group.runs(NEAR) and len(group.snapshots(NEAR)) == 10
+
+
+def test__the_managers_own_old_snapshots_leave_room(group: Group) -> None:
+    put_old(group)
+    # The snapshot of an upgrade that failed goes with that of the next one
+    for answer in ({"held_until_ns": None}, {}, {}):
+        version = group.next_version()
+        group.approve(backend(version, **answer), version)
+        group.start(version, NEAR)
+        assert group.ended() == ("failed" if answer else "done"), group.note()
+        if answer:
+            group.settle("resume")
+            continue
+        if len(group.snapshots(NEAR)) == 2:
+            gone = text(group.job(1), "snapshot")
+            assert gone in group.snapshots(NEAR)
+            group.run("canister", "snapshot", "delete", NEAR, gone)
+        group.run("canister", "stop", NEAR)
+        for _ in range(10 - len(group.snapshots(NEAR))):
+            group.run("canister", "snapshot", "create", NEAR)
+        group.run("canister", "start", NEAR)
+        assert len(group.snapshots(NEAR)) == 10
 
 
 def test__a_start_without_an_answer_is_soon_repeated(group: Group) -> None:
@@ -213,8 +239,7 @@ def test__nothing_is_installed_once_that_changed(group: Group, what: str) -> Non
     if what == "started":
         group.run("canister", "start", NEAR)
     else:
-        listed = group.ask("releases")
-        group.ask("cancel", f"({number(listed, 'proposal')} : nat64)")
+        group.withdraw()
     group.fail("", "")
     # Withdrawing is no failure
     ends, why = {
@@ -231,8 +256,7 @@ def test__a_release_withdrawn_while_it_is_sent_stops_nothing(group: Group) -> No
     version = group.next_version()
     group.approve(backend(version), version)
     while_it_sends(group, version)
-    listed = group.ask("releases")
-    group.ask("cancel", f"({number(listed, 'proposal')} : nat64)")
+    group.withdraw()
     assert group.ended() == "cancelled" and not group.paused()
     assert sha(old) in group.runs(NEAR) and group.snapshots(NEAR) == []
 
@@ -252,16 +276,20 @@ def test__a_deployment_taken_from_the_manager_does_not_block_it(
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
     try:
         assert group.ended() == "failed" and "its status: " in group.note()
+        assert group.ended_at(NEAR)
         # The next one goes on once people say so
         group.settle("resume")
         group.start(version, FAR)
         wait_until(lambda: text(group.job(), "step") == "check", "the next one")
+        time.sleep(5)  # it answers once, so the manager knows of the hold
         group.run("canister", "stop", FAR)  # it then gives no answer any more
-        assert group.ended() == "restored"
+        group.went("restored")
         group.run("canister", "start", FAR)
     finally:
         group.run(*controllers, "--status-visibility", "controllers", "-f")
         group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
+    group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
+    assert not group.ended_at(NEAR)
 
 
 def test__a_check_outlasts_a_busy_ic(group: Group) -> None:
@@ -308,12 +336,14 @@ def test__a_timer_that_traps_does_not_stop_the_timers(group: Group) -> None:
     new = backend(version)
     group.approve(new, version)
     group.fail("timer", "trap")
-    group.start(version, NEAR)
+    before = group.newest()
+    group.start(version, NEAR, begins=False)
     time.sleep(10)
-    assert text(group.job(), "step") == "queued"  # each run traps
+    assert group.newest() == before  # each run traps
     group.fail("", "")
     # Nothing sets a timer here: the one of each minute has to go on
-    wait_until(lambda: "ended_ns = opt" in group.job(), "the upgrade", 240)
+    wait_until(lambda: group.newest() > before, "the upgrade", 240)
+    wait_until(lambda: "ended_ns = opt" in group.job(), "its end", 240)
     assert text(group.job(), "step") == "done"
     assert sha(new) in group.runs(NEAR)
 
@@ -323,70 +353,98 @@ def test__a_release_that_refuses_the_upgrade_changes_nothing(group: Group) -> No
     version = group.next_version()
     group.approve(module(version, {}, refuses_upgrades=True), version)
     group.start(version, NEAR, FAR)
-    assert group.ended(1) == "failed"
-    assert "install: " in group.note(1)
+    assert group.ended() == "failed"
+    assert "install: " in group.note()
     assert sha(old) in group.runs(NEAR)
     # The next deployment is not touched
-    group.ask("wake")
-    time.sleep(3)
-    assert text(group.job(), "step") == "queued" and group.paused()
-    # Withdrawing the release takes it out of the queue
-    listed = group.ask("releases")
-    group.ask("cancel", f"({number(listed, 'proposal')} : nat64)")
+    last = group.newest()
+    group.nothing_begins()
+    assert group.newest() == last and group.paused()
+    # Nor is it once the release is withdrawn
+    group.withdraw()
     group.settle("resume")
-    assert group.ended() == "cancelled" and not group.paused()
+    group.nothing_begins()
+    assert group.newest() == last and not group.paused()
 
 
 def test__only_a_known_older_release_is_upgraded(group: Group) -> None:
     put_old(group)
-    version = group.next_version()
-    new = backend(version)
+    version, later = group.next_version(), group.next_version()
+    new, newer = backend(version), backend(later)
+    # Known, though withdrawn
+    group.approve(newer, later)
+    group.withdraw()
     group.approve(new, version)
 
     def refused(why: str) -> None:
-        group.start(version, NEAR)
         assert group.ended() == "failed"
         assert why in group.note()
         group.settle("resume")
 
     unknown = module("unknown", {})
     group.install(NEAR, unknown)
+    group.start(version, NEAR)
     refused("no approved release")
     assert sha(unknown) in group.runs(NEAR)
-    group.install(NEAR, new)
-    refused("it runs this release already")
-    later = group.next_version()
-    newer = backend(later)
-    group.approve(newer, later)
     group.install(NEAR, newer)
-    refused("which is not older")
-    # Readable by everyone, a snapshot would give the mail away
+    group.try_again(NEAR)
+    assert group.ended() == "cancelled" and "which is newer" in group.note()
+    assert sha(newer) in group.runs(NEAR) and not group.paused()
+
     old = put_old(group)
     version = group.next_version()
-    group.approve(backend(version), version)
-    visible = ("canister", "settings", "update", NEAR, "--snapshot-visibility")
-    if "unexpected argument" not in group.run(*visible, "public", "-f", ok=False):
-        refused("can read its snapshots")
-        group.run(*visible, "controllers", "-f")
+    new = backend(version)
+    group.approve(new, version)
     group.run("canister", "stop", NEAR)
+    group.start(version, NEAR)
     refused("it is not running")
     group.run("canister", "start", NEAR)
+    # Readable by everyone, a snapshot would give the mail away
+    visible = ("canister", "settings", "update", NEAR, "--snapshot-visibility")
+    if "unexpected argument" not in group.run(*visible, "public", "-f", ok=False):
+        group.try_again(NEAR)
+        refused("can read its snapshots")
+        group.run(*visible, "controllers", "-f")
+    assert sha(old) in group.runs(NEAR)
+    group.install(NEAR, new)
+    group.try_again(NEAR)
+    assert group.ended() == "done"
+    # Nobody sent this one
+    version = group.next_version()
+    new = backend(version)
+    group.approve(new, version)
+    group.install(NEAR, new)
+    group.start(version, NEAR)
+    assert group.ended() == "done" and not text(group.job(), "snapshot")
+    # Nor does one that is too old for the check pause the others
+    version = group.next_version()
+    silent = module(version, {})
+    group.approve(silent, version)
+    group.install(NEAR, silent)
+    group.fail("", "", grace=5)  # it asks ten times
+    group.start(version, NEAR)
+    assert group.ended() == "cancelled" and "gives no answer" in group.note()
+    assert not group.paused()
+    assert "waits_since_ns = null" in group.ask("status")
+
+
+def test__an_upgrade_that_installed_nothing_leaves_nothing(group: Group) -> None:
+    old = put_old(group)
+    group.set_reserve(NEAR, 90)
+    group.change(keep=1)
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.fail("install", "refuse", grace=5)
+    group.start(version, NEAR)
+    group.went("failed")
     assert sha(old) in group.runs(NEAR)
 
+    def tidy() -> bool:
+        group.ask("wake")
+        return not group.snapshots(NEAR) and group.reserve(NEAR) == 90 * DAY
 
-def test__only_approved_releases_and_known_deployments(group: Group) -> None:
-    put_old(group)
-    version = group.next_version()
-
-    def start(wanted: str, canister: str) -> str:
-        argument = f'("{wanted}", vec {{ principal "{canister}" }})'
-        return group.call(MANAGER, "start_upgrades", argument)
-
-    assert "no approved release" in start(version, group.ids[NEAR])
-    group.approve(backend(version), version)
-    assert "not one of the deployments" in start(version, group.ids[SLEEPER])
-    empty = group.call(MANAGER, "start_upgrades", f'("{version}", vec {{}})')
-    assert "name 1 to 100" in empty
+    wait_until(tidy, "its own reserve, without the snapshot")
+    group.change(keep=3600)
 
 
 def test__a_deployment_that_does_not_stop_goes_on(group: Group) -> None:
@@ -420,13 +478,19 @@ def test__a_deployment_that_does_not_stop_goes_on(group: Group) -> None:
 def test__a_snapshot_is_deleted_once_its_time_is_over(group: Group) -> None:
     put_old(group)
     before = set(group.snapshots(NEAR))
-    group.settle(f"settings = {one_approver(group.me, keep=20)}")
+    group.set_reserve(NEAR, 90)
+    group.change(keep=20)
     version = group.next_version()
     group.approve(backend(version), version)
     group.start(version, NEAR)
     assert group.ended() == "done"
     [taken] = set(group.snapshots(NEAR)) - before
     assert text(group.job(), "snapshot") == taken
+    # A snapshot counts double at the reserve of a deployment
+    assert group.reserve(NEAR) == 30 * DAY
+    assert "lowered_from_seconds = opt (7_776_000" in group.ask("deployments")
+    # It is put back in the end, whatever the first tries come to
+    group.fail("raise", "refuse deny", grace=5)
 
     def gone() -> bool:
         group.ask("wake")
@@ -436,11 +500,32 @@ def test__a_snapshot_is_deleted_once_its_time_is_over(group: Group) -> None:
     wait_until(lambda: text(group.job(), "snapshot") == "", "its record")
     refused = f"(variant {{ restore = {group.newest()} : nat64 }})"
     assert "has no snapshot" in group.call(MANAGER, "propose", refused)
-    group.settle(f"settings = {one_approver(group.me)}")
+    group.change(keep=3600)
+
+    def raised() -> bool:
+        group.ask("wake")
+        return "lowered_from_seconds = opt" not in group.ask("deployments")
+
+    wait_until(raised, "the reserve")
+    assert group.reserve(NEAR) == 90 * DAY
+
+
+def test__the_snapshot_before_makes_room_for_the_next(group: Group) -> None:
+    put_old(group)
+    taken = []
+    for _ in range(2):
+        version = group.next_version()
+        group.approve(backend(version), version)
+        group.start(version, NEAR)
+        assert group.ended() == "done"
+        taken.append(text(group.job(), "snapshot"))
+    assert group.snapshots(NEAR) == [taken[1]]
+    assert text(group.job(1), "snapshot") == ""
 
 
 def test__a_deployment_is_handed_back(group: Group) -> None:
     put_old(group)
+    group.set_reserve(NEAR, 90)
     me = group.me
     canister = group.ids[NEAR]
     version = group.next_version()
@@ -472,15 +557,45 @@ def test__a_deployment_is_handed_back(group: Group) -> None:
     group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     group.settle("resume")
     # Its answer is lost: that it took effect shows by the refusal after it
+    assert group.reserve(NEAR) == 30 * DAY
     group.fail("hand_back", "lose", grace=2)
     group.settle(action(me))
     assert group.ended() == "done"
     assert group.ids[MANAGER] not in group.runs(NEAR) and me in group.runs(NEAR)
+    assert group.reserve(NEAR) == 90 * DAY  # its own again
     assert canister not in group.ask("deployments")
     assert group.state(waits) == "void"
     # And back again, for the tests after this one
     group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     group.settle(f'add_deployment = principal "{canister}"')
+
+
+@pytest.mark.parametrize("what", ["another reserve", "too few cycles"])
+def test__a_hand_back_leaves_the_reserve_as_it_has_to(group: Group, what: str) -> None:
+    put_old(group)
+    group.set_reserve(NEAR, 90)
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.start(version, NEAR)
+    assert group.ended() == "done" and group.reserve(NEAR) == 30 * DAY
+    memory = ("canister", "settings", "update", NEAR, "--memory-allocation")
+    if what == "another reserve":
+        group.set_reserve(NEAR, 40)
+    else:
+        group.run(*memory, "15gib", "-f")  # 90 days of that take 37 T
+    group.settle(
+        f'hand_back = record {{ canister = principal "{group.ids[NEAR]}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }}'
+    )
+    assert group.ended() == "done"
+    days = 40 if what == "another reserve" else 30
+    assert group.reserve(NEAR) == days * DAY
+    group.run(*memory, "0", "-f")
+    group.run(
+        *("canister", "settings", "update", NEAR),
+        *("--add-controller", group.ids[MANAGER], "-f"),
+    )
+    group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
 
 
 @pytest.fixture

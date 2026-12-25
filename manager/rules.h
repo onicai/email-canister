@@ -19,6 +19,9 @@ struct Level {
 
 struct Settings {
   std::vector<std::string> approvers;
+  // The deployments that get a release first, and those after them: rollout.h
+  std::vector<std::string> first;
+  std::vector<std::string> second;
   Level routine;
   Level release;
   Level urgent;

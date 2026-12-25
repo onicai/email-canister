@@ -1,6 +1,7 @@
 #include "uploads.h"
 
 #include <algorithm>
+#include <sstream>
 
 #include "database.h"
 #include "ic_api.h"
@@ -66,6 +67,15 @@ bool is_version(const std::string &text) {
     }
   }
   return dots == 2 && digits > 0;
+}
+
+int64_t order_of(const std::string &version) {
+  // Each part is below 10,000
+  int64_t order = 0;
+  std::stringstream parts(version);
+  for (std::string part; std::getline(parts, part, '.');)
+    order = order * 10'000 + std::stoll(part);
+  return order;
 }
 
 void make_release(const std::string &who, int64_t proposal,
