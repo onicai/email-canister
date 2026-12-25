@@ -199,9 +199,13 @@ void begins(const std::string &canister) {
   run("UPDATE deployments SET again = 0 WHERE canister = ?", canister);
 }
 
+void changes(const std::string &canister) {
+  run("UPDATE deployments SET passed = '' WHERE canister = ?", canister);
+}
+
 void goes_back(const std::string &canister) {
-  run("UPDATE deployments SET passed = '', again = 0 WHERE canister = ?",
-      canister);
+  changes(canister);
+  begins(canister); // calls off the next try
   // Nor is it looked at again each day
   run("UPDATE jobs SET step = 'cancelled' WHERE canister = ? AND "
       "step = 'skipped'",

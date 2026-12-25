@@ -146,6 +146,7 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     rules.goes_out(slow, version)
     group.went("failed")
     rules.hold("mailboxes that wait", False)
+    assert passed(group, NEAR) == ""  # nor what passed before it was installed
     group.fail("", "", grace=5)
     group.try_again(NEAR)
     group.went("failed")

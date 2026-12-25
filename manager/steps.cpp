@@ -699,6 +699,7 @@ IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   const std::vector<IC_Blob> pieces = piece_hashes(job.proposal);
+  rollout::changes(job.canister);
   asking(job, status);
   auto installed = co_await made(
       job.step, IC_Management::install_chunked_code(

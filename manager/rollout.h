@@ -66,10 +66,11 @@ void try_again(const std::string &who, const std::string &canister);
 void begins(const std::string &canister);
 
 // The one place where a release passes at a deployment: the last look asked the
-// deployment itself, and the IC says that it runs this wasm. Each release has a
-// wasm of its own, so an install needs no word here: what passed before it was
-// another one.
+// deployment itself, and the IC says that it runs this wasm
 void passes(const jobs::Job &job);
+
+// A wasm is about to be installed there: what passed before counts no more
+void changes(const std::string &canister);
 
 // A snapshot is about to be loaded there: what passed counts no more, nor does
 // it get the release again until people ask for that once more
