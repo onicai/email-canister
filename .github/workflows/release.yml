@@ -75,7 +75,7 @@ jobs:
           fetch-depth: 0
       - name: build the toolchain image
         run: docker builder prune --all --force && make docker-build-base
-      - name: build the wasm and the webmail
+      - name: build the wasm, the webmail and its wasm
         run: make docker-build
       - name: pack the release
         env:
@@ -88,8 +88,9 @@ jobs:
           git tag "$TAG" "$GITHUB_SHA"
           wasm=$(cat out/email-canister.wasm.sha256)
           webmail=$(cat out/webmail/dist.sha256)
+          webmail_wasm=$(cat out/webmail.wasm.sha256)
           # The notes took their hashes from the pull request's build: this one must agree
-          for hash in "$wasm" "$webmail"; do
+          for hash in "$wasm" "$webmail" "$webmail_wasm"; do
             grep -qF "$hash" "docs/release-notes/$TAG.md" || { echo "docs/release-notes/$TAG.md does not name $hash, built here" >&2; exit 1; }
           done
           echo "WASM_SHA256=$wasm" >>"$GITHUB_ENV"
@@ -104,6 +105,7 @@ jobs:
             echo "|---|---|"
             echo "| \`email-canister.wasm\` | \`$wasm\` |"
             echo "| webmail \`dist\` (hash of \`dist.sha256sums\`) | \`$webmail\` |"
+            echo "| \`webmail.wasm\`, with that \`dist\` inside | \`$webmail_wasm\` |"
             echo
             echo "Rebuild from commit \`$GITHUB_SHA\` with \`make docker-build-base docker-build\`, then compare"
             echo "\`out/email-canister.wasm.sha256\`. Check a running canister with"
@@ -120,6 +122,8 @@ jobs:
             out/email-canister_${{ github.event.inputs.tag }}.zip
             out/email-canister.wasm
             out/email-canister.wasm.sha256
+            out/webmail.wasm
+            out/webmail.wasm.sha256
       # The backends of all deployments read the version there once a day
       - name: announce the release to the deployments
         if: env.STAGE == ''

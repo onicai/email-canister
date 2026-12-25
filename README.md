@@ -19,15 +19,16 @@ Email for your own domain, run from Internet Computer canisters you control.
 ## Repository layout
 
 ```
-src/        the backend canister (C++20): SMTP handlers, ingest, storage, outbox, admin and mailbox API
-manager/    the canister that upgrades a group of deployments (docs/manager.md)
-shims/      charset conversion and small adapters for libetpan
-vendor/     SQLite and libetpan, pinned (see THIRD_PARTY.md)
-webmail/    the webmail (React, Vite), its brand system (webmail/brand) and end-to-end tests
-test/       replica tests (pytest), charset tests, and a stub of the relay bridge
-tools/      generators for checked-in tables
-scripts/    repository checks
-docs/       design notes
+src/              the backend canister (C++20): SMTP handlers, ingest, storage, outbox, admin and mailbox API
+manager/          the canister that upgrades a group of deployments (docs/manager.md)
+webmail-canister/ the webmail as one wasm, with its files inside (docs/webmail-canister.md)
+shims/            charset conversion and small adapters for libetpan
+vendor/           SQLite, libetpan and certified-assets, pinned (see THIRD_PARTY.md)
+webmail/          the webmail (React, Vite), its brand system (webmail/brand) and end-to-end tests
+test/             replica tests (pytest), charset tests, and a stub of the relay bridge
+tools/            generators for checked-in tables
+scripts/          repository checks
+docs/             design notes
 ```
 
 ## Build and test
@@ -42,9 +43,11 @@ Setup, once:
 
 ```bash
 make build-all                    # first build, including libraries (slow)
-make build-manager build-manager-test build-relay-stub
+(cd webmail && npm ci)
+make build-manager build-manager-test build-webmail build-relay-stub
 make build build-test             # after changing src/
 make build-manager build-manager-test   # after changing manager/
+make build-webmail                # after changing webmail-canister/ or webmail/
 icp network start -d              # a local replica, with Internet Identity at id.ai.localhost
                                   # (restart a network started before `ii: true` was in icp.yaml)
 make test                         # Python, replica and webmail end-to-end tests
@@ -52,7 +55,7 @@ make test                         # Python, replica and webmail end-to-end tests
 
 ## Releases and deploying
 
-Each release on GitHub is a zip with the backend wasm, built reproducibly in Docker, the generic webmail with its brand script, the relay bridge and the deploy scripts. A domain is deployed from a release, without building anything: see the [setup guide](docs/setup-guide.md). The [upgrade guide](docs/upgrade-guide.md) takes a deployment to a later release. How releases are made is in [README-Release-Guide.md](README-Release-Guide.md).
+Each release on GitHub is a zip with the backend wasm, built reproducibly in Docker, the generic webmail with its brand script, the same webmail [as one wasm](docs/webmail-canister.md), the relay bridge and the deploy scripts. A domain is deployed from a release, without building anything: see the [setup guide](docs/setup-guide.md). The [upgrade guide](docs/upgrade-guide.md) takes a deployment to a later release. How releases are made is in [README-Release-Guide.md](README-Release-Guide.md).
 
 ## Contributing
 

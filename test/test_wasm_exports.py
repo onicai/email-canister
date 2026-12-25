@@ -7,8 +7,8 @@ symbol (libc++, the WASI polyfill) gives over 2000, so each module must export
 only its memory and its canister_ entry points: each method of its .did, and
 the system functions it needs.
 
-Needs no replica, only the three builds:
-$ make build-all build-manager build-relay-stub
+Needs no replica, only the builds:
+$ make build-all build-manager build-webmail build-relay-stub
 $ make test-wasm-exports
 """
 
@@ -59,6 +59,11 @@ MODULES = [
         ROOT / "build" / "manager.wasm",
         ROOT / "manager" / "manager.did",
         SYSTEM_FUNCTIONS,
+    ),
+    (
+        ROOT / "build" / "webmail.wasm",
+        ROOT / "webmail-canister" / "webmail.did",
+        {"canister_init", "canister_inspect_message", "canister_post_upgrade"},
     ),
     (
         ROOT / "test" / "relay_stub" / "build" / "relay_stub.wasm",

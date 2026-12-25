@@ -1,0 +1,12 @@
+# The webmail as one wasm (webmail-canister/), with the webmail's build
+# inside. Build it with make build-webmail, which first writes that as C++.
+[build-wasm]
+canister = "webmail"
+did_path = "webmail-canister/webmail.did"
+cpp_compile_flags = []
+cpp_paths = ["webmail-canister/*.cpp", "build/webmail_files.cpp", "vendor/certified-assets/src/*.cpp"]
+cpp_include_dirs = ["webmail-canister", "src/api", "vendor/certified-assets/src"]
+cpp_link_flags = ["-Wl,-z,stack-size=8388608"]
+c_paths = []
+c_include_dirs = []
+c_compile_flags = []
