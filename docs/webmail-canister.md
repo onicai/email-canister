@@ -52,9 +52,13 @@ The canister must be new, or be [moved over](#move-from-an-asset-canister). In `
 
 ```bash
 node vendor/email-canister/webmail/brand.mjs --canister-settings build/webmail-settings.did \
-  --backend <backend id> --custom-domain mail.example.com
+  --backend <backend id> --custom-domain mail.example.com --mail-domain example.com
 icp deploy webmail --environment ic --args-file build/webmail-settings.did
 ```
+
+- Add `--brand brand` for a [brand of your own](setup-guide.md#4-configure-and-deploy-the-webmail).
+- Leave out `--mail-domain` when only controllers should change the look. **Decide this now**: only a reinstall adds or removes it later.
+- With `--mail-domain`, [tell the backend its webmail](upgrade-guide.md#tell-the-backend-its-webmail) too: until then, the Admin page does not offer the look.
 
 ## Change it
 
@@ -94,7 +98,7 @@ curl -sS https://<webmail id>.icp0.io/ | grep -o 'derivationOrigin[^,}]*'   # up
 
 The canister stays, with its id and its addresses. Only what is in it is replaced, which holds no mail and no user data. The webmail is away for less than a minute.
 
-1. Change `icp.yaml` and write the settings, as under [Install it](#install-it), with every `--custom-domain` you have now.
+1. Change `icp.yaml` and write the settings, as under [Install it](#install-it), with your `--brand`, every `--custom-domain` you have now and, if admins may change the look, `--mail-domain`.
 2. Take a snapshot, and reinstall:
 
    ```bash

@@ -2,7 +2,7 @@
 
 Whoever runs several deployments can put one canister in charge of them: the manager, in `manager/`. It upgrades them, and sets up new ones. Its approvers decide together, on-chain, which releases it may install and where. Its rules and its log are public.
 
-> **Status: in development.** It upgrades backends and webmails, restores their snapshots, and installs new deployments in canisters that another canister makes. Later: topping up cycles. It has its own version number and is not part of a release. Have it reviewed from outside before it controls mail that matters.
+> **Status: in development.** It upgrades backends and webmails, restores their snapshots, and installs new deployments in canisters that another canister makes. Later: topping up cycles. It has its own version number. A release carries it for groups of deployments, and a single deployment does not need it. Have it reviewed from outside before it controls mail that matters.
 
 ## What it can do
 
