@@ -12,6 +12,7 @@ using database::log;
 using database::now;
 using database::number;
 using database::Query;
+using database::require;
 using database::run;
 
 namespace {
@@ -25,22 +26,13 @@ const char *const k_columns =
     "webmail, domain, step, note, asked_ns, next_ns, tries, created_ns, "
     "ended_ns FROM orders ";
 
-void require(bool ok, const std::string &refused) {
-  if (!ok) IC_API::trap(refused);
-}
-
-// Everyone, and the IC itself
-bool nobody(const std::string &principal) {
-  return principal == "2vxsx-fae" || principal == "aaaaa-aa";
-}
-
 void store(const std::string &self, const orders::Settings &settings) {
   require(settings.per_day <= k_max_per_day, "per_day is at most 100");
   require(settings.operators.size() <= k_max_operators, "at most 20 operators");
   run("DELETE FROM operators");
   std::set<std::string> known;
   for (const std::string &one : settings.operators) {
-    require(!nobody(one) && one != self, one + " cannot be an operator");
+    require(!texts::nobody(one) && one != self, one + " cannot be an operator");
     require(known.insert(one).second, one + " is named twice");
     run("INSERT INTO operators VALUES(?)", one);
   }
@@ -124,11 +116,11 @@ bool is_operator(const std::string &principal) {
 
 void allow(const std::string &who, const std::string &person,
            uint64_t deployments) {
-  require(!nobody(person), "name a person");
+  require(!texts::nobody(person), "name a person");
   require(deployments <= k_max_deployments, "at most 1000 deployments");
-  run("INSERT INTO people VALUES(?1, ?2, ?3, ?4) ON CONFLICT(principal) DO "
-      "UPDATE SET deployments = ?2, allowed_by = ?3, allowed_ns = ?4",
-      person, deployments, who, now());
+  run("INSERT INTO people VALUES(?1, ?2, ?3) ON CONFLICT(principal) DO "
+      "UPDATE SET deployments = ?2, allowed_ns = ?3",
+      person, deployments, now());
   log(who, "allows " + person + " " + std::to_string(deployments) +
                " deployments in all");
 }
@@ -145,7 +137,7 @@ int64_t left_today() {
 }
 
 Order place(const Order &wanted) {
-  // First, so that somebody who may order no more still sees how it goes
+  // First: who ordered all that they may can still ask for one again
   for (const Order &known : where("WHERE claim_hash = ?", wanted.claim_hash)) {
     require(known.person == wanted.person &&
                 known.mail_domain == wanted.mail_domain &&

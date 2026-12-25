@@ -3,8 +3,6 @@
 #pragma once
 
 inline const char *const k_schema = R"sql(
-BEGIN;
-
 CREATE TABLE state(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 
 -- Every settings that took effect or was proposed; state.settings names the
@@ -191,19 +189,4 @@ CREATE INDEX jobs_open ON jobs(id) WHERE ended_ns = 0;
 CREATE INDEX jobs_canister ON jobs(canister, id);
 CREATE INDEX jobs_proposal ON jobs(proposal);
 CREATE INDEX job_snapshots ON job_parts(delete_ns) WHERE delete_ns != 0;
-
--- What happened. Nothing is ever changed or deleted here.
-CREATE TABLE events(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  at_ns INTEGER NOT NULL,
-  who TEXT NOT NULL,
-  what TEXT NOT NULL
-);
-CREATE TRIGGER events_unchanged BEFORE UPDATE ON events
-  BEGIN SELECT RAISE(ABORT, 'an event stays as it is'); END;
-CREATE TRIGGER events_kept BEFORE DELETE ON events
-  BEGIN SELECT RAISE(ABORT, 'an event is kept'); END;
-
-PRAGMA user_version = 1;
-COMMIT;
 )sql";

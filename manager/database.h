@@ -17,11 +17,14 @@
 namespace database {
 
 // Opens it, and creates it on a new canister. For canister_init and
-// canister_post_upgrade. The schema sets user_version to 1, and has the table
-// events.
+// canister_post_upgrade. The schema has the canister's own tables, without the
+// log's.
 void open(const std::string &file, const char *schema);
 
 sqlite3 *connection();
+
+// Refuses the call, which undoes everything it did
+void require(bool ok, const std::string &refused);
 
 // Changes with every change of the database: names the state that the pieces
 // of a backup belong to

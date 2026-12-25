@@ -35,7 +35,7 @@ const __uint128_t k_trillion = 1'000'000'000'000;
 // What each new canister starts with, on top of what making it costs: the setup
 // uses some, and its first upgrade needs more than a trillion (docs/manager.md)
 const __uint128_t k_first_cycles = 3 * k_trillion;
-const __uint128_t k_first_reserve = 90 * 86'400; // the manager wants no less
+static_assert(k_first_cycles >= texts::k_new_cycles);
 const __uint128_t k_own_cycles = k_trillion / 2; // that the creator keeps
 
 int64_t g_lost_ns = 3600 * k_second_ns; // without an answer for so long
@@ -93,7 +93,7 @@ void retry(Order &order, const IC_CallError &error) {
 IC_Task<void> make(Order order) {
   IC_CanisterSettings settings;
   settings.controllers = std::vector<std::string>{orders::manager()};
-  settings.freezing_threshold = k_first_reserve;
+  settings.freezing_threshold = texts::k_new_reserve;
   IC_CallResult<CandidTypePrincipal> result =
       co_await made(IC_Management::create_canister(settings, k_first_cycles));
   if (!orders::waits(order)) {
@@ -182,15 +182,21 @@ void end_silent() {
   }
 }
 
+// Whether the creator has the cycles for one more canister
+bool can_pay(__uint128_t own_cycles) {
+  return own_cycles >=
+         IC_API::cost_create_canister() + k_first_cycles + k_own_cycles;
+}
+
 IC_Async run_order() {
   IC_API ic_api(CanisterGlobalTimer{"run_order"}, false);
   end_silent();
   std::optional<Order> order = orders::due();
   if (!order) co_return;
   if (order->step != "asking" &&
-      !work::can_pay(ic_api.get_canister_liquid_cycle_balance())) {
+      !can_pay(ic_api.get_canister_liquid_cycle_balance())) {
     order->note = "the creator has too few cycles";
-    again(*order, 600);
+    again(*order, 60);
     work::wake(); // for the others
     co_return;
   }
@@ -208,11 +214,6 @@ namespace work {
 void start() { IC_API::set_timer_recurring(k_every_ns, on_timer); }
 
 void wake() { IC_API::set_timer(0, on_timer); }
-
-bool can_pay(__uint128_t own_cycles) {
-  return own_cycles >=
-         IC_API::cost_create_canister() + k_first_cycles + k_own_cycles;
-}
 
 } // namespace work
 

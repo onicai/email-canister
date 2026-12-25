@@ -147,25 +147,42 @@ def test__every_file_names_the_version_in_version_txt() -> None:
     assert set(re.findall(r"v(\d+\.\d+\.\d+(?:rc\d+)?)(?!\d)", explainer)) == {version}
 
 
-def test__the_manager_makes_only_these_calls() -> None:
-    # Whoever controls a deployment could also read, erase or replace it. The
-    # manager's limit is that it has no such call: a new one goes in here too,
-    # and in docs/manager.md. It finds a slip, not someone who hides a call.
-    whole = tomllib.loads((ROOT / "icpp-manager.toml").read_text())
+def linked_code(config_name: str) -> str:
+    """The code of ours in a canister, with its headers, without comments"""
+    whole = tomllib.loads((ROOT / config_name).read_text())
     config = whole["build-wasm"]
     assert config["c_paths"] == []
-    folders = [f for f in config["cpp_include_dirs"] if f != "vendor/sqlite3"]
     paths = [p for path in config["cpp_paths"] for p in ROOT.glob(path)]
     ours = [c for library in whole["build-library"] for c in library["c_paths"]]
     paths += [ROOT / c for c in ours if not c.startswith("vendor/")]
-    paths += [p for f in [*folders, "manager"] for p in (ROOT / f).glob("*.h")]
+    folders = {ROOT / f for f in config["cpp_include_dirs"] if f != "vendor/sqlite3"}
+    folders |= {p.parent for p in paths if p.suffix == ".cpp"}
+    paths += [p for folder in folders for p in folder.glob("*.h")]
     sources = [
         p.read_text() for p in set(paths) if not p.name.startswith("._")  # macOS
     ]
     assert len(sources) > 8
     # Not the // of an address in a string
     code = "\n".join(re.sub(r"(?<!:)//[^\n]*", "", text) for text in sources)
-    code = re.sub(r"\s*::\s*", "::", code)
+    return re.sub(r"\s*::\s*", "::", code)
+
+
+def calls_of(code: str) -> list[tuple[str, str]]:
+    """Whom it calls, and which method, besides the IC itself"""
+    calls = re.findall(
+        r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
+    )
+    assert len(calls) == len(re.findall(r"\bIC_Call\b", code))
+    # Nor through the system API itself
+    assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
+    return sorted(calls)
+
+
+def test__the_manager_makes_only_these_calls() -> None:
+    # Whoever controls a deployment could also read, erase or replace it. The
+    # manager's limit is that it has no such call: a new one goes in here too,
+    # and in docs/manager.md. It finds a slip, not someone who hides a call.
+    code = linked_code("icpp-manager.toml")
     assert set(re.findall(r"IC_Management::(\w+)", code)) == {
         "canister_status",
         "canister_info",
@@ -190,38 +207,23 @@ def test__the_manager_makes_only_these_calls() -> None:
     assert code.count("first_mode()") == code.count("upgrade_mode()") == 2
     assert len(re.findall(r"\bInstall\b", code)) == 1
     assert not re.search(r"\bReinstall\b", code)
-    calls = re.findall(
-        r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
-    )
-    assert sorted(calls) == [
+    assert calls_of(code) == [
         ("canister", "info"),
         ("canister", "upgrade_health"),
         ("job.canister", "upgrade_finish"),
     ]
-    assert len(calls) == len(re.findall(r"\bIC_Call\b", code))
-    # Nor through the system API itself
-    assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
 
 
 def test__the_creator_makes_only_these_calls() -> None:
     # It makes canisters for the manager alone, and never controls one
-    code = "\n".join(
-        re.sub(r"(?<!:)//[^\n]*", "", p.read_text())
-        for p in (ROOT / "creator").iterdir()
-        if p.suffix in (".cpp", ".h") and not p.name.startswith("._")  # macOS
-    )
+    code = linked_code("icpp-creator.toml")
     assert re.findall(r"\bIC_Management\b\S*?(?=\()", code) == [
         "IC_Management::create_canister"
     ]
     assert re.findall(r"settings\.controllers = (.*);", code) == [
         "std::vector<std::string>{orders::manager()}"
     ]
-    calls = re.findall(
-        r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
-    )
-    assert calls == [("orders::manager()", "set_up")]
-    assert len(re.findall(r"\bIC_Call\b", code)) == 1
-    assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
+    assert calls_of(code) == [("orders::manager()", "set_up")]
 
 
 def test__only_the_store_opens_database_files() -> None:

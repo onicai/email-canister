@@ -16,13 +16,10 @@ using database::log;
 using database::now;
 using database::number;
 using database::Query;
+using database::require;
 using database::run;
 
 namespace {
-
-void require(bool ok, const std::string &refused) {
-  if (!ok) IC_API::trap(refused);
-}
 
 void require_valid(const setups::Setup &s, const std::string &self) {
   const std::string wrong =

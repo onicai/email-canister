@@ -92,7 +92,7 @@ jobs:
           manager=$(cat out/manager.wasm.sha256)
           creator=$(cat out/creator.wasm.sha256)
           # The notes took their hashes from the pull request's build: this one must agree
-          for hash in "$wasm" "$webmail" "$webmail_wasm" "$manager" "$creator"; do
+          for hash in $(cat out/*.wasm.sha256 out/webmail/dist.sha256); do
             grep -qF "$hash" "docs/release-notes/$TAG.md" || { echo "docs/release-notes/$TAG.md does not name $hash, built here" >&2; exit 1; }
           done
           echo "WASM_SHA256=$wasm" >>"$GITHUB_ENV"

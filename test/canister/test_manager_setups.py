@@ -26,17 +26,14 @@ from .manager_group import (
     WEBSITE,
     Group,
     by_id,
-    ended,
     given_to_me,
     going_on,
     group,
-    job_of,
     listed,
     passed,
     real,
-    said,
 )
-from .support import ROOT, candid_blob, number, text, wait_until
+from .support import ROOT, candid_blob, number, outer, records, text, wait_until
 from .test_manager import deployment
 
 CODE = "a code of the first admin's link"
@@ -44,6 +41,33 @@ CLAIM = candid_blob(hashlib.sha256(CODE.encode()).digest())
 FIRST, SECOND, THIRD = "3.1.1", "3.1.2", "3.1.5"
 URGENT = {True: "3.1.4", False: "3.1.3"}
 NUMBERS = count(100)
+
+
+def said(output: str) -> str:
+    """The text that a call replied"""
+    found = re.fullmatch(r'\s*\(\s*"(.*?)",?\s*\)\s*', output, re.S)
+    assert found, output
+    return found.group(1)
+
+
+def job_of(group: Group, backend_id: str) -> str:
+    """The setup of this backend, as the manager shows it"""
+    page = "(record { before = null; limit = 20 : nat64 })"
+    [found] = [
+        outer(each)
+        for each in records(group.ask("upgrades", page))
+        if 'kind = "setup"' in each and backend_id in outer(each)
+    ]
+    return found
+
+
+def ended(group: Group, backend_id: str) -> str:
+    def over() -> bool:
+        group.ask("wake")
+        return "ended_ns = opt" in job_of(group, backend_id)
+
+    wait_until(over, f"the setup of {backend_id}", 900)
+    return text(job_of(group, backend_id), "step")
 
 
 @pytest.fixture(scope="module")

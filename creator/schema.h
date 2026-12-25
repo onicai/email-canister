@@ -3,8 +3,6 @@
 #pragma once
 
 inline const char *const k_schema = R"sql(
-BEGIN;
-
 -- The one row of what the installation and the controllers set
 CREATE TABLE settings(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -16,7 +14,6 @@ CREATE TABLE operators(principal TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE people( -- who may order
   principal TEXT PRIMARY KEY,
   deployments INTEGER NOT NULL, -- how many in all, 0 for none any more
-  allowed_by TEXT NOT NULL,
   allowed_ns INTEGER NOT NULL
 ) WITHOUT ROWID;
 
@@ -41,14 +38,4 @@ CREATE TABLE orders( -- see orders.h
 CREATE INDEX orders_open ON orders(next_ns) WHERE ended_ns = 0;
 CREATE INDEX orders_person ON orders(person);
 CREATE INDEX orders_created ON orders(created_ns);
-
-CREATE TABLE events(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  at_ns INTEGER NOT NULL,
-  who TEXT NOT NULL,
-  what TEXT NOT NULL
-);
-
-PRAGMA user_version = 1;
-COMMIT;
 )sql";

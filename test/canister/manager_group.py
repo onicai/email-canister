@@ -37,7 +37,7 @@ PARTS = {
     name: [name, WEBMAIL[name]] + ([DOMAIN_OF[name]] if name in DOMAIN_OF else [])
     for name in (NEAR, FAR, MAILS)
 }
-CREATOR = "creator"  # only test_manager_setups.py makes it
+CREATOR = "creator"  # only the tests of new deployments make it
 ALL_CANISTERS = [
     MANAGER,
     *(part for parts in PARTS.values() for part in parts),
@@ -425,33 +425,6 @@ def real(program: str, version: str) -> bytes:
     return as_version((ROOT / f"build/{name}.wasm").read_bytes(), version)
 
 
-def said(output: str) -> str:
-    """The text that a call replied"""
-    found = re.fullmatch(r'\s*\(\s*"(.*?)",?\s*\)\s*', output, re.S)
-    assert found, output
-    return found.group(1)
-
-
-def job_of(group: Group, backend_id: str) -> str:
-    """The setup of this backend, as the manager shows it"""
-    page = "(record { before = null; limit = 20 : nat64 })"
-    [found] = [
-        outer(each)
-        for each in records(group.ask("upgrades", page))
-        if 'kind = "setup"' in each and backend_id in outer(each)
-    ]
-    return found
-
-
-def ended(group: Group, backend_id: str) -> str:
-    def over() -> bool:
-        group.ask("wake")
-        return "ended_ns = opt" in job_of(group, backend_id)
-
-    wait_until(over, f"the setup of {backend_id}", 900)
-    return text(job_of(group, backend_id), "step")
-
-
 def listed(group: Group, backend_id: str) -> str:
     """What the manager says of the deployment that this canister is part of"""
     return group.ask("deployment", f'(principal "{backend_id}")')
@@ -486,7 +459,7 @@ def given_to_me(group: Group, backend_id: str) -> None:
 def by_id(
     group: Group, canister: str, method: str, argument: str = "()", who: str = ""
 ) -> str:
-    """Calls a canister that the group has no name for"""
+    """Calls it by its id or its name; the call has to work"""
     told = group.call(canister, method, argument, who)
     assert "Failed call" not in told and "Timed out" not in told, told
     return told

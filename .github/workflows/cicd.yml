@@ -189,7 +189,7 @@ jobs:
           cache: npm
           cache-dependency-path: webmail/package-lock.json
       - name: build the test wasms
-        run: make build-test-all build-managers build-managers-test build-relay-stub
+        run: make build-test-all build-manager build-managers-test build-relay-stub
       - name: build the webmail wasm
         run: |
           (cd webmail && npm ci)

@@ -59,6 +59,10 @@ std::string wrong_with(const std::string &mail_domain,
   return "";
 }
 
+bool nobody(const std::string &principal) {
+  return principal == "2vxsx-fae" || principal == "aaaaa-aa";
+}
+
 std::string joined(const std::vector<std::string> &names) {
   std::string text;
   for (const std::string &name : names)

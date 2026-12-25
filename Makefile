@@ -39,23 +39,23 @@ build:
 # object file in build/, so the backend's go first, and this canister's after,
 # also when its build failed or was interrupted.
 build_beside = rm -f build/*.o; trap 'rm -f build/*.o' EXIT INT TERM; \
-	icpp build-wasm --to-compile mine-no-lib --config $(1)
+	icpp build-wasm --to-compile mine-no-lib --generate-bindings no --config $(1)
 
 # The manager (manager/), with the libraries built above
 build-manager:
-	$(call build_beside,icpp-manager.toml --generate-bindings no)
+	$(call build_beside,icpp-manager.toml)
 
 # Adds the hook that makes a step fail; never deploy it
 build-manager-test:
-	$(call build_beside,icpp-manager-test.toml --generate-bindings no)
+	$(call build_beside,icpp-manager-test.toml)
 
 # The creator (creator/), which makes the canisters of new deployments, and its
 # test build
 build-creator:
-	$(call build_beside,icpp-creator.toml --generate-bindings no)
+	$(call build_beside,icpp-creator.toml)
 
 build-creator-test:
-	$(call build_beside,icpp-creator-test.toml --generate-bindings no)
+	$(call build_beside,icpp-creator-test.toml)
 
 # One after the other, also with make -j: they share build/
 build-managers:
@@ -76,7 +76,7 @@ ifndef WEBMAIL_DIST
 endif
 	python vendor/certified-assets/tools/embed_assets.py $(or $(WEBMAIL_DIST),build/webmail-dist) build/webmail_files.cpp \
 	  --name webmail_files --exclude .ic-assets.json5
-	$(call build_beside,icpp-webmail.toml --generate-bindings no)
+	$(call build_beside,icpp-webmail.toml)
 
 # The test build adds hooks that inject failures; never deploy it
 build-test:

@@ -2,7 +2,6 @@
 // inspection of a call runs on one node, and not for a call from another
 // canister.
 
-#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -11,18 +10,20 @@
 #include "database.h"
 #include "ic_api.h"
 #include "orders.h"
+#include "pages.h"
 #include "schema.h"
 #include "version.h"
 #include "work.h"
 
 using database::Query;
 using orders::Order;
+using pages::event_value;
+using pages::nat64;
+using pages::opt_time;
+using pages::Page;
+using pages::read_page;
 
 namespace {
-
-const uint64_t k_max_page = 100;
-
-std::string g_self;
 
 std::string require_controller(IC_API &ic_api) {
   if (!ic_api.is_controller(ic_api.get_caller()))
@@ -47,18 +48,12 @@ CandidTypeRecord settings(orders::Settings &s) {
   return r;
 }
 
-CandidTypeNat64 nat64(int64_t value) {
-  return CandidTypeNat64{static_cast<uint64_t>(value)};
-}
-
 std::optional<std::string> given(const std::string &text) {
   if (text.empty()) return std::nullopt;
   return text;
 }
 
 CandidTypeRecord order_value(const Order &o, bool staff) {
-  std::optional<uint64_t> ended;
-  if (o.ended_ns != 0) ended = static_cast<uint64_t>(o.ended_ns);
   CandidTypeRecord r;
   r.append("id", nat64(o.id));
   r.append("person", CandidTypePrincipal{o.person});
@@ -72,7 +67,7 @@ CandidTypeRecord order_value(const Order &o, bool staff) {
   r.append("step", CandidTypeText{o.step});
   r.append("note", CandidTypeOptText{staff ? given(o.note) : std::nullopt});
   r.append("created_ns", nat64(o.created_ns));
-  r.append("ended_ns", CandidTypeOptNat64{ended});
+  r.append("ended_ns", opt_time(o.ended_ns));
   return r;
 }
 
@@ -90,27 +85,7 @@ void reply_orders(IC_API &ic_api, const std::vector<Order> &found, bool staff) {
   ic_api.to_wire(CandidTypeVecOf(order_value(no_order(), staff), values));
 }
 
-struct Page {
-  int64_t before{INT64_MAX};
-  int64_t limit{0};
-};
-
-Page read_page(IC_API &ic_api) {
-  std::optional<uint64_t> before;
-  uint64_t limit = 0;
-  CandidTypeRecord in;
-  in.append("before", CandidTypeOptNat64{&before});
-  in.append("limit", CandidTypeNat64{&limit});
-  ic_api.from_wire(in);
-  Page page;
-  if (before && *before < static_cast<uint64_t>(INT64_MAX))
-    page.before = static_cast<int64_t>(*before);
-  page.limit = static_cast<int64_t>(std::min(limit, k_max_page));
-  return page;
-}
-
-void start(IC_API &ic_api) {
-  g_self = ic_api.get_canister_self().get_text();
+void start() {
   database::open("creator.db", k_schema);
   work::start();
 }
@@ -125,13 +100,13 @@ void canister_init() {
   in.append("manager", CandidTypePrincipal{&manager});
   in.append("settings", settings(first));
   ic_api.from_wire(in);
-  start(ic_api);
-  orders::begin(g_self, manager, first);
+  start();
+  orders::begin(ic_api.get_canister_self().get_text(), manager, first);
 }
 
 void canister_post_upgrade() {
   IC_API ic_api(CanisterPostUpgrade{std::string(__func__)}, false);
-  start(ic_api);
+  start();
   database::log("", std::string("the creator was upgraded to ") + k_version);
 }
 
@@ -148,7 +123,7 @@ void change_settings() {
   const std::string who = require_controller(ic_api);
   orders::Settings wanted;
   ic_api.from_wire(settings(wanted));
-  orders::change(who, g_self, wanted);
+  orders::change(who, ic_api.get_canister_self().get_text(), wanted);
   ic_api.to_wire();
 }
 
@@ -222,36 +197,24 @@ void events() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   require_staff(ic_api);
   const Page page = read_page(ic_api);
-  const auto value = [](int64_t id, int64_t at_ns, const std::string &who,
-                        const std::string &what) {
-    CandidTypeRecord r;
-    r.append("id", nat64(id));
-    r.append("at_ns", nat64(at_ns));
-    r.append("who", CandidTypeOptPrincipal{given(who)});
-    r.append("what", CandidTypeText{what});
-    return r;
-  };
   std::vector<CandidType> values;
   Query row("SELECT id, at_ns, who, what FROM events WHERE id < ? "
             "ORDER BY id DESC LIMIT ?",
             page.before, page.limit);
   while (row.next())
     values.push_back(
-        value(row.integer(0), row.integer(1), row.text(2), row.text(3)));
-  ic_api.to_wire(CandidTypeVecOf(value(0, 0, "", ""), values));
+        event_value(row.integer(0), row.integer(1), row.text(2), row.text(3)));
+  ic_api.to_wire(CandidTypeVecOf(event_value(0, 0, "", ""), values));
 }
 
 void status() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   ic_api.from_wire();
-  const orders::Settings present = orders::settings();
-  CandidTypeRecord shown;
-  shown.append("operators", CandidTypeVecPrincipal{present.operators});
-  shown.append("per_day", CandidTypeNat64{present.per_day});
+  orders::Settings present = orders::settings();
   CandidTypeRecord r;
   r.append("version", CandidTypeText{k_version});
   r.append("manager", CandidTypePrincipal{orders::manager()});
-  r.append("settings", shown);
+  r.append("settings", settings(present));
   r.append("left_today", nat64(orders::left_today()));
   r.append("cycles", CandidTypeNat{ic_api.get_canister_self_cycle_balance()});
   ic_api.to_wire(r);
