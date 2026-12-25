@@ -21,7 +21,7 @@ from .manager_group import (
     MANAGER,
     WEBSITE,
     Group,
-    by_id,
+    called,
     given_to_me,
     going_on,
     group,
@@ -65,16 +65,16 @@ def settings(per_day: int, *operators: str) -> str:
 
 def allow(group: Group, person: str, deployments: int, who: str = "") -> None:
     argument = f'(principal "{principal_of(person)}", {deployments} : nat64)'
-    by_id(group, CREATOR, "allow", argument, who)
+    called(group, CREATOR, "allow", argument, who)
 
 
 def fail(group: Group, how: str, lost: int = 3600) -> None:
-    by_id(group, CREATOR, "dev_fail", f'("{how}", {lost} : nat64)')
+    called(group, CREATOR, "dev_fail", f'("{how}", {lost} : nat64)')
 
 
 def newest(group: Group) -> str:
     """The newest order, as an operator sees it"""
-    return records(by_id(group, CREATOR, "orders", PAGE))[0]
+    return records(called(group, CREATOR, "orders", PAGE))[0]
 
 
 def order_ended(group: Group) -> str:
@@ -93,7 +93,7 @@ def part(order: str, name: str) -> str:
 
 def made(group: Group) -> int:
     """How many canisters the creator has made since the installation"""
-    return by_id(group, CREATOR, "events", PAGE).count(": made ")
+    return called(group, CREATOR, "events", PAGE).count(": made ")
 
 
 def at_group(group: Group, reached: int) -> bool:
@@ -139,12 +139,12 @@ def nothing_fails(group: Group, creator: str) -> Iterator[None]:
 
 def test__a_creator_without_cycles_waits_for_more(group: Group, creator: str) -> None:
     argument = wanted(new_code())
-    by_id(group, CREATOR, "order", argument, USER_A)
+    called(group, CREATOR, "order", argument, USER_A)
     wait_until(lambda: "too few cycles" in newest(group), "the creator to run short")
     order = newest(group)
     assert part(order, "backend") and not part(order, "webmail")
     # Whoever ordered does not read why
-    mine = by_id(group, CREATOR, "my_orders", who=USER_A)
+    mine = called(group, CREATOR, "my_orders", who=USER_A)
     assert part(order, "backend") in mine and "note = null" in mine
     group.run("canister", "top-up", "--amount", "500t", CREATOR)
     assert order_ended(group) == "done"
@@ -154,16 +154,16 @@ def test__a_creator_without_cycles_waits_for_more(group: Group, creator: str) ->
 def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     code, before = new_code(), made(group)
     argument = wanted(code, website=WEBSITE)
-    by_id(group, CREATOR, "order", argument, USER_A)
+    called(group, CREATOR, "order", argument, USER_A)
     # Asked twice, made once
-    by_id(group, CREATOR, "order", argument, USER_A)
+    called(group, CREATOR, "order", argument, USER_A)
     assert order_ended(group) == "done"
     assert made(group) == before + 3
     order = newest(group)
     backend, webmail, domain = (
         part(order, name) for name in ("backend", "webmail", "domain")
     )
-    assert backend in by_id(group, CREATOR, "order", argument, USER_A)
+    assert backend in called(group, CREATOR, "order", argument, USER_A)
     # What the manager has to upgrade from now on
     here = listed(group, webmail)
     assert all(each in here for each in (backend, webmail, domain))
@@ -172,11 +172,11 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     assert not group.paused()
 
     # The person who ordered opens the link
-    by_id(group, backend, "claim_admin", f'("{code}")', USER_A)
+    called(group, backend, "claim_admin", f'("{code}")', USER_A)
     refused = group.call(backend, "claim_admin", f'("{code}")', USER_B)
     assert "Failed call" in refused
     reader = f'opt principal "{principal_of(USER_A)}"'
-    by_id(
+    called(
         group,
         backend,
         "admin_create_mailbox",
@@ -186,15 +186,15 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     # Only the gateway and a controller may deliver, and a test is no gateway
     given_to_me(group, backend)
     mail = request("The first mail", domain="example.com")
-    assert "Ok" in by_id(group, backend, "smtp_request", mail)
+    assert "Ok" in called(group, backend, "smtp_request", mail)
 
     page = f'("alice", {MAILBOX_CALLS["mail_list"].strip()[1:]}'
 
     def arrived() -> bool:
-        return "The first mail" in by_id(group, backend, "mail_list", page, USER_A)
+        return "The first mail" in called(group, backend, "mail_list", page, USER_A)
 
     wait_until(arrived, "the first mail")
-    info = by_id(group, webmail, "info")
+    info = called(group, webmail, "info")
     assert backend in info and '"mail.example.com"' in info
 
 
@@ -212,7 +212,7 @@ def test__a_call_that_fails_is_made_again(
 ) -> None:
     before = made(group)
     fail(group, how, lost)
-    by_id(group, CREATOR, "order", wanted(new_code()), USER_A)
+    called(group, CREATOR, "order", wanted(new_code()), USER_A)
     assert order_ended(group) == "done", newest(group)
     assert made(group) == before + 2
 
@@ -223,12 +223,12 @@ def test__a_lost_answer_makes_no_second_canister(
 ) -> None:
     before, code = made(group), new_code()
     fail(group, how, 20)
-    by_id(group, CREATOR, "order", wanted(code), USER_A)
+    called(group, CREATOR, "order", wanted(code), USER_A)
     assert order_ended(group) == "failed"
     assert f"the answer about its {step} canister was lost" in newest(group)
     assert made(group) == before + how.count("ok")
     # Nor when it is ordered again, and the manager was never asked
-    again = by_id(group, CREATOR, "order", wanted(code), USER_A)
+    again = called(group, CREATOR, "order", wanted(code), USER_A)
     assert text(again, "step") == "failed"
     assert not part(newest(group), "webmail")
 
@@ -236,7 +236,7 @@ def test__a_lost_answer_makes_no_second_canister(
 def test__a_manager_that_refuses_is_asked_again(group: Group, creator: str) -> None:
     group.change(new_per_day="0 : nat64")
     before = made(group)
-    by_id(group, CREATOR, "order", wanted(new_code()), USER_A)
+    called(group, CREATOR, "order", wanted(new_code()), USER_A)
     wait_until(lambda: "the limit of new" in newest(group), "the manager's refusal")
     assert "ended_ns = null" in newest(group)
     # The orders go on where they were after an upgrade of the creator
@@ -253,7 +253,7 @@ def test__a_manager_that_refuses_is_asked_again(group: Group, creator: str) -> N
 
 def test__who_may_do_what(group: Group, creator: str) -> None:
     operator = principal_of(USER_B)
-    by_id(group, CREATOR, "change_settings", f"({settings(100, operator)})")
+    called(group, CREATOR, "change_settings", f"({settings(100, operator)})")
     argument = wanted(new_code())
 
     def refused(why: str, method: str, given: str, who: str) -> None:
@@ -265,25 +265,25 @@ def test__who_may_do_what(group: Group, creator: str) -> None:
         refused("not on the list", "order", argument, who)
         refused("not on the list", "allow", person, who)
         refused("not on the list", "change_settings", f"({settings(1)})", who)
-        assert "id = " not in by_id(group, CREATOR, "my_orders", who=who)
+        assert "id = " not in called(group, CREATOR, "my_orders", who=who)
     # Who may order decides nothing else, and sees nobody else's
     refused("controllers and operators only", "allow", person, USER_A)
     for method, given in (("orders", PAGE), ("events", PAGE), ("people", "()")):
         refused("controllers and operators only", method, given, USER_A)
-        by_id(group, CREATOR, method, given, USER_B)
+        called(group, CREATOR, method, given, USER_B)
     # An operator lets people order, and changes no settings
     refused("controllers only", "change_settings", f"({settings(1)})", USER_B)
     refused("controllers only", "change_settings", f"({settings(1)})", USER_A)
     allow(group, NOBODY, 1, USER_B)
-    listed_people = by_id(group, CREATOR, "people", who=USER_B)
+    listed_people = called(group, CREATOR, "people", who=USER_B)
     assert principal_of(NOBODY) in listed_people
-    by_id(group, CREATOR, "change_settings", f"({settings(100)})")
+    called(group, CREATOR, "change_settings", f"({settings(100)})")
     refused("not on the list", "allow", person, USER_B)
     refused(
         "cannot be an operator", "change_settings", f"({settings(1, '2vxsx-fae')})", ""
     )
     refused("at most 100", "change_settings", f"({settings(101)})", "")
-    status = by_id(group, CREATOR, "status", who="anonymous")
+    status = called(group, CREATOR, "status", who="anonymous")
     assert group.ids[MANAGER] in status and "per_day = 100" in status
 
 
@@ -306,7 +306,7 @@ def test__what_is_no_order(group: Group, creator: str) -> None:
     # Not more than a person may
     allow(group, NOBODY, 1)
     code = new_code()
-    by_id(group, CREATOR, "order", wanted(code), NOBODY)
+    called(group, CREATOR, "order", wanted(code), NOBODY)
     refused("all the deployments", wanted(new_code()), NOBODY)
     # The code names the order: not another one, and not of somebody else
     refused(
@@ -315,12 +315,12 @@ def test__what_is_no_order(group: Group, creator: str) -> None:
         NOBODY,
     )
     refused("was for another order", wanted(code))
-    assert text(by_id(group, CREATOR, "order", wanted(code), NOBODY), "mail_domain")
+    assert text(called(group, CREATOR, "order", wanted(code), NOBODY), "mail_domain")
     assert order_ended(group) == "done"
     # Nor more than a day's
-    by_id(group, CREATOR, "change_settings", f"({settings(1)})")
+    called(group, CREATOR, "change_settings", f"({settings(1)})")
     refused("no more new deployments today", wanted(new_code()))
-    by_id(group, CREATOR, "change_settings", f"({settings(100)})")
+    called(group, CREATOR, "change_settings", f"({settings(100)})")
     assert made(group) == before + 2
 
 
@@ -330,5 +330,5 @@ def test__a_reinstalled_creator_uses_no_number_again(
     # The manager still knows the numbers of all the orders above
     install(group, "reinstall")
     allow(group, USER_A, 1)
-    by_id(group, CREATOR, "order", wanted(new_code()), USER_A)
+    called(group, CREATOR, "order", wanted(new_code()), USER_A)
     assert order_ended(group) == "done", newest(group)

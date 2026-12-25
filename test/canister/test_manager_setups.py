@@ -25,7 +25,7 @@ from .manager_group import (
     WEBMAIL,
     WEBSITE,
     Group,
-    by_id,
+    called,
     given_to_me,
     going_on,
     group,
@@ -150,16 +150,16 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     assert all(part in told for part in parts) and "group = 3" in told
     passed(group, parts[0], real("backend", FIRST))
     given_to_me(group, parts[0])
-    health = by_id(group, parts[0], "upgrade_health")
+    health = called(group, parts[0], "upgrade_health")
     assert f'version = "{FIRST}"' in health and "held_until_ns = null" in health
-    webmail, domain = (by_id(group, part, "info") for part in parts[1:])
+    webmail, domain = (called(group, part, "info") for part in parts[1:])
     for info in (webmail, domain):
         assert f'version = "{FIRST}"' in info and parts[0] in info
     assert all(address in webmail for address in addresses)
     assert 'mail_domain = opt "example.com"' in webmail and "website = null" in webmail
     assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
     # Whoever has the link becomes its admin, once
-    assert "rror" not in by_id(group, parts[0], "claim_admin", f'("{CODE}")')
+    assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
     # The number is taken, and so are the canisters
     other = asked(group, 1, parts, mail_domain="example.org")
     assert "this number was for another deployment" in other
@@ -362,7 +362,7 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
     group.start(SECOND, "new")
     passed(group, parts[0], real("backend", SECOND))
     given_to_me(group, parts[0])
-    info = by_id(group, parts[1], "info")
+    info = called(group, parts[1], "info")
     assert f'version = "{SECOND}"' in info
     assert 'mail_domain = opt "example.com"' in info
     group.withdraw()

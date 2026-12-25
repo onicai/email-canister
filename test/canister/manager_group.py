@@ -96,11 +96,11 @@ class Group:  # pylint: disable=too-many-public-methods
         self.present: Dict[str, Any] = {}  # what the settings have of their own
         self.me = self.run("identity", "principal").strip().splitlines()[-1]
 
-    def run(self, *args: str, ok: bool = True) -> str:
+    def run(self, *args: str, ok: bool = True, who: str = "") -> str:
         local = ("--environment", "local") if args[0] != "identity" else ()
-        who = ("--identity", self.identity) if args[0] != "network" else ()
+        as_whom = ("--identity", who or self.identity) if args[0] != "network" else ()
         done = subprocess.run(
-            ["icp", *args, *local, *who],
+            ["icp", *args, *local, *as_whom],
             cwd=self.folder,
             capture_output=True,
             text=True,
@@ -113,6 +113,12 @@ class Group:  # pylint: disable=too-many-public-methods
     def call(
         self, canister: str, method: str, argument: str = "()", who: str = ""
     ) -> str:
+        """Calls it by its name in icp.yaml, or by its id when it has none"""
+        if canister.endswith("-cai"):
+            try:
+                return self.run("canister", "call", canister, method, argument, who=who)
+            except AssertionError as refused:
+                return f"Failed call: {refused}"
         return call_canister_api(
             icp_yaml_path=self.folder / "icp.yaml",
             canister_name=canister,
@@ -456,10 +462,10 @@ def given_to_me(group: Group, backend_id: str) -> None:
     wait_until(over, "the hand-back", 300)
 
 
-def by_id(
+def called(
     group: Group, canister: str, method: str, argument: str = "()", who: str = ""
 ) -> str:
-    """Calls it by its id or its name; the call has to work"""
+    """A call that has to work"""
     told = group.call(canister, method, argument, who)
     assert "Failed call" not in told and "Timed out" not in told, told
     return told
