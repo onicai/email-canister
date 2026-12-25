@@ -71,6 +71,11 @@ void keep_first(const VecBytes &argument);
 void keep_domains(const VecBytes &argument);
 void keep_look(const VecBytes &argument);
 
+// An upgrade's argument: a list of domains takes the place of all before, as
+// with set_domains. Without one, or with another, such as the settings of the
+// first installation, everything stays.
+void keep_upgrade(const VecBytes &argument);
+
 // The settings in force. Fails when one is missing or wrong, so that the
 // installation, change or upgrade that asks for it fails.
 Settings read(const std::string &self);

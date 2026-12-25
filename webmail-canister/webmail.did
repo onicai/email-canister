@@ -70,7 +70,10 @@ type HttpResponse = record {
     upgrade : opt bool;
 };
 
-// An upgrade keeps the settings and reads no argument
+// An upgrade keeps the settings. With the argument (vec text), that list takes
+// the place of the domains before it answers anything: whoever loads an old
+// snapshot into the stopped canister brings back no domain that was removed
+// since. Any other argument is ignored.
 service : (Settings) -> {
     // For controllers, and for the backend when there is a mail_domain. Each
     // takes the place of all it had.

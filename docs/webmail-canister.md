@@ -81,6 +81,8 @@ icp deploy webmail --environment ic --args-file build/webmail-settings.did
 
   The last command prints the release that runs, and the settings, which are as before.
 
+- **After a snapshot.** Loading one brings back the addresses of that day, also one that you removed since. To keep such an address from answering again, not even for a moment, upgrade the canister before you start it, to the release that the snapshot holds, with a Candid list of the addresses that you have now (`vec text`, all of them) as the argument.
+
 ## Move from an asset canister
 
 **Only when your `--origin` is `https://<webmail id>.icp0.io`.** With any other origin, every user would get a new principal and lose their mailbox: keep the asset canister. The first command shows the origin your webmail has now, as `derivationOrigin`:

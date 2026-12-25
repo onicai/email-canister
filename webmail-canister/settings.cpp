@@ -510,6 +510,15 @@ void keep_first(const VecBytes &argument) { keep(k_first, argument); }
 void keep_domains(const VecBytes &argument) { keep(k_domains, argument); }
 void keep_look(const VecBytes &argument) { keep(k_look, argument); }
 
+void keep_upgrade(const VecBytes &argument) {
+  // One argument, of type vec text
+  const std::vector<uint8_t> list = {'D', 'I', 'D', 'L', 1, 0x6d, 0x71, 1, 0};
+  const std::vector<uint8_t> &given = argument.vec_uint8_t();
+  if (given.size() > list.size() &&
+      std::equal(list.begin(), list.end(), given.begin()))
+    keep_domains(argument);
+}
+
 Settings read(const std::string &self) {
   const std::optional<VecBytes> first = kept(k_first);
   if (!first) fail("no settings: install it with them, do not upgrade to it");

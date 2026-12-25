@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 from functools import partial
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, List, Tuple
 
 import pytest
 
@@ -353,6 +353,40 @@ def test__an_upgrade_keeps_what_was_set(fresh: None, identity: str) -> None:
     assert ask("set_look", f"({look()})", identity) == "()"
     for path in paths[3:]:
         assert browser.get(path)[0] == 404, path
+
+
+def test__an_upgrade_of_a_stopped_canister_can_replace_the_domains(
+    fresh: None, identity: str, tmp_path: Path
+) -> None:
+    def upgrade(*args: str) -> None:
+        icp("canister", "stop", WEBMAIL, identity=identity)
+        icp(
+            *("canister", "install", WEBMAIL, "--mode", "upgrade", "--yes"),
+            *("--wasm", str(ROOT / "build" / "webmail.wasm"), *args),
+            identity=identity,
+        )
+        icp("canister", "start", WEBMAIL, identity=identity)
+
+    def with_list(*domains: str) -> List[str]:
+        names = b"".join(bytes([len(d)]) + d.encode() for d in domains)
+        path = tmp_path / "domains.bin"
+        path.write_bytes(b"DIDL\x01\x6d\x71\x01\x00" + bytes([len(domains)]) + names)
+        return ["--args-file", str(path), "--args-format", "bin"]
+
+    browser = Browser(identity)
+    both = '(vec { "mail.example.com"; "old.example.com" })'
+    assert ask("set_domains", both, identity) == "()"
+    upgrade(*with_list("mail.example.com"))
+    assert browser.page("/.well-known/ic-domains") == "mail.example.com\n"
+    # It stays so, and other settings than a list change nothing
+    upgrade()
+    kept = look(name='"Kept"')
+    assert ask("set_look", f"({kept})", identity) == "()"
+    upgrade("--args", settings(domains='vec { "other.example.com" }'))
+    assert browser.page("/.well-known/ic-domains") == "mail.example.com\n"
+    assert json.loads(browser.page("/settings.json"))["brand"]["name"] == "Kept"
+    upgrade(*with_list())
+    assert browser.get("/.well-known/ic-domains")[0] == 404
 
 
 ROLE = 'vec {{ record {{ name = "surface"; light = "{0}"; dark = "#000" }} }}'

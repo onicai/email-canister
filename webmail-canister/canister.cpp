@@ -48,6 +48,7 @@ void canister_init() {
 
 void canister_post_upgrade() {
   IC_API ic_api(CanisterPostUpgrade{std::string(__func__)}, false);
+  settings::keep_upgrade(ic_api.get_B_in());
   start(ic_api);
 }
 
