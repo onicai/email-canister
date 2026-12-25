@@ -1408,7 +1408,8 @@ IC_Task<bool> try_it(Job job, uint64_t run) {
     co_return true;
   }
   // From here on it is a deployment like the others, of the last group. An
-  // upgrade to the same release follows, whose last look lets it pass.
+  // upgrade to the same release follows, whose last look lets it pass, or one to
+  // a newer release that is on its way.
   const setups::Setup setup = setup_of(job);
   jobs::end(job, "done");
   if (!rules::enroll({setup.backend, setup.webmail, setup.domain}))

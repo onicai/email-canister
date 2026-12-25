@@ -95,7 +95,7 @@ The settings can name a **creator**: a canister that makes empty canisters, for 
 
 1. **Vet**, for each part, before anything is sent. The IC keeps the history of a canister, and the manager wants exactly one entry in it: that the creator made it, with the manager as its only controller. So nobody can have left anything in it, and a canister that ever held mail cannot get here. It has no program and no environment variables, only its controllers can read its snapshots, its status and its log, its freezing threshold is 90 days or more, and it has a trillion cycles or more.
 2. **Send** the wasm, vet the canister once more, and install it with its settings (`found`). Then see whether it answers well (`try`). First the backend, then the others.
-3. The deployment is on the list, in group 3. The normal last look follows, as `passed` shows.
+3. The deployment is on the list, in group 3. The normal last look follows, as `passed` shows. While a newer release is on its way, that look comes with the newer one.
 
 - It gets the newest release that people confirmed for group 3, also while a newer one is on its way to groups 1 and 2. Without one, `set_up` is refused.
 - `set_up` replies how far it is, and the creator asks again with the same number and the same content to look again: that never makes a second deployment.

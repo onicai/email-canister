@@ -344,7 +344,9 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
     parts = made(group), made(group)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "done"
-    passed(group, parts[0], real("backend", FIRST))
+    assert f'version = "{FIRST}"' in by_id(group, parts[1], "info")
+    # Its last look comes with the newer one, which takes the older one's place
+    assert "passed = null" in listed(group, parts[0])
     # From then on, it gets the others in its turn, and keeps its settings
     group.ids["new"] = parts[0]
     group.start(SECOND, "new")
