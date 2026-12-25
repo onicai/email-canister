@@ -71,7 +71,7 @@ def test__a_group_is_upgraded_on_both_subnets(group: Group) -> None:
     # One after the other, and each step written down
     order = [log.index(f"upgrade of {group.ids[c]}: look") for c in (NEAR, FAR)]
     assert order == sorted(order, reverse=True)  # newest first
-    done = log.index(f"upgrade of {group.ids[NEAR]}: done")
+    done = log.index(f"upgrade of {group.ids[NEAR]}, its webmail: done")
     assert order[1] < done < order[0]
     assert "idle = true" in group.ask("status") and not group.paused()
 
@@ -616,8 +616,9 @@ def test__real_mail_backends_keep_their_mail(
     group: Group, mails: str, tmp_path: Path
 ) -> None:
     released = download(tmp_path, LAST_RELEASE).read_bytes()
-    group.approve(released, LAST_RELEASE[0][1:])
-    group.install(mails, released)
+    version = LAST_RELEASE[0][1:]
+    group.approve(released, version)
+    group.install_all(mails, released, version)
     reader = group.identity
     support.call("admin_set_domain", f'("{DOMAIN}")')
     assert "error" not in add_mailbox("alice", group.me).lower()

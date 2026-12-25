@@ -285,15 +285,21 @@ jobs:
           - part: check, export and manager
             tests: test/canister/test_check.py test/canister/test_export.py test/canister/test_manager.py
           - part: the manager's upgrades
-            tests: test/canister/test_manager_upgrades.py
+            tests: test/canister/test_manager_upgrades.py -k "not (step_that_fails or taken_from or handed_back or hand_back)"
+          - part: the manager's upgrades, steps that fail
+            tests: test/canister/test_manager_upgrades.py -k "step_that_fails or taken_from or handed_back or hand_back"
           - part: the manager's restores
-            tests: test/canister/test_manager_restores.py
+            tests: test/canister/test_manager_restores.py -k "not (failed_check or once_mail or gives_no_answer or installed or only_its_own)"
+          - part: the manager's restores, failed checks
+            tests: test/canister/test_manager_restores.py -k "failed_check or once_mail or gives_no_answer or installed or only_its_own"
           - part: the manager's rollout
             tests: test/canister/test_manager_rollout.py
           - part: what the manager lets pass
             tests: test/canister/test_manager_passed.py
           - part: the parts of a deployment
-            tests: test/canister/test_manager_parts.py
+            tests: test/canister/test_manager_parts.py -k "not (after_a_failure or not_well or withdrawn)"
+          - part: the parts of a deployment, steps that fail
+            tests: test/canister/test_manager_parts.py -k "after_a_failure or not_well or withdrawn"
           - part: the other modules
             tests: >-
               test/canister --ignore=test/canister/test_outbox.py
