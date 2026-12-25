@@ -394,38 +394,6 @@ def test__people_sign_in_only_where_the_backend_says(
     assert CONTROLLERS_ONLY in ask("set_sign_in", f'("{mail}", true)', USER_A)
 
 
-def test__an_upgrade_of_a_stopped_canister_can_replace_the_domains(
-    fresh: None, identity: str
-) -> None:
-    def upgrade(*args: str) -> None:
-        icp("canister", "stop", WEBMAIL, identity=identity)
-        icp(
-            *("canister", "install", WEBMAIL, "--mode", "upgrade", "--yes"),
-            *("--wasm", str(ROOT / "build" / "webmail.wasm"), *args),
-            identity=identity,
-        )
-        icp("canister", "start", WEBMAIL, identity=identity)
-
-    def with_list(*domains: str) -> List[str]:
-        names = "; ".join(f'"{domain}"' for domain in domains)
-        return ["--args", f"(record {{ replace_domains = opt vec {{ {names} }} }})"]
-
-    browser = Browser(identity)
-    both = '(vec { "mail.example.com"; "old.example.com" })'
-    assert ask("set_domains", both, identity) == "()"
-    upgrade(*with_list("mail.example.com"))
-    assert browser.page("/.well-known/ic-domains") == "mail.example.com\n"
-    # It stays so, and the first installation's settings change nothing
-    upgrade()
-    kept = look(name='"Kept"')
-    assert ask("set_look", f"({kept})", identity) == "()"
-    upgrade("--args", settings(domains='vec { "other.example.com" }'))
-    assert browser.page("/.well-known/ic-domains") == "mail.example.com\n"
-    assert json.loads(browser.page("/settings.json"))["brand"]["name"] == "Kept"
-    upgrade(*with_list())
-    assert browser.get("/.well-known/ic-domains")[0] == 404
-
-
 ROLE = 'vec {{ record {{ name = "surface"; light = "{0}"; dark = "#000" }} }}'
 FAMILY = 'vec {{ record {{ name = "body"; fonts = "{0}" }} }}'
 FONT = (

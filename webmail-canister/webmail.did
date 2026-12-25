@@ -72,12 +72,7 @@ type HttpResponse = record {
     upgrade : opt bool;
 };
 
-// An upgrade keeps the settings. With the argument
-//   (record { replace_domains : opt vec text })
-// that list, unless it is null, takes the place of the domains before it
-// answers anything: whoever loads an old snapshot into the stopped canister
-// brings back no domain that was removed since. An argument without the field,
-// as that of the first installation, changes nothing.
+// An upgrade keeps the settings and reads no argument
 service : (Settings) -> {
     // For controllers: takes the place of all domains
     "set_domains" : (vec text) -> ();

@@ -524,22 +524,6 @@ void keep_sign_in(const std::vector<std::string> &domains) {
 }
 void keep_look(const VecBytes &argument) { keep(k_look, argument); }
 
-void keep_upgrade(const VecBytes &argument) {
-  // An upgrade without an argument sends no bytes, or an empty Candid message
-  const std::vector<uint8_t> &bytes = argument.vec_uint8_t();
-  if (bytes.empty() || bytes == std::vector<uint8_t>{'D', 'I', 'D', 'L', 0, 0})
-    return;
-  std::vector<std::string> domains;
-  bool given = false;
-  CandidTypeRecord r;
-  r.append(
-      "replace_domains",
-      CandidTypeOptOf(
-          [&]() -> CandidType { return CandidTypeVecText{&domains}; }, &given));
-  decode(argument, r);
-  if (given) keep_domains(domains);
-}
-
 Settings read(const std::string &self) {
   const std::optional<VecBytes> first = kept(k_first);
   if (!first) fail("no settings: install it with them, do not upgrade to it");
