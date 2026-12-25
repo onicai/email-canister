@@ -141,8 +141,10 @@ test('the link is for the last sign-in, also when an earlier one ends first', as
   // Else the page signs in by itself, as it loads
   await expect(notice(page)).toContainText('makes you the administrator')
   const held: (() => Promise<void>)[] = []
-  await page.route('**/api/v*/canister/*/query', (route) => {
-    held.push(() => route.continue())
+  let holding = true
+  await page.route('**/api/v*/canister/*/query', async (route) => {
+    if (holding) held.push(() => route.continue())
+    else await route.continue()
   })
   await signInAgain(page, USER_A)
   await expect.poll(() => held.length).toBe(1)
@@ -151,8 +153,8 @@ test('the link is for the last sign-in, also when an earlier one ends first', as
   await held[0]()
   // Time enough for the first one to use the link
   await page.waitForTimeout(2_000)
-  await page.unroute('**/api/v*/canister/*/query')
-  await held[1]()
+  holding = false
+  await Promise.all(held.slice(1).map((go) => go()))
   await expect(page.getByTestId('welcome')).toBeVisible()
   expect(backend('admin_people')).toContain(principalOf(USER_B))
   expect(backend('admin_people')).not.toContain(principalOf(USER_A))
