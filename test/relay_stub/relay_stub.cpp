@@ -10,6 +10,7 @@
 
 #include "ic_api.h"
 #include "ic_async.h"
+#include "ic_management.h"
 
 namespace {
 
@@ -159,6 +160,72 @@ IC_Async stub_forward_async() {
 } // namespace
 
 void stub_forward() { stub_forward_async(); }
+
+namespace {
+std::string g_manager;
+
+IC_Async stub_create_async() {
+  IC_API ic_api(CanisterUpdate{"stub_create"}, false);
+  std::string controller, wrong;
+  CandidArgs args;
+  args.append(CandidTypePrincipal{&controller});
+  args.append(CandidTypeText{&wrong});
+  ic_api.from_wire(args);
+  const std::string self = ic_api.get_canister_self().get_text();
+  IC_Visibility open;
+  open.kind = IC_Visibility::Kind::Public;
+  IC_CanisterSettings settings;
+  settings.controllers = std::vector<std::string>{controller};
+  if (wrong == "shared" || wrong == "touched")
+    settings.controllers->push_back(self);
+  settings.freezing_threshold = (wrong == "30_days" ? 30 : 90) * 86'400;
+  if (wrong == "public_status") settings.status_visibility = open;
+  if (wrong == "public_snapshots") settings.snapshot_visibility = open;
+  if (wrong == "public_log") settings.log_visibility = open;
+  if (wrong == "variable")
+    settings.environment_variables =
+        std::vector<IC_EnvironmentVariable>{{"name", "value"}};
+  const __uint128_t cycles =
+      wrong == "poor" ? 500'000'000'000 : 3'000'000'000'000;
+  auto created = co_await IC_Management::create_canister(settings, cycles);
+  if (!created) {
+    ic_api.to_wire(CandidTypeText{"error: " + created.error().to_string()});
+    co_return;
+  }
+  const std::string id = created->get_text();
+  if (wrong == "touched") {
+    IC_CanisterSettings only;
+    only.controllers = std::vector<std::string>{controller};
+    auto updated =
+        co_await IC_Management::update_settings(CandidTypePrincipal{id}, only);
+    if (!updated) {
+      ic_api.to_wire(CandidTypeText{"error: " + updated.error().to_string()});
+      co_return;
+    }
+  }
+  ic_api.to_wire(CandidTypeText{id});
+}
+
+IC_Async stub_set_up_async() {
+  IC_API ic_api(CanisterUpdate{"stub_set_up"}, false);
+  IC_CallResult<IC_CallReply> result =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{g_manager}, "set_up")
+          .with_raw_args(ic_api.get_B_in().vec_uint8_t());
+  std::string answer;
+  if (result) result->decode(CandidTypeText{&answer});
+  else answer = "error: " + result.error().to_string();
+  ic_api.to_wire(CandidTypeText{answer});
+}
+} // namespace
+
+void stub_create() { stub_create_async(); }
+void stub_set_up() { stub_set_up_async(); }
+
+void stub_set_manager() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  ic_api.from_wire(CandidTypePrincipal{&g_manager});
+  ic_api.to_wire();
+}
 
 namespace {
 bool g_wake = false;

@@ -37,6 +37,7 @@ PARTS = {
     name: [name, WEBMAIL[name]] + ([DOMAIN_OF[name]] if name in DOMAIN_OF else [])
     for name in (NEAR, FAR, MAILS)
 }
+CREATOR = "creator"  # only test_manager_setups.py makes it
 ALL_CANISTERS = [
     MANAGER,
     *(part for parts in PARTS.values() for part in parts),
@@ -47,7 +48,7 @@ ICP_YAML = (
     + "".join(
         f"  - name: {name}\n    build:\n      steps:\n"
         f"        - type: pre-built\n          path: {name}.wasm\n"
-        for name in ALL_CANISTERS
+        for name in [*ALL_CANISTERS, CREATOR]
     )
     + """
 networks:
@@ -91,6 +92,7 @@ class Group:  # pylint: disable=too-many-public-methods
         self.folder, self.identity = folder, identity
         self.ids: Dict[str, str] = {}
         self.releases = 0
+        self.apps: List[str] = []  # the two subnets
         self.present: Dict[str, Any] = {}  # what the settings have of their own
         self.me = self.run("identity", "principal").strip().splitlines()[-1]
 
@@ -358,7 +360,7 @@ class Group:  # pylint: disable=too-many-public-methods
             self.ended(back)
             if back or how == "failed" or "rate limited" not in self.note():
                 break
-            canister = re.search(r'canister = principal "([^"]+)"', self.job())
+            canister = re.search(r'canister = opt principal "([^"]+)"', self.job())
             assert canister and self.paused()
             self.settle("resume")
             time.sleep(20)
@@ -417,6 +419,7 @@ def group(
             subnets = json.load(answer)["subnet_configs"]
         apps = [k for k, v in subnets.items() if v["subnet_kind"] == "Application"]
         assert len(apps) == 2
+        the.apps = apps
         for canister in ALL_CANISTERS:
             subnet = apps[canister in PARTS[FAR] + PARTS[MAILS]]
             the.run("canister", "create", canister, "--subnet", subnet)

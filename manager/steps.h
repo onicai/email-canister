@@ -11,5 +11,7 @@ namespace steps {
 void start(const std::string &self);
 // Looks for work at once
 void wake();
+// Whether the manager has the cycles to begin something
+bool can_pay(__uint128_t own_cycles);
 
 } // namespace steps

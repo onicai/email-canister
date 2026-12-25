@@ -89,8 +89,29 @@ Job upgrade_of(const rollout::Release &release, const std::string &canister) {
 void go_to(const rollout::Release &release, int64_t group) {
   run("UPDATE releases SET reached = ?, since_ns = ? WHERE proposal = ?", group,
       now(), release.proposal);
+  if (group == rollout::k_last_group)
+    run("UPDATE releases SET proven_ns = ? WHERE proposal = ?", now(),
+        release.proposal);
   log("", "release " + release.version + " goes out to group " +
               std::to_string(group));
+}
+
+// The approved release for which this holds
+std::optional<rollout::Release> release_where(const std::string &condition) {
+  const std::string sql =
+      "SELECT proposal, version, sha256, reached, since_ns, webmail_sha256 "
+      "FROM releases WHERE approved_ns != 0 AND " +
+      condition + " LIMIT 1";
+  Query row(sql.c_str());
+  if (!row.next()) return std::nullopt;
+  rollout::Release release;
+  release.proposal = row.integer(0);
+  release.version = row.text(1);
+  release.sha256 = row.text(2);
+  release.group = row.integer(3);
+  release.since_ns = row.integer(4);
+  release.webmail_sha256 = row.text(5);
+  return release;
 }
 
 } // namespace
@@ -114,19 +135,10 @@ void begin(int64_t proposal) {
   go_to(release, 1);
 }
 
-std::optional<Release> present() {
-  Query row(
-      "SELECT proposal, version, sha256, reached, since_ns, "
-      "webmail_sha256 FROM releases WHERE approved_ns != 0 AND reached != 0");
-  if (!row.next()) return std::nullopt;
-  Release release;
-  release.proposal = row.integer(0);
-  release.version = row.text(1);
-  release.sha256 = row.text(2);
-  release.group = row.integer(3);
-  release.since_ns = row.integer(4);
-  release.webmail_sha256 = row.text(5);
-  return release;
+std::optional<Release> present() { return release_where("reached != 0"); }
+
+std::optional<Release> proven() {
+  return release_where("proven_ns != 0 ORDER BY proven_ns DESC");
 }
 
 int64_t group_of(const rules::Settings &settings, const std::string &canister) {

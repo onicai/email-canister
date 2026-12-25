@@ -26,7 +26,8 @@ void make_release(const std::string &who, int64_t proposal,
                   const std::string &webmail_sha256);
 // Deletes the release of the proposal, if it has one, and its wasms
 void drop_release(int64_t proposal);
-// Deletes the uploads of everyone who is no approver in these settings
+// Deletes the uploads of everyone who is neither approver nor operator in these
+// settings
 void drop_strangers(int64_t settings);
 
 } // namespace uploads

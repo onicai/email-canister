@@ -163,6 +163,7 @@ def test__the_manager_makes_only_these_calls() -> None:
     code = re.sub(r"\s*::\s*", "::", code)
     assert set(re.findall(r"IC_Management::(\w+)", code)) == {
         "canister_status",
+        "canister_info",
         "stop_canister",
         "start_canister",
         "upload_chunk",
@@ -177,9 +178,13 @@ def test__the_manager_makes_only_these_calls() -> None:
     # No other way to write it either, such as an alias
     named = re.findall(r"\bIC_Management\b(?!::)", code)
     assert named == []
-    # The one way it installs: neither install nor reinstall, which erases
-    assert set(re.findall(r"IC_InstallMode::Kind::(\w+)", code)) == {"Upgrade"}
-    assert not re.search(r"\b(Install|Reinstall)\b", code)
+    # It installs as an upgrade, and in one place for the first time, which the
+    # IC refuses when there is a program. Never as a reinstall, which erases.
+    kinds = re.findall(r"IC_InstallMode::Kind::(\w+)", code)
+    assert sorted(kinds) == ["Install", "Upgrade"]
+    assert code.count("first_mode()") == code.count("upgrade_mode()") == 2
+    assert len(re.findall(r"\bInstall\b", code)) == 1
+    assert not re.search(r"\bReinstall\b", code)
     calls = re.findall(
         r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
     )

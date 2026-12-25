@@ -121,6 +121,12 @@ void fill(jobs::Job &job) {
         "q.job >= ?2 AND u.canister = ?3 AND u.kind = 'upgrade' AND "
         "q.undone = 0 AND (q.snapshot != '' OR q.deleted != 0))",
         job.id, job.of, job.canister);
+  else if (job.kind == k_setup)
+    run("INSERT INTO job_parts(job, part, target) "
+        "SELECT ?1, 0, backend FROM setups WHERE id = ?2 UNION ALL "
+        "SELECT ?1, 1, webmail FROM setups WHERE id = ?2 UNION ALL "
+        "SELECT ?1, 2, domain FROM setups WHERE id = ?2 AND domain != ''",
+        job.id, job.of);
   else
     run("INSERT INTO job_parts(job, part, target) SELECT ?, part, canister "
         "FROM parts WHERE deployment = ?",
@@ -175,6 +181,7 @@ void begin(Job &job) {
   // Another job may have changed more parts, or people the deployment
   if (job.kind != k_upgrade) fill(job);
   go(job, job.kind == k_upgrade   ? "look"
+          : job.kind == k_setup   ? "vet"
           : job.kind == k_restore ? "look_back"
                                   : "hand_back");
 }
@@ -227,13 +234,17 @@ std::optional<Job> next() {
     return job;
   // People approved these for this one deployment, so a pause, as after the
   // very failure that a restore repairs, does not hold them up
-  if (std::optional<Job> job =
-          one("WHERE ended_ns = 0 AND step = 'queued' AND kind != 'upgrade' "
-              "AND (kind = 'hand_back' OR NOT EXISTS (SELECT 1 FROM jobs a "
-              "WHERE a.canister = jobs.canister AND a.aside = 1 AND "
-              "a.ended_ns = 0)) ORDER BY id"))
+  if (std::optional<Job> job = one(
+          "WHERE ended_ns = 0 AND step = 'queued' AND "
+          "kind IN ('restore', 'hand_back') AND (kind = 'hand_back' OR NOT EXISTS (SELECT 1 FROM jobs a "
+          "WHERE a.canister = jobs.canister AND a.aside = 1 AND "
+          "a.ended_ns = 0)) ORDER BY id"))
     return job;
   if (rules::paused().empty()) {
+    // Somebody waits for it, and there are only so many a day
+    if (std::optional<Job> job = one("WHERE ended_ns = 0 AND step = 'queued' "
+                                     "AND kind = 'setup' ORDER BY id"))
+      return job;
     const std::optional<Job> job = rollout::due();
     if (job && may_begin(*job)) return job;
   }
@@ -318,7 +329,7 @@ void end(Job &job, const std::string &how) {
         "kind = 'upgrade')",
         now() + keep * k_second_ns, job.id, job.canister);
   // Every deployment runs the same code: the next one would fail as well
-  if (how == "failed" || how == "restored")
+  if ((how == "failed" || how == "restored") && job.kind != k_setup)
     rules::halt(name_of(job) + " " + how + ": " + job.note);
 }
 
@@ -332,11 +343,29 @@ void end_watch(const std::string &canister) {
 
 bool call_off(int64_t proposal) {
   return run("UPDATE jobs SET step = 'cancelled', ended_ns = ? "
-             "WHERE proposal = ? AND kind != 'upgrade' AND step = 'queued'",
+             "WHERE proposal = ? AND kind IN ('restore', 'hand_back') AND "
+             "step = 'queued'",
              now(), proposal) != 0;
 }
 
+void left_out(const Job &job) {
+  run("UPDATE job_parts SET undone = 1 WHERE job = ? AND part = ?", job.id,
+      job.part);
+}
+
 void handed_back(Job &job) {
+  {
+    // Else it would look as if its new controllers had all of it
+    job.note.clear();
+    Query left("SELECT target FROM job_parts WHERE job = ? AND undone = 1 "
+               "ORDER BY part",
+               job.id);
+    while (left.next())
+      job.note += (job.note.empty() ? "not handed back, as the manager is no "
+                                      "controller of it any more: "
+                                    : ", ") +
+                  left.text(0);
+  }
   run("DELETE FROM deployments WHERE canister = ?", job.canister);
   run("DELETE FROM parts WHERE deployment = ?", job.canister);
   run("UPDATE jobs SET step = 'cancelled', ended_ns = ? WHERE canister = ? AND "

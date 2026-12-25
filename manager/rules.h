@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,12 +32,17 @@ struct Settings {
   uint64_t hold_seconds{0};       // how long a new version refuses mail at most
   uint64_t look_again_seconds{0}; // from letting mail in to the last look
   uint64_t keep_seconds{0};       // a snapshot, after its upgrade
+  // They upload, propose and ask for another try, and decide nothing
+  std::vector<std::string> operators;
+  std::optional<std::string> creator; // asks for new deployments: setups.h
+  uint64_t new_per_day{0};            // at most so many of them
 };
 
 // The first settings, those of the installation. `self` is this canister.
 void begin(const Settings &settings, const std::string &self);
 Settings present();
 bool is_approver(const std::string &principal);
+bool is_operator(const std::string &principal);
 
 // The canisters of a deployment to add; `domain` is empty without one
 struct Deployment {
@@ -44,6 +50,10 @@ struct Deployment {
   std::string webmail;
   std::string domain;
 };
+
+// Adds one that the manager installed itself, without a proposal: setups.h.
+// Replies false when it cannot.
+bool enroll(const Deployment &deployment);
 
 // Each replies the new proposal's id
 int64_t propose_deployment(const std::string &who, const std::string &self,

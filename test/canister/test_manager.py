@@ -18,7 +18,7 @@ import time
 import zlib
 from functools import partial
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
 
@@ -43,20 +43,24 @@ from .toolchain import call_canister_api
 
 MANAGER, STUB = "manager", "relay_stub"
 APPROVERS_ONLY = "approvers only"
+MEMBERS_ONLY = "approvers and operators only"
 MIB = 1 << 20
 WASM = b"\0asm\1\0\0\0"
 
-# An approver's methods, each with an argument it takes
-APPROVER_CALLS = {
+# The methods of approvers and operators, each with an argument it takes
+MEMBER_CALLS = {
     "upload_start": '("backend", 8 : nat64)',
     "upload_chunk": '("backend", 0 : nat64, blob "x")',
     "propose": "(variant { resume })",
+    "try_again": '(principal "aaaaa-aa")',
+    "wake": "()",
+}
+# And those of approvers alone
+APPROVER_CALLS = {
     "approve": '(1 : nat64, "x")',
     "confirm_check": '("1.3.0", 1 : nat64)',
-    "try_again": '(principal "aaaaa-aa")',
     "cancel": "(1 : nat64)",
     "pause": '("x")',
-    "wake": "()",
     "backup": "(record { offset = 0 : nat64; mark = null })",
 }
 
@@ -76,6 +80,10 @@ def canisters(*seeds: int) -> str:
     return f"vec {{ {named} }}"
 
 
+def principals(ids: List[str]) -> str:
+    return "vec { " + "; ".join(f'principal "{each}"' for each in ids) + " }"
+
+
 def settings(approvers: List[str], **changed: Any) -> str:
     values = {
         "group_1": "vec {}",
@@ -89,6 +97,9 @@ def settings(approvers: List[str], **changed: Any) -> str:
         "hold_seconds": "1800 : nat64",
         "look_again_seconds": "300 : nat64",
         "keep_seconds": "604800 : nat64",
+        "operators": "vec {}",
+        "creator": "null",
+        "new_per_day": "0 : nat64",
         **changed,
     }
     who = "; ".join(f'principal "{approver}"' for approver in approvers)
@@ -206,11 +217,16 @@ def approved() -> bool:
     return "approved_ns = null" not in output
 
 
-def due(wanted: int) -> int:
-    """When the proposal takes effect, in ns"""
+def due_or_none(wanted: int) -> Optional[int]:
+    """When the proposal takes effect, in ns, once it has its approvals"""
     found = re.search(r"due_ns = opt \(([\d_]+)", proposal(wanted))
+    return int(found.group(1).replace("_", "")) if found else None
+
+
+def due(wanted: int) -> int:
+    found = due_or_none(wanted)
     assert found, proposal(wanted)
-    return int(found.group(1).replace("_", ""))
+    return found
 
 
 def wait_for(wanted: int, ended: str = "done", seconds: float = 30) -> None:
@@ -225,10 +241,10 @@ def wait_for(wanted: int, ended: str = "done", seconds: float = 30) -> None:
 
 def test__only_approvers_may_use_it(identity: str) -> None:
     principal_of(NOBODY)  # makes sure that this identity exists
-    for method, argument in APPROVER_CALLS.items():
+    for method, argument in {**MEMBER_CALLS, **APPROVER_CALLS}.items():
         for who in (NOBODY, "anonymous"):
-            assert APPROVERS_ONLY in ask(method, argument, who), method
-    assert APPROVERS_ONLY in ask("__icpp_timer", "()", NOBODY)
+            assert MEMBERS_ONLY in ask(method, argument, who), method
+    assert MEMBERS_ONLY in ask("__icpp_timer", "()", NOBODY)
     # Another canister's call is not inspected: each method checks it itself
     icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
     this = canister_id(MANAGER, identity)
@@ -244,19 +260,98 @@ def test__only_approvers_may_use_it(identity: str) -> None:
 
     for method in APPROVER_CALLS:
         assert APPROVERS_ONLY in forwarded(method), method
+    for method in MEMBER_CALLS:
+        assert MEMBERS_ONLY in forwarded(method), method
+    assert "the creator only" in forwarded("set_up")
     # The toolchain's method that runs a timer's callback
     assert "only the canister itself" in forwarded("__icpp_timer")
     # Everyone reads the rest
-    for method in ("status", "releases", "deployments"):
+    for method in ("status", "releases"):
         assert "Failed" not in ask(method, "()", "anonymous")
+    assert MEMBERS_ONLY in ask("deployments", "()", "anonymous")
     assert "installed" in events()
+
+
+def test__operators_prepare_and_decide_nothing(four: Dict[str, str]) -> None:
+    operator, everyone = principal_of(NOBODY), list(four.values())
+    ready = settings(everyone, operators=f'vec {{ principal "{operator}" }}')
+    wanted = propose(f"settings = {ready}")
+    assert f"; operators: {operator}; creator: none; " in proposal(wanted)
+    approve(wanted, USER_A, USER_B, USER_C)
+    wait_for(wanted)
+    for method, argument in APPROVER_CALLS.items():
+        assert APPROVERS_ONLY in ask(method, argument, NOBODY), method
+    canister = fake_principal(7)
+    added = propose(deployment(canister), NOBODY)
+    approve(added, USER_A, USER_B)
+    assert canister in ask("deployments", "()", NOBODY)
+    assert ask("wake", "()", NOBODY) == "()"
+    assert MEMBERS_ONLY not in ask("try_again", f'(principal "{canister}")', NOBODY)
+    # New settings leave an upload alone, as long as they keep the operator
+    sha256 = upload(identity=NOBODY)
+    webmail = upload(webmail_of(WASM), NOBODY, "webmail")
+    more = ready.replace("604800", "604801")
+    kept = propose(f"settings = {more}")
+    approve(kept, USER_A, USER_B, USER_C)
+    wait_for(kept)
+    release_of_theirs = propose(release_action("1.3.0", sha256, webmail), NOBODY)
+    approve(release_of_theirs, USER_A)
+    assert due_or_none(release_of_theirs) is None, "proposing counts for nothing"
+    upload(identity=NOBODY)
+    gone = propose(f"settings = {settings(everyone)}")
+    approve(gone, USER_A, USER_B, USER_C)
+    wait_for(gone)
+    for method, argument in MEMBER_CALLS.items():
+        assert MEMBERS_ONLY in ask(method, argument, NOBODY), method
+
+
+def test__others_see_no_deployment(four: Dict[str, str]) -> None:
+    """Which canisters are under it, and whose they are, is for the members"""
+    first, webmail, second = (fake_principal(seed) for seed in (7, 8, 9))
+    approve(propose(deployment(first, webmail)), USER_A, USER_B)
+    named = propose(f"settings = {settings(list(four.values()), group_1=canisters(7))}")
+    approve(named, USER_A, USER_B, USER_C)
+    wait_for(named)
+    others = propose(deployment(second))
+    going_on = "ask jan@example.com about mail.example.com, not aaaaa-aa"
+    ask("pause", f'("{going_on}, {first}. Then wait")', USER_A)
+    resumes = propose("resume")
+
+    def seen(who: str) -> str:
+        page = "(record { before = null; limit = 100 : nat64 })"
+        return "".join(
+            [ask("status", "()", who)]
+            + [ask(method, page, who) for method in ("proposals", "events", "upgrades")]
+        )
+
+    mine, theirs = seen(USER_A), seen("anonymous")
+    for secret in (first, webmail, second, "example.com", "jan@"):
+        assert secret in mine and secret not in theirs, secret
+    said = "ask (hidden) about (hidden), not aaaaa-aa, (hidden). Then wait"
+    assert f'paused = opt "{said}"' in theirs
+    assert f"paused: {said}" in theirs
+    # Who acted is public
+    assert four[USER_A] in theirs and four[USER_B] in theirs
+    # A hash of a text with a gap would tell what fits in it
+    before = "(record { before = null; limit = 2 : nat64 })"
+    told_of = records(ask("proposals", before, "anonymous"))
+    newest, one_before = told_of[0], told_of[1]
+    assert number(newest, "id") == resumes and len(text(newest, "hash")) == 64
+    assert number(one_before, "id") == others and text(one_before, "hash") == ""
+    assert "add the deployment (hidden) with the webmail (hidden)" in one_before
+    # Whoever knows one can ask about it, by any of its parts
+    for part in (first, webmail):
+        told = ask("deployment", f'(principal "{part}")', "anonymous")
+        assert first in told and "group = 1" in told
+    unknown = ask("deployment", f'(principal "{second}")', "anonymous")
+    assert "canister" not in unknown
 
 
 def test__every_method_is_listed() -> None:
     did = (ROOT / "manager" / "manager.did").read_text()
-    public = {"status", "releases", "proposals", "upgrades", "deployments", "events"}
+    public = {"status", "releases", "proposals", "upgrades", "deployment", "events"}
     assert set(re.findall(r'^    "(\w+)" :', did, re.M)) == (
-        set(APPROVER_CALLS) | public
+        set(APPROVER_CALLS) | set(MEMBER_CALLS) | public | {"set_up", "deployments"}
     )
 
 
@@ -508,8 +603,8 @@ def test__new_settings_replace_the_approvers(
     wait_for(removal)
 
     assert lost not in ask("status")
-    for method, argument in APPROVER_CALLS.items():
-        assert APPROVERS_ONLY in ask(method, argument, USER_C), method
+    for method, argument in {**MEMBER_CALLS, **APPROVER_CALLS}.items():
+        assert MEMBERS_ONLY in ask(method, argument, USER_C), method
     assert state(stale) == "void", "it would bring back who was removed"
     # One approval is left, so the wait is off until there are two again
     assert "due_ns = null" in proposal(pending) and lost not in proposal(pending)
@@ -536,6 +631,7 @@ def test__settings_that_would_lock_everyone_out_are_refused(
     identity: str, four: Dict[str, str]
 ) -> None:
     everyone = list(four.values())
+    one = f'principal "{everyone[0]}"'
     wrong = {
         settings([]): "1 to 20 approvers",
         settings(everyone + everyone[:1]): "is named twice",
@@ -560,6 +656,10 @@ def test__settings_that_would_lock_everyone_out_are_refused(
         settings(everyone, hold_seconds="1801 : nat64"): "10 to 30 minutes",
         settings(everyone, hold_seconds="599 : nat64"): "10 to 30 minutes",
         settings(everyone, expire_seconds="0 : nat64"): "expires after a minute",
+        settings(everyone, operators=principals(everyone[:1])): "is named twice",
+        settings(everyone, operators=principals(["2vxsx-fae"])): "be an operator",
+        settings(everyone, creator=f"opt {one}"): "cannot be the creator",
+        settings(everyone, new_per_day="101 : nat64"): "at most 100 new",
     }
     for argument, why in wrong.items():
         action = f"(variant {{ settings = {argument} }})"

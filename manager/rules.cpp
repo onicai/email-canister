@@ -7,6 +7,7 @@
 #include "ic_api.h"
 #include "jobs.h"
 #include "rollout.h"
+#include "setups.h"
 #include "sha256.h"
 #include "uploads.h"
 
@@ -21,6 +22,7 @@ namespace {
 
 const uint64_t k_max_approvers = 20;
 const uint64_t k_max_group = 100;
+const uint64_t k_max_new_per_day = 100;
 const uint64_t k_max_wait_seconds = 30 * 86'400;
 const int64_t k_max_open = 5; // proposals of one approver
 
@@ -77,6 +79,9 @@ std::string text_of(const rules::Settings &s) {
   std::string text = "settings: approvers";
   for (const std::string &approver : s.approvers)
     text += " " + approver;
+  text += text_of("operators", s.operators) +
+          "; creator: " + s.creator.value_or("none") +
+          "; new deployments: " + std::to_string(s.new_per_day) + " a day";
   return text + text_of("group 1", s.first) + text_of("group 2", s.second) +
          text_of("routine", s.routine) + text_of("release", s.release) +
          text_of("urgent", s.urgent) + text_of("restore", s.restore) +
@@ -94,6 +99,18 @@ void require_valid(const rules::Settings &s, const std::string &self) {
     require(!reserved(approver, self), approver + " cannot be an approver");
     require(known.insert(approver).second, approver + " is named twice");
   }
+  // Whoever prepares does not decide
+  require(s.operators.size() <= k_max_approvers,
+          "there are at most 20 operators");
+  for (const std::string &name : s.operators) {
+    require(!reserved(name, self), name + " cannot be an operator");
+    require(known.insert(name).second, name + " is named twice");
+  }
+  if (s.creator)
+    require(!reserved(*s.creator, self) && !known.contains(*s.creator),
+            *s.creator + " cannot be the creator");
+  require(s.new_per_day <= k_max_new_per_day,
+          "there are at most 100 new deployments a day");
   std::set<std::string> placed;
   for (const std::vector<std::string> &group : {s.first, s.second}) {
     require(group.size() <= k_max_group, "a group names at most 100");
@@ -135,18 +152,21 @@ int64_t store(const rules::Settings &settings) {
   run("INSERT INTO settings(routine_approvals, routine_wait, "
       "release_approvals, release_wait, urgent_approvals, urgent_wait, "
       "restore_approvals, restore_wait, settings_approvals, settings_wait, "
-      "expire, hold, look_again, keep) "
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "expire, hold, look_again, keep, creator, new_per_day) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       settings.routine.approvals, settings.routine.wait_seconds,
       settings.release.approvals, settings.release.wait_seconds,
       settings.urgent.approvals, settings.urgent.wait_seconds,
       settings.restore.approvals, settings.restore.wait_seconds,
       settings.settings.approvals, settings.settings.wait_seconds,
       settings.expire_seconds, settings.hold_seconds,
-      settings.look_again_seconds, settings.keep_seconds);
+      settings.look_again_seconds, settings.keep_seconds,
+      settings.creator.value_or(""), settings.new_per_day);
   const int64_t id = db::last_insert_id(database::connection());
   for (const std::string &approver : settings.approvers)
     run("INSERT INTO approvers VALUES(?, ?)", id, approver);
+  for (const std::string &name : settings.operators)
+    run("INSERT INTO operators VALUES(?, ?)", id, name);
   for (const std::string &canister : settings.first)
     run("INSERT INTO groups VALUES(?, ?, 1)", id, canister);
   for (const std::string &canister : settings.second)
@@ -158,7 +178,7 @@ rules::Settings load(int64_t id) {
   Query row("SELECT routine_approvals, routine_wait, release_approvals, "
             "release_wait, urgent_approvals, urgent_wait, restore_approvals, "
             "restore_wait, settings_approvals, settings_wait, expire, hold, "
-            "look_again, keep FROM settings WHERE id = ?",
+            "look_again, keep, creator, new_per_day FROM settings WHERE id = ?",
             id);
   require(row.next(), "no such settings");
   const auto value = [&row](int column) {
@@ -174,11 +194,19 @@ rules::Settings load(int64_t id) {
   s.hold_seconds = value(11);
   s.look_again_seconds = value(12);
   s.keep_seconds = value(13);
+  if (const std::string creator = row.text(14); !creator.empty())
+    s.creator = creator;
+  s.new_per_day = value(15);
   Query approvers(
       "SELECT principal FROM approvers WHERE settings = ? ORDER BY principal",
       id);
   while (approvers.next())
     s.approvers.push_back(approvers.text(0));
+  Query operators(
+      "SELECT principal FROM operators WHERE settings = ? ORDER BY principal",
+      id);
+  while (operators.next())
+    s.operators.push_back(operators.text(0));
   Query groups("SELECT canister, number FROM groups WHERE settings = ? "
                "ORDER BY canister",
                id);
@@ -199,6 +227,7 @@ bool in_hand(const std::string &deployment) {
 // can touch it any more, but a backend names its deployment until it is handed
 // back.
 bool taken(const std::string &canister, const std::string &deployment) {
+  if (setups::holds(canister)) return true;
   Query row("SELECT d.canister, d.ended_ns = 0 OR p.part = 0 FROM parts p "
             "JOIN deployments d ON d.canister = p.deployment "
             "WHERE p.canister = ? AND d.canister != ?",
@@ -229,6 +258,8 @@ bool add_deployment(const rules::Deployment &added) {
     log("", added.backend + " is not added: the manager has it already");
     return false;
   }
+  // An approval of going back or of handing it back was for the parts it had
+  rules::drop_proposals(added.backend);
   // One that is no part any more is kept until it has its own reserve again
   run("UPDATE parts SET deployment = '' WHERE deployment = ? AND "
       "canister NOT IN (?, ?, ?)",
@@ -392,6 +423,14 @@ bool is_approver(const std::string &principal) {
                 "settings = ?",
                 principal, present_id()) != 0;
 }
+
+bool is_operator(const std::string &principal) {
+  return number("SELECT count(*) FROM operators WHERE principal = ? AND "
+                "settings = ?",
+                principal, present_id()) != 0;
+}
+
+bool enroll(const Deployment &deployment) { return add_deployment(deployment); }
 
 const Level &level_of(const Settings &settings, const std::string &kind) {
   if (kind == "deployment" || kind == "resume") return settings.routine;

@@ -466,7 +466,14 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     assert group.reserve(DOMAIN) == 30 * DAY
     group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     group.settle("resume")
+    # Whoever approves this read of the parts from before
+    back = (
+        f'hand_back = record {{ canister = principal "{group.ids[FAR]}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }}'
+    )
+    waits = new_id(group.ask("propose", f"(variant {{ {back} }})"))
     group.settle(deployment(group.ids[FAR], group.ids[WEB]))
+    assert group.state(waits) == "void"
     assert not group.ended_at(FAR)
     group.fail("", "", grace=5)
     for part in (FAR, DOMAIN):

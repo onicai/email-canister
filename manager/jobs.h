@@ -1,5 +1,5 @@
 // What the manager has to do on the deployments: upgrades, restores of a
-// snapshot and handing a deployment back. One job at a time, one step after
+// snapshot, handing a deployment back and setting a new one up. One job at a time, one step after
 // the other, each written down before it is asked for.
 //
 // A deployment has two or three canisters, its parts, always in this order: the
@@ -19,6 +19,7 @@ namespace jobs {
 const char *const k_upgrade = "upgrade";
 const char *const k_restore = "restore";
 const char *const k_hand_back = "hand_back";
+const char *const k_setup = "setup"; // of a new deployment: setups.h
 
 const int64_t k_backend = 0;
 const int64_t k_webmail = 1;
@@ -44,7 +45,8 @@ struct Job {
   std::string snapshot;         // its id in hex, taken before the install
   std::string snapshots_before; // ids, each followed by a space
   int64_t proposal{0};          // of the release, or of this very job
-  int64_t of{0};                // the upgrade that a restore undoes
+  int64_t of{0};                // the upgrade that a restore undoes,
+                                // or the setup's request
   int64_t sent{0};              // pieces in the deployment's store
   int64_t held_until_ns{0};     // the backend said it refuses mail until then
   int64_t asked_ns{0};   // when the step's command went out, 0 before that
@@ -97,13 +99,16 @@ void turn_to(Job &job, int64_t part, const std::string &step);
 // Looks again after so many seconds
 void again(Job &job, int64_t seconds);
 // `how` is done, restored, cancelled, skipped or failed. A failure pauses the
-// queue.
+// queue, but not that of a setup, which is nobody's deployment yet.
 void end(Job &job, const std::string &how);
 // Before the last look at its upgrade: people decided to go back
 void end_watch(const std::string &canister);
 // Takes the restore or hand-back that this proposal queued out of the queue.
 // False when it began already.
 bool call_off(int64_t proposal);
+// The part in hand is not the manager's any more, so its hand-back goes on
+// without it
+void left_out(const Job &job);
 // The deployment is no longer the manager's: the end of its hand-back
 void handed_back(Job &job);
 
