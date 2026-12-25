@@ -1,5 +1,6 @@
-// The manager's database, manager.db in stable memory. Each call saves what it
-// changes, so an upgrade of the manager has nothing left to save.
+// The canister's database, a file in stable memory: the manager's or the
+// creator's (creator/), each with a schema of its own. Each call saves what it
+// changes, so an upgrade of the canister has nothing left to save.
 //
 // Whatever fails here traps, which undoes everything the call did.
 
@@ -16,10 +17,14 @@
 namespace database {
 
 // Opens it, and creates it on a new canister. For canister_init and
-// canister_post_upgrade.
-void open();
+// canister_post_upgrade. The schema has the canister's own tables, without the
+// log's.
+void open(const std::string &file, const char *schema);
 
 sqlite3 *connection();
+
+// Refuses the call, which undoes everything it did
+void require(bool ok, const std::string &refused);
 
 // Changes with every change of the database: names the state that the pieces
 // of a backup belong to
@@ -77,7 +82,7 @@ template <class... Args> int64_t number(const char *sql, const Args &...args) {
 int64_t now(); // in nanoseconds
 const int64_t k_second_ns = 1'000'000'000;
 
-// Adds a line to the public log. `who` is empty for the manager itself.
+// Adds a line to the log. `who` is empty for the canister itself.
 void log(const std::string &who, const std::string &what);
 
 } // namespace database

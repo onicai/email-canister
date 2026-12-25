@@ -189,7 +189,7 @@ jobs:
           cache: npm
           cache-dependency-path: webmail/package-lock.json
       - name: build the test wasms
-        run: make build-test-all build-manager build-manager-test build-relay-stub
+        run: make build-test-all build-manager build-managers-test build-relay-stub
       - name: build the webmail wasm
         run: |
           (cd webmail && npm ci)
@@ -203,6 +203,7 @@ jobs:
             build/email-canister-test.wasm
             build/manager.wasm
             build/manager-test.wasm
+            build/creator-test.wasm
             build/webmail.wasm
             test/relay_stub/build/relay_stub.wasm
           if-no-files-found: error
@@ -235,7 +236,7 @@ jobs:
           tar -xJf /tmp/didc.tar.xz -C /tmp
           sudo install /tmp/didc-x86_64-unknown-linux-gnu/didc /usr/local/bin/didc
       - name: build everything
-        run: make build-all build-manager build-relay-stub
+        run: make build-all build-managers build-relay-stub
       - name: native tests
         run: make test-native
       # The production build is only here: each module exports exactly its entry
@@ -302,6 +303,8 @@ jobs:
             tests: test/canister/test_manager_parts.py -k "after_a_failure or not_well or withdrawn or too_late"
           - part: new deployments
             tests: test/canister/test_manager_setups.py
+          - part: from the order to the first mail
+            tests: test/canister/test_creator.py
           - part: the other modules
             tests: >-
               test/canister --ignore=test/canister/test_outbox.py
@@ -309,7 +312,7 @@ jobs:
               --ignore=test/canister/test_manager.py --ignore=test/canister/test_manager_upgrades.py
               --ignore=test/canister/test_manager_restores.py --ignore=test/canister/test_manager_rollout.py
               --ignore=test/canister/test_manager_passed.py --ignore=test/canister/test_manager_parts.py
-              --ignore=test/canister/test_manager_setups.py
+              --ignore=test/canister/test_manager_setups.py --ignore=test/canister/test_creator.py
     name: replica tests (${{ matrix.part }})
     env:
       # A dispatch that names its tests runs them in the last part alone: a
@@ -470,13 +473,15 @@ jobs:
           persist-credentials: ${{ env.CHECKOUT_CREDENTIALS }}
       - name: build the toolchain image
         run: make docker-build-base
-      - name: build the wasm, the webmail and its wasm
+      - name: build the wasms and the webmail
         run: make docker-build
       - name: hashes
         run: |
           echo "wasm    $(cat out/email-canister.wasm.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "webmail $(cat out/webmail/dist.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "webmail wasm $(cat out/webmail.wasm.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "manager $(cat out/manager.wasm.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "creator $(cat out/creator.wasm.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: the release zip, as the release workflow packs it
         env:
           NEUTRAL_DENYLIST_TEXT: ${{ secrets.NEUTRAL_DENYLIST_TEXT }}

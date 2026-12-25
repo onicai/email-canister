@@ -8,7 +8,7 @@ only its memory and its canister_ entry points: each method of its .did, and
 the system functions it needs.
 
 Needs no replica, only the builds:
-$ make build-all build-manager build-webmail build-relay-stub
+$ make build-all build-managers build-webmail build-relay-stub
 $ make test-wasm-exports
 """
 
@@ -58,6 +58,11 @@ MODULES = [
     (
         ROOT / "build" / "manager.wasm",
         ROOT / "manager" / "manager.did",
+        SYSTEM_FUNCTIONS,
+    ),
+    (
+        ROOT / "build" / "creator.wasm",
+        ROOT / "creator" / "creator.did",
         SYSTEM_FUNCTIONS,
     ),
     (

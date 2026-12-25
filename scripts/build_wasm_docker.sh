@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the backend wasm inside the reproducible image: the `wasm` service in
+# Builds the wasms of the backend, the manager and the creator inside the reproducible image: the `wasm` service in
 # docker/docker-compose.yml, started by `make docker-build-wasm`, which passes
 # SOURCE_COMMIT. Do not run it on a host.
 set -euo pipefail
@@ -19,9 +19,14 @@ echo "icpp-pro: $icpp_version"
 icpp build-wasm --generate-bindings no
 
 mkdir -p out
-cp build/email-canister.wasm out/
-cp src/email-canister.did out/
-sha256sum out/email-canister.wasm | cut -d ' ' -f 1 >out/email-canister.wasm.sha256
+cp build/email-canister.wasm src/email-canister.did out/
+# With the libraries of the build above
+make build-managers
+for name in manager creator; do cp "build/$name.wasm" "$name/$name.did" out/; done
+wasms=(email-canister manager creator)
+for name in "${wasms[@]}"; do
+  sha256sum "out/$name.wasm" | cut -d ' ' -f 1 >"out/$name.wasm.sha256"
+done
 sqlite=$(grep -m1 '#define SQLITE_VERSION ' vendor/sqlite3/sqlite3.h | cut -d '"' -f 2)
 libetpan=$(cat vendor/libetpan/VERSION)
 [[ -n "$sqlite" && -n "$libetpan" ]] || { echo "could not read the vendored library versions" >&2; exit 1; }
@@ -30,6 +35,8 @@ cat >out/BUILD-PROVENANCE.txt <<PROVENANCE
 version=$(cat version.txt)
 commit=$commit
 wasm_sha256=$(cat out/email-canister.wasm.sha256)
+manager_wasm_sha256=$(cat out/manager.wasm.sha256)
+creator_wasm_sha256=$(cat out/creator.wasm.sha256)
 icpp_pro=$icpp_version
 wasi_sdk_clang=$clang_version
 sqlite=$sqlite
@@ -38,5 +45,8 @@ PROVENANCE
 
 # The bind mount is written as root; let the host user read the results.
 # Only these files: out/ may hold files the host added, which root cannot change.
-chmod a+r out/email-canister.wasm out/email-canister.wasm.sha256 out/email-canister.did out/BUILD-PROVENANCE.txt
-echo "wasm sha256: $(cat out/email-canister.wasm.sha256)"
+chmod a+r out/BUILD-PROVENANCE.txt
+for name in "${wasms[@]}"; do
+  chmod a+r "out/$name.wasm" "out/$name.wasm.sha256" "out/$name.did"
+  echo "$name.wasm sha256: $(cat "out/$name.wasm.sha256")"
+done

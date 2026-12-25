@@ -15,6 +15,12 @@ canisters:
       steps:
         - type: pre-built
           path: build/manager.wasm
+  # The canister that makes the empty canisters of new deployments for it
+  - name: creator
+    build:
+      steps:
+        - type: pre-built
+          path: build/creator.wasm
   # The webmail as one wasm, whose settings are its installation's argument
   # (docs/webmail-canister.md)
   - name: webmail-wasm

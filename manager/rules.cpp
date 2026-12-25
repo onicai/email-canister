@@ -10,12 +10,14 @@
 #include "setups.h"
 #include "sha256.h"
 #include "uploads.h"
+#include "texts.h"
 
 using database::k_second_ns;
 using database::log;
 using database::now;
 using database::number;
 using database::Query;
+using database::require;
 using database::run;
 
 namespace {
@@ -26,15 +28,10 @@ const uint64_t k_max_new_per_day = 100;
 const uint64_t k_max_wait_seconds = 30 * 86'400;
 const int64_t k_max_open = 5; // proposals of one approver
 
-void require(bool ok, const std::string &refused) {
-  if (!ok) IC_API::trap(refused);
-}
-
 // Principals that are no approver and no deployment: everyone, the IC itself,
 // and this canister
 bool reserved(const std::string &principal, const std::string &self) {
-  return principal == "2vxsx-fae" || principal == "aaaaa-aa" ||
-         principal == self;
+  return texts::nobody(principal) || principal == self;
 }
 
 std::string state(const char *name) {

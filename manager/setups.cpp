@@ -2,7 +2,6 @@
 
 #include <optional>
 #include <set>
-#include <string_view>
 
 #include "candid_serialize.h"
 #include "database.h"
@@ -10,65 +9,24 @@
 #include "jobs.h"
 #include "rollout.h"
 #include "rules.h"
+#include "texts.h"
 
 using database::k_second_ns;
 using database::log;
 using database::now;
 using database::number;
 using database::Query;
+using database::require;
 using database::run;
 
 namespace {
 
-const size_t k_max_addresses = 10; // the webmail's own limit
-
-void require(bool ok, const std::string &refused) {
-  if (!ok) IC_API::trap(refused);
-}
-
-// A lower-case name of at least two labels, as mail.example.com. The programs
-// check it again when they are installed.
-bool is_domain(std::string_view name) {
-  if (name.size() > 253) return false;
-  for (size_t labels = 1;; ++labels) {
-    const size_t dot = name.find('.');
-    const std::string_view label = name.substr(0, dot);
-    if (label.empty() || label.size() > 63 || label.front() == '-' ||
-        label.back() == '-')
-      return false;
-    bool letter = false;
-    for (const char c : label) {
-      const bool small = c >= 'a' && c <= 'z';
-      if (!small && !(c >= '0' && c <= '9') && c != '-') return false;
-      letter = letter || small;
-    }
-    if (dot == std::string_view::npos) return labels > 1 && letter;
-    name.remove_prefix(dot + 1);
-  }
-}
-
 void require_valid(const setups::Setup &s, const std::string &self) {
-  // The webmail refuses a longer name for its look, and addresses under these:
-  // better before the backend is installed
-  require(is_domain(s.mail_domain) && s.mail_domain.size() <= 200,
-          "give a mail domain like example.com");
-  for (const char *gateway : {"icp0.io", "ic0.app", "icp-api.io"})
-    require(!("." + s.mail_domain).ends_with("." + std::string(gateway)),
-            "a mail domain cannot be under " + std::string(gateway));
-  require(s.claim_hash.size() == 32,
-          "claim_hash is the SHA-256 of the link's code, 32 bytes");
-  require(s.addresses.size() <= k_max_addresses, "at most 10 addresses");
-  std::set<std::string> known;
-  for (const std::string &address : s.addresses) {
-    require(is_domain(address) && address.ends_with("." + s.mail_domain),
-            "an address is a name under the mail domain");
-    require(known.insert(address).second, "an address is given twice");
-  }
-  if (!s.domain.empty())
-    require(s.website.starts_with("https://") &&
-                is_domain(std::string_view(s.website).substr(8)) &&
-                s.website.substr(8) != s.mail_domain,
-            "give a website like https://www.example.com");
+  const std::string wrong =
+      texts::wrong_with(s.mail_domain, s.addresses, s.website, s.claim_hash);
+  require(wrong.empty(), wrong);
+  require(s.domain.empty() || !s.website.empty(),
+          "a domain canister needs its website");
   std::set<std::string> named;
   for (const std::string &canister : {s.backend, s.webmail, s.domain}) {
     if (canister.empty()) continue;
@@ -111,14 +69,12 @@ std::string request(const Setup &setup, const std::string &self, bool can_pay) {
                  now() - 86'400 * k_second_ns) <
               static_cast<int64_t>(rules::present().new_per_day),
           "the limit of new deployments a day is reached");
-  std::string addresses;
-  for (const std::string &address : setup.addresses)
-    addresses += address + " ";
   run("INSERT INTO setups(creator, number, backend, webmail, domain, "
       "website, mail_domain, addresses, claim_hash, created_ns) "
       "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       setup.creator, setup.number, setup.backend, setup.webmail, setup.domain,
-      setup.website, setup.mail_domain, addresses, setup.claim_hash, now());
+      setup.website, setup.mail_domain, texts::joined(setup.addresses),
+      setup.claim_hash, now());
   jobs::Job job;
   job.kind = jobs::k_setup;
   job.canister = setup.backend;
@@ -147,12 +103,7 @@ Setup of(int64_t id) {
   setup.domain = row.text(4);
   setup.website = row.text(5);
   setup.mail_domain = row.text(6);
-  const std::string addresses = row.text(7);
-  for (size_t at = 0; at < addresses.size();) {
-    const size_t end = addresses.find(' ', at);
-    setup.addresses.push_back(addresses.substr(at, end - at));
-    at = end + 1;
-  }
+  setup.addresses = texts::parts(row.text(7));
   setup.claim_hash = row.blob(8);
   return setup;
 }

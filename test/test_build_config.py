@@ -11,6 +11,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 # pylint: disable=missing-function-docstring
 
 ROOT = Path(__file__).parent.parent
@@ -26,22 +28,25 @@ def test__test_build_uses_the_same_libraries() -> None:
     assert libraries("icpp.toml") == libraries("icpp-test.toml")
 
 
-def test__the_manager_has_the_mail_backends_sqlite() -> None:
+def test__the_manager_and_the_creator_have_the_mail_backends_sqlite() -> None:
     [sqlite] = [t for t in libraries("icpp.toml") if t["lib_name"] == "sqlite3"]
     assert libraries("icpp-manager.toml") == [sqlite]
+    assert libraries("icpp-creator.toml") == [sqlite]
 
 
-def test__the_managers_test_build_only_adds_its_hook() -> None:
+@pytest.mark.parametrize("name", ["manager", "creator"])
+def test__a_test_build_only_adds_its_hook(name: str) -> None:
     build, test = (
-        tomllib.loads((ROOT / name).read_text())
-        for name in ("icpp-manager.toml", "icpp-manager-test.toml")
+        tomllib.loads((ROOT / f"icpp-{each}.toml").read_text())
+        for each in (name, f"{name}-test")
     )
-    assert test["build-wasm"].pop("cpp_compile_flags") == ["-DMANAGER_TEST_HOOKS"]
+    hooks = [f"-D{name.upper()}_TEST_HOOKS"]
+    assert test["build-wasm"].pop("cpp_compile_flags") == hooks
     assert build["build-wasm"].pop("cpp_compile_flags") == []
-    for name in ("canister", "did_path"):
-        assert test["build-wasm"].pop(name) != build["build-wasm"].pop(name)
+    for key in ("canister", "did_path"):
+        assert test["build-wasm"].pop(key) != build["build-wasm"].pop(key)
     assert test == build
-    dids = [ROOT / "manager/manager.did", ROOT / "test/manager-test.did"]
+    dids = [ROOT / f"{name}/{name}.did", ROOT / f"test/{name}-test.did"]
     lines = [did.read_text().splitlines() for did in dids]
     assert [line for line in lines[1] if "dev_fail" not in line] == lines[0]
 
@@ -142,25 +147,42 @@ def test__every_file_names_the_version_in_version_txt() -> None:
     assert set(re.findall(r"v(\d+\.\d+\.\d+(?:rc\d+)?)(?!\d)", explainer)) == {version}
 
 
-def test__the_manager_makes_only_these_calls() -> None:
-    # Whoever controls a deployment could also read, erase or replace it. The
-    # manager's limit is that it has no such call: a new one goes in here too,
-    # and in docs/manager.md. It finds a slip, not someone who hides a call.
-    whole = tomllib.loads((ROOT / "icpp-manager.toml").read_text())
+def linked_code(config_name: str) -> str:
+    """The code of ours in a canister, with its headers, without comments"""
+    whole = tomllib.loads((ROOT / config_name).read_text())
     config = whole["build-wasm"]
     assert config["c_paths"] == []
-    folders = [f for f in config["cpp_include_dirs"] if f != "vendor/sqlite3"]
     paths = [p for path in config["cpp_paths"] for p in ROOT.glob(path)]
     ours = [c for library in whole["build-library"] for c in library["c_paths"]]
     paths += [ROOT / c for c in ours if not c.startswith("vendor/")]
-    paths += [p for f in [*folders, "manager"] for p in (ROOT / f).glob("*.h")]
+    folders = {ROOT / f for f in config["cpp_include_dirs"] if f != "vendor/sqlite3"}
+    folders |= {p.parent for p in paths if p.suffix == ".cpp"}
+    paths += [p for folder in folders for p in folder.glob("*.h")]
     sources = [
         p.read_text() for p in set(paths) if not p.name.startswith("._")  # macOS
     ]
     assert len(sources) > 8
     # Not the // of an address in a string
     code = "\n".join(re.sub(r"(?<!:)//[^\n]*", "", text) for text in sources)
-    code = re.sub(r"\s*::\s*", "::", code)
+    return re.sub(r"\s*::\s*", "::", code)
+
+
+def calls_of(code: str) -> list[tuple[str, str]]:
+    """Whom it calls, and which method, besides the IC itself"""
+    calls = re.findall(
+        r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
+    )
+    assert len(calls) == len(re.findall(r"\bIC_Call\b", code))
+    # Nor through the system API itself
+    assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
+    return sorted(calls)
+
+
+def test__the_manager_makes_only_these_calls() -> None:
+    # Whoever controls a deployment could also read, erase or replace it. The
+    # manager's limit is that it has no such call: a new one goes in here too,
+    # and in docs/manager.md. It finds a slip, not someone who hides a call.
+    code = linked_code("icpp-manager.toml")
     assert set(re.findall(r"IC_Management::(\w+)", code)) == {
         "canister_status",
         "canister_info",
@@ -185,17 +207,23 @@ def test__the_manager_makes_only_these_calls() -> None:
     assert code.count("first_mode()") == code.count("upgrade_mode()") == 2
     assert len(re.findall(r"\bInstall\b", code)) == 1
     assert not re.search(r"\bReinstall\b", code)
-    calls = re.findall(
-        r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
-    )
-    assert sorted(calls) == [
+    assert calls_of(code) == [
         ("canister", "info"),
         ("canister", "upgrade_health"),
         ("job.canister", "upgrade_finish"),
     ]
-    assert len(calls) == len(re.findall(r"\bIC_Call\b", code))
-    # Nor through the system API itself
-    assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
+
+
+def test__the_creator_makes_only_these_calls() -> None:
+    # It makes canisters for the manager alone, and never controls one
+    code = linked_code("icpp-creator.toml")
+    assert re.findall(r"\bIC_Management\b\S*?(?=\()", code) == [
+        "IC_Management::create_canister"
+    ]
+    assert re.findall(r"settings\.controllers = (.*);", code) == [
+        "std::vector<std::string>{orders::manager()}"
+    ]
+    assert calls_of(code) == [("orders::manager()", "set_up")]
 
 
 def test__only_the_store_opens_database_files() -> None:
@@ -205,7 +233,7 @@ def test__only_the_store_opens_database_files() -> None:
     # shims/ is compiled into the canister too
     sources = [
         p
-        for folder in ("src", "shims", "manager")
+        for folder in ("src", "shims", "manager", "creator")
         for p in (ROOT / folder).rglob("*")
         if p.suffix in (".c", ".cpp", ".h") and not p.name.startswith("._")  # macOS
     ]

@@ -37,7 +37,7 @@ PARTS = {
     name: [name, WEBMAIL[name]] + ([DOMAIN_OF[name]] if name in DOMAIN_OF else [])
     for name in (NEAR, FAR, MAILS)
 }
-CREATOR = "creator"  # only test_manager_setups.py makes it
+CREATOR = "creator"  # only the tests of new deployments make it
 ALL_CANISTERS = [
     MANAGER,
     *(part for parts in PARTS.values() for part in parts),
@@ -96,11 +96,11 @@ class Group:  # pylint: disable=too-many-public-methods
         self.present: Dict[str, Any] = {}  # what the settings have of their own
         self.me = self.run("identity", "principal").strip().splitlines()[-1]
 
-    def run(self, *args: str, ok: bool = True) -> str:
+    def run(self, *args: str, ok: bool = True, who: str = "") -> str:
         local = ("--environment", "local") if args[0] != "identity" else ()
-        who = ("--identity", self.identity) if args[0] != "network" else ()
+        as_whom = ("--identity", who or self.identity) if args[0] != "network" else ()
         done = subprocess.run(
-            ["icp", *args, *local, *who],
+            ["icp", *args, *local, *as_whom],
             cwd=self.folder,
             capture_output=True,
             text=True,
@@ -113,6 +113,12 @@ class Group:  # pylint: disable=too-many-public-methods
     def call(
         self, canister: str, method: str, argument: str = "()", who: str = ""
     ) -> str:
+        """Calls it by its name in icp.yaml, or by its id when it has none"""
+        if canister.endswith("-cai"):
+            try:
+                return self.run("canister", "call", canister, method, argument, who=who)
+            except AssertionError as refused:
+                return f"Failed call: {refused}"
         return call_canister_api(
             icp_yaml_path=self.folder / "icp.yaml",
             canister_name=canister,
@@ -411,6 +417,58 @@ class Group:  # pylint: disable=too-many-public-methods
         listed = self.run("canister", "snapshot", "list", canister, "--json")
         found = re.findall(r"\b[0-9a-f]{20,}\b", listed)
         return sorted(set(found) - {self.ids[canister]})
+
+
+def as_version(wasm: bytes, version: str) -> bytes:
+    """This build, under another version of the same length"""
+    present = (ROOT / "version.txt").read_text().strip().encode()
+    assert len(present) == len(version) and wasm.count(present + b"\0") >= 1
+    return wasm.replace(present + b"\0", version.encode() + b"\0")
+
+
+def real(program: str, version: str) -> bytes:
+    name = {"backend": "email-canister-test", "webmail": "webmail"}[program]
+    return as_version((ROOT / f"build/{name}.wasm").read_bytes(), version)
+
+
+def listed(group: Group, backend_id: str) -> str:
+    """What the manager says of the deployment that this canister is part of"""
+    return group.ask("deployment", f'(principal "{backend_id}")')
+
+
+def passed(group: Group, backend_id: str, wasm: bytes) -> None:
+    """The normal last look lets it pass, as every other deployment"""
+
+    def there() -> bool:
+        group.ask("wake")
+        return f'passed = opt "{sha(wasm)}"' in listed(group, backend_id)
+
+    wait_until(there, "the last look at the new deployment", 300)
+
+
+def given_to_me(group: Group, backend_id: str) -> None:
+    """Hands the deployment back, as only a controller may ask its parts"""
+    before = group.newest()
+    group.settle(
+        f'hand_back = record {{ canister = principal "{backend_id}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }}'
+    )
+
+    def over() -> bool:
+        group.ask("wake")
+        job = group.job()
+        return number(job, "id") > before and 'step = "done"' in job
+
+    wait_until(over, "the hand-back", 300)
+
+
+def called(
+    group: Group, canister: str, method: str, argument: str = "()", who: str = ""
+) -> str:
+    """A call that has to work"""
+    told = group.call(canister, method, argument, who)
+    assert "Failed call" not in told and "Timed out" not in told, told
+    return told
 
 
 @pytest.fixture(scope="module")

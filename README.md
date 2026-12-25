@@ -21,6 +21,7 @@ Email for your own domain, run from Internet Computer canisters you control.
 ```
 src/              the backend canister (C++20): SMTP handlers, ingest, storage, outbox, admin and mailbox API
 manager/          the canister that upgrades a group of deployments (docs/manager.md)
+creator/          the canister that makes the canisters of new deployments for it
 webmail-canister/ the webmail as one wasm, with its files inside (docs/webmail-canister.md)
 shims/            charset conversion and small adapters for libetpan
 vendor/           SQLite, libetpan and certified-assets, pinned (see THIRD_PARTY.md)
@@ -44,9 +45,9 @@ Setup, once:
 ```bash
 make build-all                    # first build, including libraries (slow)
 (cd webmail && npm ci)
-make build-manager build-manager-test build-webmail build-relay-stub
+make build-managers build-managers-test build-webmail build-relay-stub
 make build build-test             # after changing src/
-make build-manager build-manager-test   # after changing manager/
+make build-managers build-managers-test   # after changing manager/ or creator/
 make build-webmail                # after changing webmail-canister/ or webmail/
 icp network start -d              # a local replica, with Internet Identity at id.ai.localhost
                                   # (restart a network started before `ii: true` was in icp.yaml)

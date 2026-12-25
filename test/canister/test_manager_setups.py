@@ -25,13 +25,16 @@ from .manager_group import (
     WEBMAIL,
     WEBSITE,
     Group,
+    called,
+    given_to_me,
     going_on,
     group,
-    sha,
+    listed,
+    passed,
+    real,
 )
 from .support import ROOT, candid_blob, number, outer, records, text, wait_until
 from .test_manager import deployment
-from .test_manager_upgrades import as_version
 
 CODE = "a code of the first admin's link"
 CLAIM = candid_blob(hashlib.sha256(CODE.encode()).digest())
@@ -40,16 +43,31 @@ URGENT = {True: "3.1.4", False: "3.1.3"}
 NUMBERS = count(100)
 
 
-def real(program: str, version: str) -> bytes:
-    name = {"backend": "email-canister-test", "webmail": "webmail"}[program]
-    return as_version((ROOT / f"build/{name}.wasm").read_bytes(), version)
-
-
 def said(output: str) -> str:
     """The text that a call replied"""
     found = re.fullmatch(r'\s*\(\s*"(.*?)",?\s*\)\s*', output, re.S)
     assert found, output
     return found.group(1)
+
+
+def job_of(group: Group, backend_id: str) -> str:
+    """The setup of this backend, as the manager shows it"""
+    page = "(record { before = null; limit = 20 : nat64 })"
+    [found] = [
+        outer(each)
+        for each in records(group.ask("upgrades", page))
+        if 'kind = "setup"' in each and backend_id in outer(each)
+    ]
+    return found
+
+
+def ended(group: Group, backend_id: str) -> str:
+    def over() -> bool:
+        group.ask("wake")
+        return "ended_ns = opt" in job_of(group, backend_id)
+
+    wait_until(over, f"the setup of {backend_id}", 900)
+    return text(job_of(group, backend_id), "step")
 
 
 @pytest.fixture(scope="module")
@@ -108,61 +126,6 @@ def asked(  # pylint: disable=too-many-arguments
     )
 
 
-def job_of(group: Group, backend_id: str) -> str:
-    """The setup of this backend, as the manager shows it"""
-    page = "(record { before = null; limit = 20 : nat64 })"
-    [found] = [
-        outer(each)
-        for each in records(group.ask("upgrades", page))
-        if 'kind = "setup"' in each and backend_id in outer(each)
-    ]
-    return found
-
-
-def ended(group: Group, backend_id: str) -> str:
-    def over() -> bool:
-        group.ask("wake")
-        return "ended_ns = opt" in job_of(group, backend_id)
-
-    wait_until(over, f"the setup of {backend_id}", 900)
-    return text(job_of(group, backend_id), "step")
-
-
-def listed(group: Group, backend_id: str) -> str:
-    """What the manager says of the deployment that this canister is part of"""
-    return group.ask("deployment", f'(principal "{backend_id}")')
-
-
-def passed(group: Group, backend_id: str, wasm: bytes) -> None:
-    """The normal last look lets it pass, as every other deployment"""
-
-    def there() -> bool:
-        group.ask("wake")
-        return f'passed = opt "{sha(wasm)}"' in listed(group, backend_id)
-
-    wait_until(there, "the last look at the new deployment", 300)
-
-
-def given_to_me(group: Group, backend_id: str) -> None:
-    """Hands the deployment back, as only a controller may ask its parts"""
-    before = group.newest()
-    group.settle(
-        f'hand_back = record {{ canister = principal "{backend_id}"; '
-        f'controllers = vec {{ principal "{group.me}" }} }}'
-    )
-
-    def over() -> bool:
-        group.ask("wake")
-        job = group.job()
-        return number(job, "id") > before and 'step = "done"' in job
-
-    wait_until(over, "the hand-back", 300)
-
-
-def by_id(group: Group, canister: str, method: str, argument: str = "()") -> str:
-    return group.run("canister", "call", canister, method, argument)
-
-
 def test__a_new_deployment_from_the_request_to_its_admin(
     group: Group, creator: str
 ) -> None:
@@ -187,16 +150,16 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     assert all(part in told for part in parts) and "group = 3" in told
     passed(group, parts[0], real("backend", FIRST))
     given_to_me(group, parts[0])
-    health = by_id(group, parts[0], "upgrade_health")
+    health = called(group, parts[0], "upgrade_health")
     assert f'version = "{FIRST}"' in health and "held_until_ns = null" in health
-    webmail, domain = (by_id(group, part, "info") for part in parts[1:])
+    webmail, domain = (called(group, part, "info") for part in parts[1:])
     for info in (webmail, domain):
         assert f'version = "{FIRST}"' in info and parts[0] in info
     assert all(address in webmail for address in addresses)
     assert 'mail_domain = opt "example.com"' in webmail and "website = null" in webmail
     assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
     # Whoever has the link becomes its admin, once
-    assert "rror" not in by_id(group, parts[0], "claim_admin", f'("{CODE}")')
+    assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
     # The number is taken, and so are the canisters
     other = asked(group, 1, parts, mail_domain="example.org")
     assert "this number was for another deployment" in other
@@ -399,7 +362,7 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
     group.start(SECOND, "new")
     passed(group, parts[0], real("backend", SECOND))
     given_to_me(group, parts[0])
-    info = by_id(group, parts[1], "info")
+    info = called(group, parts[1], "info")
     assert f'version = "{SECOND}"' in info
     assert 'mail_domain = opt "example.com"' in info
     group.withdraw()

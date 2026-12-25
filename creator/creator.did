@@ -1,0 +1,88 @@
+// The creator: it makes the empty canisters of a new deployment, and asks the
+// manager to set it up in them. It never controls such a canister, not even for
+// a moment. People order for themselves, once a controller or an operator
+// allowed them to (docs/manager.md).
+
+type Settings = record {
+  // Up to 20: they allow people to order, and see all orders
+  operators : vec principal;
+  per_day : nat64; // how many new orders in 24 hours, up to 100, 0 for none
+};
+
+type NewOrder = record {
+  mail_domain : text; // example.com
+  addresses : vec text; // of the webmail, up to 10: mail.example.com
+  // https://www.example.com: with it, a third canister answers on the bare
+  // domain, and sends browsers there
+  website : opt text;
+  // The SHA-256 of a random code, 128 bits or more, that whoever orders makes
+  // and keeps: the first admin's link holds the code. It also names the order.
+  claim_hash : blob;
+};
+
+type Order = record {
+  id : nat64;
+  person : principal;
+  mail_domain : text;
+  addresses : vec text;
+  website : opt text;
+  claim_hash : blob;
+  backend : opt principal; // each once it is made
+  webmail : opt principal;
+  domain : opt principal;
+  // backend, webmail or domain: that canister is being made; asking: the
+  // manager sets the deployment up. Then done, failed or cancelled.
+  step : text;
+  note : opt text; // what went wrong last, for controllers and operators
+  created_ns : nat64;
+  ended_ns : opt nat64;
+};
+
+type Person = record {
+  person : principal;
+  deployments : nat64; // that they may order in all
+  ordered : nat64; // those that failed too
+};
+
+type Event = record {
+  id : nat64;
+  at_ns : nat64;
+  who : opt principal; // null for what the creator did by itself
+  what : text;
+};
+
+type Status = record {
+  version : text;
+  manager : principal;
+  settings : Settings;
+  left_today : nat64; // of per_day
+  cycles : nat;
+};
+
+type Page = record { before : opt nat64; limit : nat64 }; // newest first, up to 100
+
+// The manager stays the same for good: another one gets a creator of its own
+service : (record { manager : principal; settings : Settings }) -> {
+    // For controllers
+
+    // In place of all of the present ones
+    "change_settings" : (Settings) -> ();
+
+    // For controllers and operators
+
+    // How many deployments this person may order in all, up to 1000. Less than
+    // they ordered takes none away.
+    "allow" : (principal, nat64) -> ();
+    "people" : () -> (vec Person) query;
+    "orders" : (Page) -> (vec Order) query;
+    "events" : (Page) -> (vec Event) query;
+
+    // For the people who were allowed to
+
+    // Replies how it goes. The same order again makes nothing new.
+    "order" : (NewOrder) -> (Order);
+
+    // For everyone
+    "my_orders" : () -> (vec Order) query; // the caller's own, the newest 100
+    "status" : () -> (Status) query;
+}
