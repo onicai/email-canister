@@ -208,6 +208,10 @@ service : (Settings) -> {
     // group, 1 or 2, and the release goes on to the next one.
     "confirm_check" : (text, nat64) -> ();
     "pause" : (text) -> (); // no upgrade starts any more; says why
+    // Takes a web address off a deployment, named by its backend: its webmail
+    // answers there no more, and nobody can sign in there. Not while a job
+    // changes the deployment.
+    "remove_address" : (principal, text) -> ();
     // The database, an SQLite file, from the offset on, up to 1.9 MB. The mark
     // of the first piece goes with the calls for the others, which are refused
     // once the database changed.

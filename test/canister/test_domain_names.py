@@ -445,6 +445,18 @@ def test__sign_in_ends_once_an_address_leads_elsewhere(
     theirs.watch([MAIL])
 
 
+def test__an_address_is_looked_at_as_the_mail_domain_too(theirs: Deployment) -> None:
+    theirs.works(MAIL)
+    theirs.check()
+    assert theirs.info("sign_in") == [MAIL]
+    assert call("admin_set_domain", f'("{MAIL}")') == "()"
+    theirs.leads(MAIL, "elsewhere.example")
+    told = theirs.check()
+    assert told.count(f'name = "{MAIL}"') == 1
+    assert state_of(told, MAIL).startswith("records: The CNAME record")
+    theirs.watch([], later=True)
+
+
 def test__an_admin_adds_and_removes_addresses(theirs: Deployment) -> None:
     more = "webmail.example.com"
     assert "rror" not in add_mailbox("alice", principal_of(USER_A))

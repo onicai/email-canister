@@ -446,7 +446,8 @@ bool allowed_now(const std::string &host, bool before, bool right) {
   return IC_API::time() - since->second < k_sure_ns;
 }
 
-// Looks at the webmail's addresses but `domain`, and has it allow or end the
+// Looks at the webmail's addresses, but not at a controller's that is the mail
+// domain, which check() looks at itself, and has it allow or end the
 // sign-in at those that are ours; the others only when `all`. Adds what it
 // finds to `found`, which the caller keeps until this is done.
 IC_Task<void> check_addresses(std::string domain, bool all, Found *found) {
@@ -459,8 +460,10 @@ IC_Task<void> check_addresses(std::string domain, bool all, Found *found) {
   found->mail_domain = own->mail_domain;
   for (const std::string &host : own->domains) {
     const bool ours = own->ours(host);
-    if (host == domain || !dns::valid_name(host) || !(ours || all)) continue;
+    // One of ours is never left out: an admin can make it the mail domain too
+    if (!dns::valid_name(host) || !(ours || (all && host != domain))) continue;
     const Name name = co_await look(host, webmail(), ours);
+    std::erase_if(found->names, [&](const Name &n) { return n.name == host; });
     found->names.push_back(name);
     if (!ours || name.state == k_unknown) continue; // no answer changes nothing
     const bool before = in(own->sign_in, host);

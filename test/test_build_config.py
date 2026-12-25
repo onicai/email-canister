@@ -211,6 +211,7 @@ def test__the_manager_makes_only_these_calls() -> None:
         ("canister", "info"),
         ("canister", "upgrade_health"),
         ("job.canister", "upgrade_finish"),
+        ("webmail", "remove_domain"),
     ]
 
 
