@@ -1,6 +1,11 @@
 // What the manager has to do on the deployments: upgrades, restores of a
 // snapshot and handing a deployment back. One job at a time, one step after
 // the other, each written down before it is asked for.
+//
+// A deployment has two or three canisters, its parts, always in this order: the
+// backend, whose id names the deployment, the webmail, and the canister of the
+// bare domain when it has one. That one runs the webmail's wasm too. A job has
+// one of them in hand at a time.
 
 #pragma once
 
@@ -15,15 +20,27 @@ const char *const k_upgrade = "upgrade";
 const char *const k_restore = "restore";
 const char *const k_hand_back = "hand_back";
 
+const int64_t k_backend = 0;
+const int64_t k_webmail = 1;
+const int64_t k_domain = 2;
+const char *name_of_part(int64_t part);
+// Which of a release's two wasms it runs: backend or webmail
+const char *program_of(int64_t part);
+
 struct Job {
   int64_t id{0};
   std::string kind;
-  std::string canister;       // principal text
+  std::string canister;       // the deployment: its backend, as principal text
   std::string step{"queued"}; // queued, a step of steps.cpp, or how it ended
   std::string note;           // what went wrong
   std::string version;
-  std::string sha256;           // of the release's wasm
-  std::string old_sha256;       // of the wasm that ran before
+  std::string sha256;         // of the release's backend
+  std::string webmail_sha256; // and of its webmail
+  // The part in hand
+  int64_t part{0};
+  std::string on;               // the canister
+  std::string old_sha256;       // of the wasm that ran before; empty when it
+                                // ran the release already
   std::string snapshot;         // its id in hex, taken before the install
   std::string snapshots_before; // ids, each followed by a space
   int64_t proposal{0};          // of the release, or of this very job
@@ -39,10 +56,17 @@ struct Job {
   int64_t aside{0};      // 1 while the others go on without it
   int64_t created_ns{0};
   int64_t ended_ns{0};
+
+  // The hash of the wasm that the part in hand gets
+  const std::string &wanted() const {
+    return part == k_backend ? sha256 : webmail_sha256;
+  }
 };
 
-// Queues the job, and replies its id
-int64_t add(const Job &job);
+// Queues the job, and replies it with its id and its first part in hand. A
+// restore and a hand-back begin with the last part, so that the backend, whose
+// id names the deployment, is the last one.
+Job add(const Job &job);
 // A proposal that took effect
 void add_restore(int64_t proposal, int64_t upgrade);
 void add_hand_back(int64_t proposal, const std::string &canister);
@@ -61,6 +85,13 @@ bool idle();
 void save(const Job &job);
 // To the job's next step, with nothing asked for yet
 void go(Job &job, const std::string &step);
+// The part of the job after or before the one in hand, or -1. Among those that
+// an upgrade changes, or that it took a snapshot of.
+enum class Among { All, Changed, Kept };
+int64_t part_after(const Job &job, int64_t part, Among among);
+int64_t part_before(const Job &job, int64_t part, Among among);
+// Takes that part in hand, at that step
+void turn_to(Job &job, int64_t part, const std::string &step);
 // Looks again after so many seconds
 void again(Job &job, int64_t seconds);
 // `how` is done, restored, cancelled, skipped or failed. A failure pauses the
@@ -77,16 +108,19 @@ void handed_back(Job &job);
 // A snapshot whose time is over
 struct Snapshot {
   int64_t job{0};
+  int64_t part{0};
   std::string canister;
   std::string id;
 };
 std::optional<Snapshot> old_snapshot();
 // Those of this canister that are kept for some more time
 std::vector<Snapshot> kept_snapshots(const std::string &canister);
-void snapshot_deleted(int64_t job);
-void keep_snapshot(int64_t job, int64_t seconds);
+// What a job knows of the snapshots that it took, to show them
+std::vector<Snapshot> snapshots_of(int64_t job);
+void snapshot_deleted(const Snapshot &old);
+void keep_snapshot(int64_t job, int64_t part, int64_t seconds);
 
-// A deployment's own freezing threshold, while the manager lowered it
+// A canister's own freezing threshold, while the manager lowered it
 struct Reserve {
   std::string canister;
   int64_t seconds{0};

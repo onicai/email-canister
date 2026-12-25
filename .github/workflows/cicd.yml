@@ -273,7 +273,7 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.replica == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -292,13 +292,15 @@ jobs:
             tests: test/canister/test_manager_rollout.py
           - part: what the manager lets pass
             tests: test/canister/test_manager_passed.py
+          - part: the parts of a deployment
+            tests: test/canister/test_manager_parts.py
           - part: the other modules
             tests: >-
               test/canister --ignore=test/canister/test_outbox.py
               --ignore=test/canister/test_check.py --ignore=test/canister/test_export.py
               --ignore=test/canister/test_manager.py --ignore=test/canister/test_manager_upgrades.py
               --ignore=test/canister/test_manager_restores.py --ignore=test/canister/test_manager_rollout.py
-              --ignore=test/canister/test_manager_passed.py
+              --ignore=test/canister/test_manager_passed.py --ignore=test/canister/test_manager_parts.py
     name: replica tests (${{ matrix.part }})
     env:
       # A dispatch that names its tests runs them in the last part alone: a

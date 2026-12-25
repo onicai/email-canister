@@ -27,6 +27,7 @@ from .manager_group import (
     MANAGER,
     NEAR,
     SLEEPER,
+    WEBMAIL,
     Group,
     backend,
     going_on,
@@ -165,7 +166,7 @@ def test__the_managers_own_old_snapshots_leave_room(group: Group) -> None:
             group.settle("resume")
             continue
         if len(group.snapshots(NEAR)) == 2:
-            gone = text(group.job(1), "snapshot")
+            gone = group.snapshot(back=1)
             assert gone in group.snapshots(NEAR)
             group.run("canister", "snapshot", "delete", NEAR, gone)
         group.run("canister", "stop", NEAR)
@@ -203,7 +204,7 @@ def test__somebody_elses_snapshot_is_not_taken_over(group: Group) -> None:
     group.start(version, NEAR)
     assert group.ended() == "failed" and "snapshot: " in group.note()
     assert sha(old) in group.runs(NEAR)
-    assert text(group.job(), "snapshot") == ""
+    assert group.snapshot() == ""
 
 
 def test__a_deployment_whose_snapshots_cannot_be_listed_goes_on(group: Group) -> None:
@@ -288,7 +289,7 @@ def test__a_deployment_taken_from_the_manager_does_not_block_it(
     finally:
         group.run(*controllers, "--status-visibility", "controllers", "-f")
         group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
-    group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
+    group.settle(group.deployment(NEAR))
     assert not group.ended_at(NEAR)
 
 
@@ -413,14 +414,14 @@ def test__only_a_known_older_release_is_upgraded(group: Group) -> None:
     version = group.next_version()
     new = backend(version)
     group.approve(new, version)
-    group.install(NEAR, new)
+    group.install_all(NEAR, new, version)
     group.start(version, NEAR)
-    assert group.ended() == "done" and not text(group.job(), "snapshot")
+    assert group.ended() == "done" and not group.snapshot()
     # Nor does one that is too old for the check pause the others
     version = group.next_version()
     silent = module(version, {})
     group.approve(silent, version)
-    group.install(NEAR, silent)
+    group.install_all(NEAR, silent, version)
     group.fail("", "", grace=5)  # it asks ten times
     group.start(version, NEAR)
     assert group.ended() == "cancelled" and "gives no answer" in group.note()
@@ -485,7 +486,7 @@ def test__a_snapshot_is_deleted_once_its_time_is_over(group: Group) -> None:
     group.start(version, NEAR)
     assert group.ended() == "done"
     [taken] = set(group.snapshots(NEAR)) - before
-    assert text(group.job(), "snapshot") == taken
+    assert group.snapshot() == taken
     # A snapshot counts double at the reserve of a deployment
     assert group.reserve(NEAR) == 30 * DAY
     assert "lowered_from_seconds = opt (7_776_000" in group.ask("deployments")
@@ -497,7 +498,7 @@ def test__a_snapshot_is_deleted_once_its_time_is_over(group: Group) -> None:
         return taken not in group.snapshots(NEAR)
 
     wait_until(gone, "the deletion")
-    wait_until(lambda: text(group.job(), "snapshot") == "", "its record")
+    wait_until(lambda: group.snapshot() == "", "its record")
     refused = f"(variant {{ restore = {group.newest()} : nat64 }})"
     assert "has no snapshot" in group.call(MANAGER, "propose", refused)
     group.change(keep=3600)
@@ -518,9 +519,9 @@ def test__the_snapshot_before_makes_room_for_the_next(group: Group) -> None:
         group.approve(backend(version), version)
         group.start(version, NEAR)
         assert group.ended() == "done"
-        taken.append(text(group.job(), "snapshot"))
+        taken.append(group.snapshot())
     assert group.snapshots(NEAR) == [taken[1]]
-    assert text(group.job(1), "snapshot") == ""
+    assert group.snapshot(back=1) == ""
 
 
 def test__a_deployment_is_handed_back(group: Group) -> None:
@@ -563,11 +564,13 @@ def test__a_deployment_is_handed_back(group: Group) -> None:
     assert group.ended() == "done"
     assert group.ids[MANAGER] not in group.runs(NEAR) and me in group.runs(NEAR)
     assert group.reserve(NEAR) == 90 * DAY  # its own again
+    # Its webmail was already
+    webmail = group.runs(WEBMAIL[NEAR])
+    assert group.ids[MANAGER] not in webmail and me in webmail
     assert canister not in group.ask("deployments")
     assert group.state(waits) == "void"
     # And back again, for the tests after this one
-    group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
-    group.settle(f'add_deployment = principal "{canister}"')
+    group.add(NEAR)
 
 
 @pytest.mark.parametrize("what", ["another reserve", "too few cycles"])
@@ -591,11 +594,7 @@ def test__a_hand_back_leaves_the_reserve_as_it_has_to(group: Group, what: str) -
     days = 40 if what == "another reserve" else 30
     assert group.reserve(NEAR) == days * DAY
     group.run(*memory, "0", "-f")
-    group.run(
-        *("canister", "settings", "update", NEAR),
-        *("--add-controller", group.ids[MANAGER], "-f"),
-    )
-    group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
+    group.add(NEAR)
 
 
 @pytest.fixture

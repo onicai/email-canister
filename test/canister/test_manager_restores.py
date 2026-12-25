@@ -46,7 +46,7 @@ def test__only_its_own_snapshot_is_restored(group: Group, how: str) -> None:
     group.fail("snapshot", how)
     assert group.ended() == "restored" and sha(old) in group.runs(NEAR)
     [taken] = set(group.snapshots(NEAR)) - {theirs}
-    assert text(group.job(), "snapshot") == taken
+    assert group.snapshot() == taken
 
 
 def test__a_wasm_that_somebody_else_installed_is_not_undone(group: Group) -> None:
@@ -67,7 +67,7 @@ def test__a_restore_that_fails_keeps_the_snapshot(group: Group) -> None:
     group.approve(backend(version, held_until_ns=None), version)
     group.start(version, NEAR)
     group.went("failed")
-    taken = text(group.job(), "snapshot")
+    taken = group.snapshot()
     group.change(keep=1)
     try:
         # The old wasm is back, but not the mail
@@ -164,7 +164,7 @@ def test__going_back_further_ends_the_newest_upgrades_watch(
             group.settle("resume")
     group.change(look_again=1)
     if snapshot == "gone":
-        theirs = text(group.job(1), "snapshot")
+        theirs = group.snapshot(back=1)
         group.run("canister", "snapshot", "delete", NEAR, theirs)
     group.settle(f"restore = {group.newest() - 1} : nat64")
     if snapshot == "gone":

@@ -1,0 +1,380 @@
+"""The backend, the webmail and the domain canister of a deployment as one
+release, on a local network of its own (manager_group.py): they are upgraded
+together, and go back together.
+
+FAR has all three parts, NEAR a backend and a webmail.
+
+$ make build-manager-test build-webmail
+$ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_manager_parts.py
+"""
+
+# pylint: disable=missing-function-docstring, redefined-outer-name, unused-import
+
+import time
+from typing import Dict, Optional, Tuple
+
+import pytest
+
+from .fake_backend import webmail_module, webmail_settings
+from .manager_group import (
+    DOMAIN_OF,
+    FAR,
+    MANAGER,
+    NEAR,
+    PARTS,
+    WEBMAIL,
+    WEBSITE,
+    Group,
+    backend,
+    going_on,
+    group,
+    put_old,
+    sha,
+)
+from .support import ROOT, text, wait_until
+from .test_webmail_canister import look
+
+WEB, DOMAIN = WEBMAIL[FAR], DOMAIN_OF[FAR]
+DAY = 86_400
+
+
+def hashes(group: Group, canister: str = FAR) -> Dict[str, str]:
+    """What each part runs"""
+    found = {}
+    for part in PARTS[canister]:
+        status = group.runs(part)
+        [line] = [each for each in status.splitlines() if "odule hash" in each]
+        found[part] = line.split("0x")[-1].strip()
+    return found
+
+
+def release(group: Group, **changed: bytes) -> Dict[str, str]:
+    """Sends one out, and returns what each part of FAR is to run"""
+    version = group.next_version()
+    wasm = changed.get("backend") or backend(version)
+    webmail = changed.get("webmail") or webmail_module(version)
+    group.approve(wasm, version, webmail)
+    group.start(version, FAR)
+    return {FAR: sha(wasm), WEB: sha(webmail), DOMAIN: sha(webmail)}
+
+
+def test__all_parts_get_the_release(group: Group) -> None:
+    put_old(group, FAR)
+    wanted = release(group)
+    group.went("done")
+    assert hashes(group) == wanted
+    for part in PARTS[FAR]:
+        assert group.snapshots(part) == [group.snapshot(part)]
+    told = group.call(WEB, "info")
+    # The settings are the installation's
+    assert group.ids[FAR] in told and "website = null" in told
+    assert WEBSITE in group.call(DOMAIN, "info")
+    # Mail comes in again only once all of them are well
+    log = group.events()
+    job = f"job {group.newest()}, upgrade of {group.ids[FAR]}"
+    lines = [
+        f"{job}: look",
+        f"{job}, its webmail: look",
+        f"{job}, its domain canister: look",
+        f"{job}: reserve",
+        f"{job}, its webmail: reserve",
+        f"{job}, its domain canister: send",
+        f"{job}: stop",
+        f"{job}: check",
+        f"{job}, its webmail: stop",
+        f"{job}, its webmail: check",
+        f"{job}, its domain canister: stop",
+        f"{job}, its domain canister: check",
+        f"{job}: finish",
+        f"{job}: watch",
+        f"{job}, its domain canister: watch",
+        f"{job}, its domain canister: done",
+    ]
+    order = [log.index(line) for line in lines]
+    assert order == sorted(order, reverse=True)  # newest first
+
+
+@pytest.mark.parametrize("part", [WEB, DOMAIN])
+@pytest.mark.parametrize(
+    "step, how, ends",
+    [
+        ("stop", "refuse", "restored"),
+        ("snapshot", "vanish", "restored"),
+        ("install", "refuse", "restored"),
+        ("install", "vanish", "restored"),
+        ("stop", "lose", "done"),
+        ("snapshot", "lose", "done"),
+        ("install", "lose", "done"),
+        ("start", "refuse", "done"),
+        ("info", "refuse", "failed"),
+        ("info", "vanish", "done"),
+        ("snapshot", "trap", "done"),
+        ("install", "trap", "done"),
+    ],
+)
+def test__all_parts_have_the_same_version_after_a_failure(
+    group: Group, part: str, step: str, how: str, ends: str
+) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    group.fail(f"{step} {group.ids[part]}", how, grace=5)
+    wanted = release(group)
+    if how == "trap":
+        name = "domain canister" if part == DOMAIN else "webmail"
+
+        def there() -> bool:
+            job = group.job()
+            return text(job, "step") == step and text(job, "part") == name
+
+        wait_until(there, step, 240)
+        time.sleep(3)
+        assert there()
+        group.upgrade_manager()
+    group.went(ends)
+    assert hashes(group) == (wanted if ends == "done" else old)
+    assert group.paused() == (ends != "done")
+    if step == "info" and how == "refuse":
+        # Asked before anything is touched
+        assert not group.snapshots(FAR)
+
+
+@pytest.mark.parametrize("step", ["undo_stop", "undo_load", "undo_start"])
+@pytest.mark.parametrize("how", ["lose", "refuse", "trap"])
+def test__a_webmail_that_is_not_well_takes_all_back(
+    group: Group, step: str, how: str
+) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    group.fail(f"{step} {group.ids[WEB]}", how, grace=5)
+    release(group, webmail=webmail_module("9.9.9", name=f"{step} {how}"))
+    if how == "trap":
+        wait_until(lambda: text(group.job(), "step") == step, step, 240)
+        time.sleep(3)
+        group.upgrade_manager()
+    group.went("restored")
+    assert "its webmail says that it is version 9.9.9" in group.note()
+    assert hashes(group) == old and group.paused()
+    # The domain canister was never touched
+    assert not group.snapshots(DOMAIN)
+
+
+def test__a_webmail_without_an_answer_takes_all_back(group: Group) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    release(group, webmail=webmail_module(group.next_version(), says="nothing"))
+    group.went("restored")
+    assert "its webmail gives no answer" in group.note()
+    assert hashes(group) == old
+
+
+def test__a_release_withdrawn_halfway_goes_back(group: Group) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    group.fail(f"snapshot {group.ids[WEB]}", "trap", run=30)
+    release(group)
+    wait_until(lambda: group.snapshots(WEB) != [], "its webmail's snapshot", 240)
+    group.withdraw()
+    group.fail("", "")
+    group.went("cancelled")
+    assert "was withdrawn" in group.note() and not group.paused()
+    assert hashes(group) == old
+
+
+def test__too_late_only_the_webmail_goes_back(group: Group) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    version = f"2.0.{group.releases + 1}"
+    # Mail comes in five minutes from now, and the webmail's way back takes longer
+    until = time.time_ns() + 300 * 10**9
+    group.fail(f"undo_load {group.ids[WEB]}", " ".join(["refuse"] * 25), grace=60)
+    wanted = release(
+        group,
+        backend=backend(version, held_until_ns=until),
+        webmail=webmail_module("9.9.7"),
+    )
+    group.went("failed")
+    assert "too late to restore by itself" in group.note() and group.paused()
+    assert hashes(group) == {**old, FAR: wanted[FAR]}
+    # Until people decide: to go back
+    group.settle(f"restore = {group.newest()} : nat64")
+    group.went("restored")
+    assert hashes(group) == old
+
+
+def test__a_restore_takes_all_parts_back(group: Group) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    wanted = release(group)
+    group.went("done")
+    assert hashes(group) == wanted
+    group.settle(f"restore = {group.newest()} : nat64")
+    group.went("restored")
+    assert hashes(group) == old
+    assert "waits_since_ns = null" in group.ask("status")
+
+
+def test__a_restore_without_one_of_the_snapshots_touches_nothing(
+    group: Group,
+) -> None:
+    put_old(group, FAR)
+    wanted = release(group)
+    group.went("done")
+    group.run("canister", "snapshot", "delete", WEB, group.snapshot(WEB))
+    group.settle(f"restore = {group.newest()} : nat64")
+    group.went("failed")
+    assert "the snapshot is gone" in group.note()
+    assert hashes(group) == wanted
+
+
+def test__a_restore_also_undoes_the_second_half(group: Group) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    version = f"2.0.{group.releases + 1}"
+    broken = backend(version, held_until_ns=None)
+    wanted = release(group, backend=broken)
+    group.went("failed")
+    first = group.newest()
+    # Mail came in, so the backend stays, and the webmail was not touched
+    assert hashes(group) == {**old, FAR: wanted[FAR]}
+    group.settle("resume")
+    group.try_again(FAR)
+    group.went("done")
+    assert hashes(group) == wanted
+    alone = f"(variant {{ restore = {group.newest()} : nat64 }})"
+    assert "no snapshot of the backend" in group.call(MANAGER, "propose", alone)
+    group.settle(f"restore = {first} : nat64")
+    group.went("restored")
+    assert hashes(group) == old
+
+
+def test__one_part_without_cycles_leaves_all_as_they_are(group: Group) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    group.set_reserve(FAR, 90)
+    memory = ("canister", "settings", "update", WEB, "--memory-allocation")
+    group.run(*memory, "20gib", "-f")
+    try:
+        wanted = release(group)
+        group.went("skipped")
+        assert "its webmail has too few cycles" in group.note()
+        assert hashes(group) == old and not group.paused()
+        assert not any(group.snapshots(part) for part in PARTS[FAR])
+    finally:
+        group.run(*memory, "0", "-f")
+    # Its backend's reserve was lowered by then
+    group.fail("", "", grace=5)
+
+    def raised() -> bool:
+        group.ask("wake")
+        return group.reserve(FAR) == 90 * DAY or hashes(group) == wanted
+
+    wait_until(raised, "its own reserve, or the next try", 240)
+
+
+def test__a_part_that_has_the_release_is_only_checked(group: Group) -> None:
+    put_old(group, FAR)
+    version = f"2.0.{group.releases + 1}"
+    webmail = webmail_module(version)
+    group.install_webmail(FAR, webmail)
+    wanted = release(group, webmail=webmail)
+    group.went("done")
+    assert hashes(group) == wanted
+    assert group.snapshot(FAR) and not group.snapshot(WEB)
+    # The other way round, mail is never refused
+    put_old(group, FAR)
+    version = f"2.0.{group.releases + 1}"
+    wasm = backend(version, held_until_ns=None)
+    group.install(FAR, wasm)
+    wanted = release(group, backend=wasm)
+    group.went("done")
+    assert hashes(group) == wanted
+    assert group.snapshot(WEB) and not group.snapshot(FAR)
+
+
+@pytest.mark.parametrize(
+    "part, settings, why",
+    [
+        (WEB, (NEAR, None), "its webmail belongs to another backend"),
+        (WEB, (FAR, WEBSITE), "its webmail only sends browsers on"),
+        (DOMAIN, (NEAR, WEBSITE), "its domain canister belongs to another"),
+        (DOMAIN, (FAR, None), "its domain canister shows a webmail"),
+        (WEB, None, "its webmail says nothing of itself"),
+    ],
+)
+def test__a_part_that_is_not_the_deployments_stops_it(
+    group: Group, part: str, settings: Optional[Tuple[str, Optional[str]]], why: str
+) -> None:
+    put_old(group, FAR)
+    version = group.next_version()
+    known = webmail_module(version, says=None if settings else "nothing")
+    group.approve(backend(version), version, known)
+    group.withdraw()
+    path = group.folder / "other.args"
+    who, website = settings or (FAR, None)
+    path.write_bytes(webmail_settings(group.ids[who], website))
+    group.install(part, known, args=path)
+    before = hashes(group)
+    release(group)
+    group.went("failed")
+    assert why in group.note(), group.note()
+    assert hashes(group) == before and group.paused()
+    assert not group.snapshots(FAR)
+
+
+def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
+    group: Group,
+) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    group.fail(f"stop {group.ids[WEB]}", "vanish", grace=60)
+    release(group)
+
+    def there() -> bool:
+        return text(group.job(), "step") == "stop" and "webmail" in text(
+            group.job(), "part"
+        )
+
+    wait_until(there, "the webmail's stop", 240)
+    controllers = ("canister", "settings", "update", WEB)
+    group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
+    group.fail("", "", grace=5)
+    group.went("restored")
+    assert "no controller of its webmail" in group.events()
+    assert hashes(group) == old and group.ended_at(FAR)
+    group.settle("resume")
+    group.add(FAR)
+    assert not group.ended_at(FAR)
+
+
+def test__the_real_webmail_keeps_its_settings(group: Group) -> None:
+    put_old(group, FAR)
+    build = (ROOT / "build/webmail.wasm").read_bytes()
+    present = (ROOT / "version.txt").read_text().strip().encode()
+    first, second = "3.0.1", "3.0.2"
+
+    def as_version(version: str) -> bytes:
+        assert len(present) == len(version) and build.count(present + b"\0") >= 1
+        return build.replace(present + b"\0", version.encode() + b"\0")
+
+    group.approve(backend(first), first, as_version(first))
+    group.withdraw()
+    group.install(FAR, backend(first))
+    for part, shows, domain in (
+        (WEB, f"webmail = {look()}", "mail.example.com"),
+        (DOMAIN, f'website = "{WEBSITE}"', "example.com"),
+    ):
+        path = group.folder / f"{part}.did"
+        path.write_text(
+            f'(record {{ backend = principal "{group.ids[FAR]}"; network = "local"; '
+            f'domains = vec {{ "{domain}" }}; mail_domain = null; '
+            f"shows = variant {{ {shows} }} }})"
+        )
+        group.install(part, as_version(first), args=path, form="candid")
+    new, webmail = backend(second), as_version(second)
+    group.approve(new, second, webmail)
+    group.start(second, FAR)
+    group.went("done")
+    assert hashes(group) == {FAR: sha(new), WEB: sha(webmail), DOMAIN: sha(webmail)}
+    for part, kept in ((WEB, "mail.example.com"), (DOMAIN, WEBSITE)):
+        told = group.call(part, "info")
+        assert f'version = "{second}"' in told and kept in told

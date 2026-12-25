@@ -30,9 +30,7 @@ from .support import wait_until
 
 def passed(group: Group, canister: str) -> str:
     """The wasm that the manager says passed there"""
-    listed = group.ask("deployments").split("record {")
-    [told] = [each for each in listed if group.ids[canister] in each]
-    found = re.search(r'passed = opt "(\w+)"', told)
+    found = re.search(r'passed = opt "(\w+)"', group.listed(canister))
     return found.group(1) if found else ""
 
 
@@ -99,7 +97,7 @@ def test__nothing_passes_without_its_own_check(group: Group) -> None:
     assert group.ended_at(NEAR)
     group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     before = group.newest()
-    group.settle(f'add_deployment = principal "{group.ids[NEAR]}"')
+    group.settle(group.deployment(NEAR))
     group.settle("resume")
     group.began(before + 1)
     group.went("failed")

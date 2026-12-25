@@ -1,5 +1,5 @@
-// The manager of a group of mail deployments: it upgrades their backends to
-// the releases that its approvers approved. An approver is a principal in the
+// The manager of a group of mail deployments: it upgrades their backends and
+// webmails to the releases that its approvers approved. An approver is a principal in the
 // settings. What it holds is public, and names no deployment but by its
 // canister id.
 
@@ -25,14 +25,26 @@ type Settings = record {
 };
 
 type Action = variant {
-  add_deployment : principal; // its backend, which the manager controls
+  // The manager controls all of them, and each runs a release. The webmail's and
+  // the domain canister's settings name this backend. The backend's id is the
+  // deployment's name everywhere else.
+  add_deployment : record {
+    backend : principal;
+    webmail : principal; // webmail.wasm, no asset canister
+    domain : opt principal; // that answers on the bare domain, if it has one
+  };
   resume; // goes on with the upgrades after a pause
-  // The wasm that the caller uploaded: its lower-case hex SHA-256, which the
-  // manager computes itself, and the version it reports, X.Y.Z
-  release : record { version : text; sha256 : text; urgent : bool };
-  // Back to the snapshot of this upgrade: the mail that came in since is lost
+  // The two wasms that the caller uploaded: their lower-case hex SHA-256, which
+  // the manager computes itself, and the version that both report, X.Y.Z
+  release : record {
+    version : text;
+    backend_sha256 : text;
+    webmail_sha256 : text;
+    urgent : bool;
+  };
+  // Back to the snapshots of this upgrade, for all parts: the mail that came in since is lost
   restore : nat64;
-  // Its controllers from then on, instead of the manager and all others
+  // All its parts' controllers from then on, instead of the manager and all others
   hand_back : record { canister : principal; controllers : vec principal };
   settings : Settings; // in place of all of the present ones
 };
@@ -56,42 +68,55 @@ type Proposal = record {
 
 type Release = record {
   version : text;
-  sha256 : text;
-  size : nat64;
+  backend_sha256 : text;
+  backend_size : nat64;
+  webmail_sha256 : text;
+  webmail_size : nat64;
   proposal : nat64;
   approved_ns : opt nat64; // null while its proposal is open
 };
 
-type Deployment = record {
+type Part = record {
+  part : text; // backend, webmail or domain canister
   canister : principal;
+  // Its own freezing threshold, while it is lowered to 30 days: from an upgrade
+  // until the snapshot is deleted
+  lowered_from_seconds : opt nat64;
+};
+
+type Deployment = record {
+  canister : principal; // its backend
+  parts : vec Part;
   added_ns : nat64;
   group : nat64; // 1, 2 or 3
   // When the manager saw that its program is gone, as its cycles ran out, or
   // that it is no controller of it any more: it gets no release until it is
   // added again
   ended_ns : opt nat64;
-  // Its own freezing threshold, while it is lowered to 30 days: from an upgrade
-  // until the snapshot is deleted
-  lowered_from_seconds : opt nat64;
-  // The sha256 of the wasm that passed its check here, and that nothing was
-  // installed or restored over since: only this counts when a group is done
+  // The backend_sha256 of the release that passed its check here on all parts,
+  // and that nothing was installed or restored over since: only this counts
+  // when a group is done
   passed : opt text;
 };
 
-// One canister at a time, one step after the other: queued, look, reserve,
-// send, stop, snapshot, install, start, check, finish, watch. After a failure undo_stop,
-// undo_load and undo_start restore the snapshot, and reopen starts what is
-// there. A restore: look_back, then the undo steps.
+// One canister at a time, one step after the other: queued, look at each part,
+// reserve and send for each, then stop, snapshot, install, start and check for
+// the backend and after it for the others; finish, and watch for each. After a
+// failure undo_stop, undo_load and undo_start restore the snapshots, the last
+// part first, and reopen starts what is there. A restore: look_back, then the
+// undo steps.
 type Upgrade = record {
   id : nat64;
   kind : text; // upgrade, restore or hand_back
-  canister : principal;
+  canister : principal; // the deployment's backend
   version : text; // of the release
+  part : text; // the one in hand: backend, webmail or domain canister
   // A step, or how it ended: done, restored, cancelled, failed, or skipped: it
   // has too few cycles, and is looked at again the next day
   step : text;
   note : text; // what went wrong
-  snapshot : text; // its id in hex, from before the upgrade; empty without one
+  // Of its parts, from before the upgrade, each by its id in hex
+  snapshots : vec record { canister : principal; snapshot : text };
   // It could not be reached or started for 30 minutes: the others go on
   // without it, and the manager still tries
   aside : bool;
@@ -133,12 +158,12 @@ type BackupPiece = record { mark : text; size : nat64; data : blob };
 service : (Settings) -> {
     // For approvers only
 
-    // Begins the caller's upload of a wasm of so many bytes, at most 20 MiB,
-    // in place of one they began before
-    "upload_start" : (nat64) -> ();
+    // Begins the caller's upload of the backend or the webmail, a wasm of so
+    // many bytes, at most 20 MiB, in place of one they began before
+    "upload_start" : (text, nat64) -> ();
     // The next piece, by its number from 0: 1 MiB, the last one the rest.
     // Replies how many pieces are still to come.
-    "upload_chunk" : (nat64, blob) -> (nat64);
+    "upload_chunk" : (text, nat64, blob) -> (nat64);
     // Replies the proposal's id. It counts for no approval, not even the
     // caller's own. An approver has at most 5 proposals open.
     "propose" : (Action) -> (nat64);

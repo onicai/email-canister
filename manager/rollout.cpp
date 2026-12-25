@@ -81,6 +81,7 @@ Job upgrade_of(const rollout::Release &release, const std::string &canister) {
   job.canister = canister;
   job.version = release.version;
   job.sha256 = release.sha256;
+  job.webmail_sha256 = release.webmail_sha256;
   job.proposal = release.proposal;
   return job;
 }
@@ -114,8 +115,9 @@ void begin(int64_t proposal) {
 }
 
 std::optional<Release> present() {
-  Query row("SELECT proposal, version, sha256, reached, since_ns FROM releases "
-            "WHERE approved_ns != 0 AND reached != 0");
+  Query row(
+      "SELECT proposal, version, sha256, reached, since_ns, "
+      "webmail_sha256 FROM releases WHERE approved_ns != 0 AND reached != 0");
   if (!row.next()) return std::nullopt;
   Release release;
   release.proposal = row.integer(0);
@@ -123,6 +125,7 @@ std::optional<Release> present() {
   release.sha256 = row.text(2);
   release.group = row.integer(3);
   release.since_ns = row.integer(4);
+  release.webmail_sha256 = row.text(5);
   return release;
 }
 

@@ -12,6 +12,13 @@
 //   undo_stop, undo_load, undo_start
 //                     back to the snapshot, only while no mail can have come in
 //   finish, watch     mail comes in: from here on, only people can undo it
+//
+// A deployment has more than one part (jobs.h). look asks all of them, then
+// reserve and send make all of them ready. stop to check changes one part after
+// the other, the backend first: it refuses mail until all are well. When one
+// fails, it goes back, then those before it, the backend last. The webmail parts
+// hold no mail, so they can go back at any time. When it is too late for the
+// backend, it stays new, and this is the one case where the parts can differ.
 
 #include "steps.h"
 
@@ -63,6 +70,7 @@ const int64_t k_max_tries = 5;
 // for more.
 const int64_t k_max_undo_tries = 120;
 const int64_t k_lost_undo = 30;
+const char *const k_withdrawn = "the release was withdrawn";
 const size_t k_max_snapshots = 10; // the IC's, for one canister
 const uint64_t k_health_seconds = 60;
 const __uint128_t k_trillion = 1'000'000'000'000;
@@ -215,11 +223,11 @@ IC_InstallMode upgrade_mode() {
 }
 
 // Of the release's pieces, as the deployment's store names them
-std::vector<IC_Blob> piece_hashes(int64_t release) {
+std::vector<IC_Blob> piece_hashes(int64_t release, int64_t part) {
   std::vector<IC_Blob> hashes;
-  Query piece("SELECT data FROM release_pieces WHERE proposal = ? "
-              "ORDER BY number",
-              release);
+  Query piece("SELECT data FROM release_pieces WHERE proposal = ? AND "
+              "program = ? ORDER BY number",
+              release, jobs::program_of(part));
   while (piece.next()) {
     const std::vector<uint8_t> data = piece.blob(0);
     const auto hash = sha256(data.data(), data.size());
@@ -230,7 +238,9 @@ std::vector<IC_Blob> piece_hashes(int64_t release) {
 
 // The post_upgrade argument: the deployment refuses mail for a while, and from
 // then on leaves its releases to the manager
-IC_Blob hold_argument() {
+IC_Blob hold_argument(int64_t part) {
+  // The webmail refuses nothing, and reads no argument
+  if (part != jobs::k_backend) return {'D', 'I', 'D', 'L', 0, 0};
   CandidTypeRecord hold;
   hold.append("hold_seconds", CandidTypeNat64{rules::present().hold_seconds});
   hold.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
@@ -274,8 +284,9 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
   if (status.status != IC_API::CanisterStatus::Running)
     return {"failed", "it is not running"};
   const std::string present = runs(status);
-  if (present == job.sha256) return {"check", ""};
-  Query known("SELECT version FROM known WHERE sha256 = ?", present);
+  if (present == job.wanted()) return {"check", ""};
+  Query known("SELECT version FROM known WHERE sha256 = ? AND program = ?",
+              present, jobs::program_of(job.part));
   if (!known.next())
     return {"failed", "it runs a wasm that is no approved release: " + present};
   if (uploads::order_of(known.text(0)) > uploads::order_of(job.version))
@@ -306,12 +317,18 @@ void skip(Job &job, const std::string &why) {
   jobs::again(job, soon(86'400));
 }
 
+// "it", or which of the other parts, at the start of a note
+std::string subject(const Job &job) {
+  if (job.part == jobs::k_backend) return "it";
+  return "its " + std::string(jobs::name_of_part(job.part));
+}
+
 // Puts on record what went wrong. While a failure is being undone, that failure
 // is what people need to read, so it stays and the log gets the rest.
 void blame(Job &job, const std::string &why) {
   const bool undoing = job.step.starts_with("undo_") || job.step == "reopen";
   if (undoing && !job.note.empty())
-    database::log("", job.canister + ": " + plain(why));
+    database::log("", job.on + ": " + plain(why));
   else job.note = plain(why);
 }
 
@@ -335,7 +352,7 @@ void retry(Job &job, const IC_CallError &error) {
 // Why the version that runs is not touched any further, or empty: what
 // happened since the look, asked right before a command goes out
 std::string barred(const Job &job, const IC_CanisterStatus &status) {
-  if (!approved(job)) return "the release was withdrawn";
+  if (!approved(job)) return k_withdrawn;
   if (runs(status) != job.old_sha256)
     return "somebody else installed another wasm";
   if (job.step != "stop" && status.status != IC_API::CanisterStatus::Stopped)
@@ -397,6 +414,12 @@ IC_Task<IC_CallResult<IC_CallReply>> health_call(std::string canister) {
       .change_timeout(k_health_seconds);
 }
 
+IC_Task<IC_CallResult<IC_CallReply>> info_call(std::string canister) {
+  co_return co_await IC_Call::bounded_wait(CandidTypePrincipal{canister},
+                                           "info")
+      .change_timeout(k_health_seconds);
+}
+
 // Asks the deployment how it is. Nothing when it gives no answer; an answer
 // that is no health record traps, and the next run tries again.
 IC_Task<std::optional<Health>> ask_health(Job &job, uint64_t run) {
@@ -438,6 +461,61 @@ std::string wrong(const Job &job, const Health &health) {
   return "";
 }
 
+// What the webmail, or the canister of a bare domain, says of itself
+struct Info {
+  std::string version;
+  std::string backend;
+  std::optional<std::string> website; // only a bare domain's has one
+};
+
+// As ask_health. `none` replies whether it has no such method, or refuses.
+IC_Task<std::optional<Info>> ask_info(Job &job, uint64_t run, bool &none) {
+  ++job.tries;
+  jobs::save(job);
+  g_run_until = now() + std::min<int64_t>(g_run_ns, 90 * k_second_ns);
+  IC_CallResult<IC_CallReply> reply = co_await made("info", info_call(job.on));
+  if (gone(run)) co_return std::nullopt;
+  if (!reply) {
+    none = refused(reply.error());
+    if (job.step == "check" && !none) --job.tries;
+    job.note = plain(job.step + ": " + reply.error().to_string());
+    jobs::save(job);
+    co_return std::nullopt;
+  }
+  Info info;
+  std::string network;
+  std::vector<std::string> domains;
+  std::optional<std::string> mail_domain;
+  CandidTypeRecord r;
+  r.append("version", CandidTypeText{&info.version});
+  r.append("backend", CandidTypePrincipal{&info.backend});
+  r.append("network", CandidTypeText{&network});
+  r.append("domains", CandidTypeVecText{&domains});
+  r.append("mail_domain", CandidTypeOptText{&mail_domain});
+  r.append("website", CandidTypeOptText{&info.website});
+  reply->decode(r);
+  go_on();
+  co_return info;
+}
+
+// Whether it belongs to this deployment, as this part. Its settings never
+// change this, so a release cannot either.
+std::string misplaced(const Job &job, const Info &info) {
+  if (info.backend != job.canister)
+    return plain(subject(job) + " belongs to another backend: " + info.backend);
+  if (job.part == jobs::k_webmail && info.website)
+    return subject(job) + " only sends browsers on to a website";
+  if (job.part == jobs::k_domain && !info.website)
+    return subject(job) + " shows a webmail, not a website's address";
+  return "";
+}
+
+std::string wrong(const Job &job, const Info &info) {
+  if (info.version != job.version)
+    return plain(subject(job) + " says that it is version " + info.version);
+  return misplaced(job, info);
+}
+
 std::string still_wait(const Health &health) {
   return "mailboxes that still wait for their conversion: " +
          std::to_string(health.waiting);
@@ -445,34 +523,67 @@ std::string still_wait(const Health &health) {
 
 // The steps of a job. Each replies whether to go on at once.
 
+// After the look at a part: the next one, or the first that is to be changed
+bool looked(Job &job) {
+  jobs::save(job); // whether it is to be changed
+  const int64_t next = jobs::part_after(job, job.part, jobs::Among::All);
+  if (next >= 0) {
+    jobs::turn_to(job, next, "look");
+    return true;
+  }
+  const int64_t first = jobs::part_after(job, -1, jobs::Among::Changed);
+  if (first >= 0) jobs::turn_to(job, first, "reserve");
+  else jobs::turn_to(job, jobs::k_backend, "watch");
+  return true;
+}
+
 IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
   if (runs(status).empty()) {
-    skip(job, "it has no program: the IC removes it once the cycles are gone");
-    rollout::leave(job.canister, "it has no program");
+    const std::string why = subject(job) + " has no program";
+    skip(job, why + ": the IC removes it once the cycles are gone");
+    rollout::leave(job.canister, why);
     co_return true;
   }
   // Whoever installed it, and when: it only counts once it says that it is well
-  if (const Unfit found = unfit(job, status); found.how == "check") {
-    jobs::go(job, "watch");
-    co_return true;
-  } else if (!found.how.empty()) {
+  const Unfit found = unfit(job, status);
+  if (!found.how.empty() && found.how != "check") {
     job.note = found.why;
+    if (job.part != jobs::k_backend) job.note = subject(job) + ": " + job.note;
     jobs::end(job, found.how);
     co_return true;
   }
-  const CandidTypePrincipal canister{job.canister};
+  if (job.part != jobs::k_backend) {
+    bool none = false;
+    const std::optional<Info> info = co_await ask_info(job, run, none);
+    if (gone(run)) co_return false;
+    if (!info && !none && job.tries < k_max_tries) {
+      jobs::again(job, soon(30));
+      co_return false;
+    }
+    job.note = info ? misplaced(job, *info)
+                    : plain(subject(job) +
+                            " says nothing of itself, as an "
+                            "asset canister: " +
+                            job.note);
+    if (!job.note.empty()) {
+      jobs::end(job, "failed");
+      co_return false;
+    }
+  }
+  if (found.how == "check") co_return looked(job);
+  const CandidTypePrincipal canister{job.on};
   auto snapshots =
       co_await made(job.step, IC_Management::list_canister_snapshots(canister));
   if (gone(run)) co_return false;
   // Without those that the next step deletes
-  const std::vector<jobs::Snapshot> old = jobs::kept_snapshots(job.canister);
+  const std::vector<jobs::Snapshot> old = jobs::kept_snapshots(job.on);
   if (snapshots && snapshots->size() >=
                        k_max_snapshots +
                            std::count_if(old.begin(), old.end(),
                                          [&snapshots](const jobs::Snapshot &s) {
                                            return has(*snapshots, s.id);
                                          })) {
-    job.note = "it has no room for a snapshot: delete one";
+    job.note = subject(job) + " has no room for a snapshot: delete one";
     jobs::end(job, "failed");
     co_return false;
   }
@@ -481,8 +592,7 @@ IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return false;
   }
   job.old_sha256 = runs(status);
-  jobs::go(job, "reserve");
-  co_return true;
+  co_return looked(job);
 }
 
 // Deletes a snapshot whose time is over, and replies whether it is gone
@@ -493,7 +603,7 @@ IC_Task<bool> delete_snapshot(jobs::Snapshot old, uint64_t run) {
       IC_Management::delete_canister_snapshot(canister, from_hex(old.id)));
   if (gone(run)) co_return false;
   if (deleted) {
-    jobs::snapshot_deleted(old.job);
+    jobs::snapshot_deleted(old);
     co_return true;
   }
   // Another controller may have deleted it
@@ -501,8 +611,8 @@ IC_Task<bool> delete_snapshot(jobs::Snapshot old, uint64_t run) {
       co_await made("delete", IC_Management::list_canister_snapshots(canister));
   if (gone(run)) co_return false;
   const bool there = !snapshots || has(*snapshots, old.id);
-  if (there) jobs::keep_snapshot(old.job, 86'400);
-  else jobs::snapshot_deleted(old.job);
+  if (there) jobs::keep_snapshot(old.job, old.part, 86'400);
+  else jobs::snapshot_deleted(old);
   co_return !there;
 }
 
@@ -517,8 +627,7 @@ IC_Task<IC_CallResult<void>> set_threshold(std::string canister,
 // Makes room for the snapshot: deletes the one of the release before, lowers
 // the reserve, and clears the store that the wasm goes to
 IC_Task<bool> reserve(Job job, IC_CanisterStatus status, uint64_t run) {
-  if (const std::vector<jobs::Snapshot> kept =
-          jobs::kept_snapshots(job.canister);
+  if (const std::vector<jobs::Snapshot> kept = jobs::kept_snapshots(job.on);
       !kept.empty()) {
     const jobs::Snapshot &old = kept.front();
     // Counted before the call, as a trap undoes what follows it
@@ -537,17 +646,17 @@ IC_Task<bool> reserve(Job job, IC_CanisterStatus status, uint64_t run) {
   }
   // Only now, as that snapshot cost it cycles as well
   if (!enough_cycles(status)) {
-    skip(job, "it has too few cycles");
+    skip(job, subject(job) + " has too few cycles");
     co_return true;
   }
   const __uint128_t present = status.settings.freezing_threshold;
   if (present > k_low_reserve) {
     // Written down first: whatever becomes of the answer, it is put back
-    jobs::set_reserve(job.canister,
+    jobs::set_reserve(job.on,
                       static_cast<int64_t>(std::min<__uint128_t>(
                           present, std::numeric_limits<int64_t>::max())));
     auto lowered =
-        co_await made(job.step, set_threshold(job.canister, k_low_reserve));
+        co_await made(job.step, set_threshold(job.on, k_low_reserve));
     if (gone(run)) co_return false;
     if (lowered) co_return true; // the next look at the facts goes on
     retry(job, lowered.error());
@@ -555,8 +664,7 @@ IC_Task<bool> reserve(Job job, IC_CanisterStatus status, uint64_t run) {
   }
   // The store holds 100 pieces, of whatever was sent before
   auto cleared = co_await made(
-      job.step,
-      IC_Management::clear_chunk_store(CandidTypePrincipal{job.canister}));
+      job.step, IC_Management::clear_chunk_store(CandidTypePrincipal{job.on}));
   if (gone(run)) co_return false;
   if (!cleared) {
     retry(job, cleared.error());
@@ -571,16 +679,21 @@ IC_Task<bool> send(Job job, uint64_t run) {
   IC_Blob piece;
   {
     Query row("SELECT data FROM release_pieces WHERE proposal = ? AND "
-              "number = ?",
-              job.proposal, job.sent);
+              "program = ? AND number = ?",
+              job.proposal, jobs::program_of(job.part), job.sent);
     if (!row.next()) { // all of them are there
-      jobs::go(job, "stop");
+      const int64_t next =
+          jobs::part_after(job, job.part, jobs::Among::Changed);
+      if (next >= 0) jobs::turn_to(job, next, "reserve");
+      else
+        jobs::turn_to(job, jobs::part_after(job, -1, jobs::Among::Changed),
+                      "stop");
       co_return true;
     }
     piece = row.blob(0);
   }
   auto sent = co_await made(
-      job.step, IC_Management::upload_chunk(CandidTypePrincipal{job.canister},
+      job.step, IC_Management::upload_chunk(CandidTypePrincipal{job.on},
                                             std::move(piece)));
   if (gone(run)) co_return false;
   if (sent) {
@@ -605,13 +718,14 @@ IC_Task<bool> stop(Job job, IC_CanisterStatus status, uint64_t run) {
   // Until when the backend refused mail for certain: from then on, a restore
   // could lose some. A restore that people approved accepts that.
   const bool too_late = undo && job.kind == jobs::k_upgrade &&
+                        job.part == jobs::k_backend &&
                         now() >= job.held_until_ns - k_margin_ns;
   if (too_late) {
     job.note = plain("too late to restore by itself: " + job.note);
     jobs::go(job, "reopen");
     co_return true;
   }
-  if (undo && job.kind == jobs::k_upgrade && runs(status) != job.sha256) {
+  if (undo && job.kind == jobs::k_upgrade && runs(status) != job.wanted()) {
     job.note = plain("somebody else installed another wasm: " + job.note);
     jobs::go(job, "reopen");
     co_return true;
@@ -630,8 +744,8 @@ IC_Task<bool> stop(Job job, IC_CanisterStatus status, uint64_t run) {
     }
   }
   asking(job, status);
-  auto result = co_await made(job.step, IC_Management::stop_canister(
-                                            CandidTypePrincipal{job.canister}));
+  auto result = co_await made(
+      job.step, IC_Management::stop_canister(CandidTypePrincipal{job.on}));
   if (gone(run)) co_return false;
   answered(job, error_of(result));
   if (undo && !result) {
@@ -648,7 +762,7 @@ IC_Task<bool> snapshot(Job job, IC_CanisterStatus status, uint64_t run) {
       co_return true;
     }
   }
-  const CandidTypePrincipal canister{job.canister};
+  const CandidTypePrincipal canister{job.on};
   auto snapshots =
       co_await made("list", IC_Management::list_canister_snapshots(canister));
   if (gone(run)) co_return false;
@@ -689,7 +803,7 @@ IC_Task<bool> snapshot(Job job, IC_CanisterStatus status, uint64_t run) {
 }
 
 IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
-  if (runs(status) == job.sha256) {
+  if (runs(status) == job.wanted()) {
     jobs::go(job, "start");
     co_return true;
   }
@@ -698,13 +812,13 @@ IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::go(job, "reopen");
     co_return true;
   }
-  const std::vector<IC_Blob> pieces = piece_hashes(job.proposal);
+  const std::vector<IC_Blob> pieces = piece_hashes(job.proposal, job.part);
   rollout::changes(job.canister);
   asking(job, status);
   auto installed = co_await made(
       job.step, IC_Management::install_chunked_code(
-                    CandidTypePrincipal{job.canister}, upgrade_mode(), pieces,
-                    from_hex(job.sha256), hold_argument()));
+                    CandidTypePrincipal{job.on}, upgrade_mode(), pieces,
+                    from_hex(job.wanted()), hold_argument(job.part)));
   if (gone(run)) co_return false;
   answered(job, error_of(installed));
   co_return true;
@@ -729,6 +843,29 @@ int64_t patience(const Job &job, int64_t seconds) {
   return soon(job.aside != 0 ? 600 : seconds);
 }
 
+// A part runs again after a failure or for a restore, with this wasm: the one
+// before it goes back too, or the job ends
+void settled(Job &job, const std::string &present) {
+  const bool upgrade = job.kind == jobs::k_upgrade;
+  const bool undone = job.step == "undo_start";
+  const bool old = present == job.old_sha256;
+  // It runs what it ran before, so there is nothing to go back from
+  if (upgrade && old && !job.snapshot.empty())
+    jobs::keep_snapshot(job.id, job.part,
+                        static_cast<int64_t>(rules::present().keep_seconds));
+  // When this one could not go back, the others stay as well
+  const int64_t before = jobs::part_before(job, job.part, jobs::Among::Kept);
+  if (before >= 0 && (undone || (upgrade && old))) {
+    jobs::turn_to(job, before, "undo_stop");
+    return;
+  }
+  // A release that people withdrew halfway is no failure
+  const bool withdrawn =
+      upgrade && !approved(job) &&
+      (undone ? job.note == k_withdrawn : present != job.wanted());
+  jobs::end(job, withdrawn ? "cancelled" : undone ? "restored" : "failed");
+}
+
 // Starts the canister: the new version, the restored one, or the one that a
 // failure stopped. A deployment that is down is the worst outcome, so this
 // one never gives up.
@@ -737,17 +874,8 @@ IC_Task<bool> start_it(Job job, IC_CanisterStatus status, uint64_t run) {
     // An error on the way to what people asked for is over; the log has it
     if (job.kind == jobs::k_restore && job.step == "undo_start")
       job.note.clear();
-    // A release that people withdrew halfway is no failure
-    const bool withdrawn = job.kind == jobs::k_upgrade && !approved(job) &&
-                           runs(status) != job.sha256;
-    // Nothing was installed, so there is nothing to go back from
-    if (job.kind == jobs::k_upgrade && job.step == "reopen" &&
-        !job.snapshot.empty() && runs(status) == job.old_sha256)
-      jobs::keep_snapshot(job.id,
-                          static_cast<int64_t>(rules::present().keep_seconds));
     if (job.step == "start") jobs::go(job, "check");
-    else if (job.step == "undo_start") jobs::end(job, "restored");
-    else jobs::end(job, withdrawn ? "cancelled" : "failed");
+    else settled(job, runs(status));
     co_return true;
   }
   // To start it twice does no harm, so this waits less for a lost answer
@@ -759,18 +887,56 @@ IC_Task<bool> start_it(Job job, IC_CanisterStatus status, uint64_t run) {
     ++job.tries;
   }
   if (job.tries == k_max_tries && job.aside == 0)
-    rules::halt(job.canister + " does not start, still trying: " + job.note);
+    rules::halt(job.on + " does not start, still trying: " + job.note);
   if (job.tries != 0) set_aside(job);
   const bool again = job.tries != 0;
   asking(job, status);
-  auto result = co_await made(job.step, IC_Management::start_canister(
-                                            CandidTypePrincipal{job.canister}));
+  auto result = co_await made(
+      job.step, IC_Management::start_canister(CandidTypePrincipal{job.on}));
   if (gone(run)) co_return false;
   answered(job, error_of(result));
   if (!result && again) {
     jobs::again(job, patience(job, 60));
     co_return false;
   }
+  co_return true;
+}
+
+// After the check of a part: the next one, or mail comes in
+void checked(Job &job) {
+  const int64_t next = jobs::part_after(job, job.part, jobs::Among::Changed);
+  if (next >= 0) {
+    jobs::turn_to(job, next, "stop");
+    return;
+  }
+  // A backend that had the release already refuses no mail
+  const bool held =
+      jobs::part_after(job, -1, jobs::Among::Changed) == jobs::k_backend;
+  jobs::turn_to(job, jobs::k_backend, held ? "finish" : "watch");
+}
+
+IC_Task<bool> check_webmail(Job job, uint64_t run) {
+  if (job.asked_ns == 0) job.asked_ns = now(); // since when it asks
+  // The IC can be slow, and it holds no mail: so it has as long as a hold
+  const bool enough =
+      job.tries >= k_max_tries ||
+      now() - job.asked_ns >=
+          static_cast<int64_t>(rules::present().hold_seconds) * k_second_ns;
+  if (enough) {
+    job.note = plain(subject(job) + " gives no answer: " + job.note);
+    jobs::go(job, "undo_stop");
+    co_return true;
+  }
+  bool none = false;
+  const std::optional<Info> info = co_await ask_info(job, run, none);
+  if (gone(run)) co_return false;
+  if (!info) {
+    jobs::again(job, soon(10));
+    co_return false;
+  }
+  job.note = wrong(job, *info);
+  if (job.note.empty()) checked(job);
+  else jobs::go(job, "undo_stop");
   co_return true;
 }
 
@@ -835,7 +1001,7 @@ IC_Task<bool> check(Job job, uint64_t run) {
     jobs::go(job, "undo_stop");
     co_return true;
   }
-  jobs::go(job, "finish");
+  checked(job);
   co_return true;
 }
 
@@ -857,7 +1023,7 @@ IC_Task<bool> load(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::again(job, 20);
     co_return false;
   }
-  if (job.kind == jobs::k_upgrade && runs(status) != job.sha256 &&
+  if (job.kind == jobs::k_upgrade && runs(status) != job.wanted() &&
       runs(status) != job.old_sha256) {
     job.note = plain("somebody else installed another wasm: " + job.note);
     jobs::go(job, "reopen");
@@ -876,7 +1042,7 @@ IC_Task<bool> load(Job job, IC_CanisterStatus status, uint64_t run) {
   }
   auto loaded = co_await made(
       job.step, IC_Management::load_canister_snapshot(
-                    CandidTypePrincipal{job.canister}, from_hex(job.snapshot)));
+                    CandidTypePrincipal{job.on}, from_hex(job.snapshot)));
   if (gone(run)) co_return false;
   answered(job, error_of(loaded));
   if (loaded) {
@@ -889,8 +1055,8 @@ IC_Task<bool> load(Job job, IC_CanisterStatus status, uint64_t run) {
 
 IC_Task<bool> finish(Job job, uint64_t run) {
   go_on();
-  auto finished = co_await IC_Call::bounded_wait(
-      CandidTypePrincipal{job.canister}, "upgrade_finish");
+  auto finished = co_await IC_Call::bounded_wait(CandidTypePrincipal{job.on},
+                                                 "upgrade_finish");
   if (gone(run)) co_return false;
   if (!finished && ++job.tries < k_max_tries) {
     job.note = plain(job.step + ": " + finished.error().to_string());
@@ -908,7 +1074,18 @@ IC_Task<bool> finish(Job job, uint64_t run) {
 
 IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
   bool silent = false;
-  if (job.tries < k_max_tries) {
+  if (job.tries < k_max_tries && job.part != jobs::k_backend) {
+    bool none = false;
+    const std::optional<Info> info = co_await ask_info(job, run, none);
+    if (gone(run)) co_return false;
+    if (!info) {
+      jobs::again(job, soon(20));
+      co_return false;
+    }
+    job.note = wrong(job, *info);
+    job.tries = 0;
+    jobs::save(job);
+  } else if (job.tries < k_max_tries) {
     std::optional<Health> health = co_await ask_health(job, run);
     if (gone(run)) co_return false;
     if (!health) {
@@ -931,30 +1108,34 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
     job.tries = 0;
     jobs::save(job);
   } else {
-    job.note = plain("it gives no answer: " + job.note);
+    job.note = plain(subject(job) + " gives no answer: " + job.note);
     silent = true;
   }
-  if (job.note.empty() && runs(status) != job.sha256)
-    job.note = "it runs another wasm by now";
+  if (job.note.empty() && runs(status) != job.wanted())
+    job.note = subject(job) + " runs another wasm by now";
   // The store costs the deployment cycles; what is left in it does no harm
   auto cleared = co_await made(
-      job.step,
-      IC_Management::clear_chunk_store(CandidTypePrincipal{job.canister}));
+      job.step, IC_Management::clear_chunk_store(CandidTypePrincipal{job.on}));
   if (gone(run)) co_return false;
   (void)cleared;
   const bool well = job.note.empty();
+  if (const int64_t next = jobs::part_after(job, job.part, jobs::Among::All);
+      well && next >= 0) {
+    jobs::turn_to(job, next, "watch");
+    co_return true;
+  }
   if (well) rollout::passes(job);
   // One that ran the release before the manager came, and that is too old for
   // the check, says nothing about the others: it does not pass, nor pause them
-  const bool untouched = job.old_sha256.empty();
+  const bool untouched = jobs::part_after(job, -1, jobs::Among::Changed) < 0;
   jobs::end(job, well ? "done" : silent && untouched ? "cancelled" : "failed");
   co_return true;
 }
 
 IC_Task<bool> look_back(Job job, uint64_t run) {
-  auto snapshots =
-      co_await made(job.step, IC_Management::list_canister_snapshots(
-                                  CandidTypePrincipal{job.canister}));
+  auto snapshots = co_await made(
+      job.step,
+      IC_Management::list_canister_snapshots(CandidTypePrincipal{job.on}));
   if (gone(run)) co_return false;
   if (!snapshots) {
     retry(job, snapshots.error());
@@ -965,11 +1146,26 @@ IC_Task<bool> look_back(Job job, uint64_t run) {
     jobs::end(job, "failed");
     co_return false;
   }
+  job.note.clear();
+  // Each of them, before the first one is stopped
+  if (const int64_t before = jobs::part_before(job, job.part, jobs::Among::All);
+      before >= 0) {
+    jobs::turn_to(job, before, "look_back");
+    co_return true;
+  }
   // An upgrade can be undone before its last look
   jobs::end_watch(job.canister);
-  job.note.clear();
-  jobs::go(job, "undo_stop");
+  jobs::turn_to(job,
+                jobs::part_before(job, jobs::k_domain + 1, jobs::Among::All),
+                "undo_stop");
   co_return true;
+}
+
+// A part has its other controllers: the one before it is next
+void given(Job &job) {
+  const int64_t before = jobs::part_before(job, job.part, jobs::Among::All);
+  if (before >= 0) jobs::turn_to(job, before, "hand_back");
+  else jobs::handed_back(job);
 }
 
 IC_Task<bool> hand_back(Job job, IC_CanisterStatus status, uint64_t run) {
@@ -994,25 +1190,24 @@ IC_Task<bool> hand_back(Job job, IC_CanisterStatus status, uint64_t run) {
   // As it was before the manager lowered it, unless somebody else set another
   // one. With its snapshots, it may not have the cycles for that: it would
   // freeze.
-  if (const auto reserve =
-          static_cast<__uint128_t>(jobs::reserve_of(job.canister));
+  if (const auto reserve = static_cast<__uint128_t>(jobs::reserve_of(job.on));
       reserve != 0 && status.settings.freezing_threshold == k_low_reserve) {
     if (status.cycles >
         status.idle_cycles_burned_per_day * reserve / 86'400 + k_trillion)
       settings.freezing_threshold = reserve;
     else
-      database::log("", job.canister + " keeps a reserve of 30 days, as it has "
-                                       "too few cycles for its own");
+      database::log("", job.on + " keeps a reserve of 30 days, as it has "
+                                 "too few cycles for its own");
   }
   job.asked_ns = now();
   jobs::save(job);
   auto updated = co_await made(
-      job.step, IC_Management::update_settings(
-                    CandidTypePrincipal{job.canister}, std::move(settings)));
+      job.step, IC_Management::update_settings(CandidTypePrincipal{job.on},
+                                               std::move(settings)));
   if (gone(run)) co_return false;
   answered(job, error_of(updated));
   if (updated) {
-    jobs::handed_back(job);
+    given(job);
     co_return true;
   }
   jobs::again(job, 10);
@@ -1058,12 +1253,12 @@ IC_Task<bool> step(uint64_t run) {
   if (!found || jobs::waits(*found)) co_return co_await tidy(run);
   Job job = *found;
   if (job.id == 0) {
-    job.id = jobs::add(job);
+    job = jobs::add(job);
     rollout::begins(job.canister);
   }
   if (job.next_ns > now()) co_return false;
 #ifdef MANAGER_TEST_HOOKS
-  g_in_hand = job.canister;
+  g_in_hand = job.on;
 #endif
   if (job.step == "queued") {
     jobs::go(job, job.kind == jobs::k_upgrade   ? "look"
@@ -1071,17 +1266,19 @@ IC_Task<bool> step(uint64_t run) {
                                                 : "hand_back");
   }
 
-  auto status = co_await made("status", IC_Management::canister_status(
-                                            CandidTypePrincipal{job.canister}));
+  auto status = co_await made(
+      "status", IC_Management::canister_status(CandidTypePrincipal{job.on}));
   if (gone(run)) co_return false;
   // With a public status, that alone does not say who controls it
   const bool dismissed =
       status ? !contains_text(status->settings.controllers, g_self)
              : not_ours(status.error());
   if (!status || dismissed) {
-    // A hand-back whose answer was lost took effect
-    if (job.step == "hand_back" && job.asked_ns > 1 && dismissed) {
-      jobs::handed_back(job);
+    // A hand-back whose answer was lost took effect. A webmail that is not the manager's any more cannot keep the
+    // backend from being handed back.
+    if (job.step == "hand_back" && dismissed &&
+        (job.asked_ns > 1 || job.part != jobs::k_backend)) {
+      given(job);
       co_return true;
     }
     const std::string why =
@@ -1093,15 +1290,21 @@ IC_Task<bool> step(uint64_t run) {
     if (++job.unseen >= k_max_tries && (untouched || dismissed)) {
       if (!job.note.starts_with("its status: "))
         job.note = plain(why + "; " + job.note);
-      jobs::end(job, "failed");
       if (dismissed)
-        rollout::leave(job.canister, "the manager is no controller of it");
+        rollout::leave(job.canister,
+                       "the manager is no controller of " + subject(job));
+      // While it was being changed, the parts before it still go back
+      const int64_t before =
+          jobs::part_before(job, job.part, jobs::Among::Kept);
+      job.unseen = 0;
+      if (job.kind == jobs::k_upgrade && !untouched && before >= 0)
+        jobs::turn_to(job, before, "undo_stop");
+      else jobs::end(job, "failed");
       co_return true;
     }
     // It may be down, so the manager goes on trying
     if (job.unseen == k_max_tries && job.aside == 0)
-      rules::halt(job.canister +
-                  " cannot be reached, still trying: " + plain(why));
+      rules::halt(job.on + " cannot be reached, still trying: " + plain(why));
     if (job.unseen >= k_max_tries) set_aside(job);
     else if (job.trouble_ns == 0) job.trouble_ns = now();
     jobs::again(job, patience(job, 30));
@@ -1117,7 +1320,7 @@ IC_Task<bool> step(uint64_t run) {
   }
   // After the status, as a release can be withdrawn while that is under way
   if (before_stop(job) && !approved(job)) {
-    job.note = "the release was withdrawn";
+    job.note = k_withdrawn;
     jobs::end(job, "cancelled");
     co_return true;
   }
@@ -1128,6 +1331,8 @@ IC_Task<bool> step(uint64_t run) {
     co_return co_await stop(job, *status, run);
   if (job.step == "snapshot") co_return co_await snapshot(job, *status, run);
   if (job.step == "install") co_return co_await install(job, *status, run);
+  if (job.step == "check" && job.part != jobs::k_backend)
+    co_return co_await check_webmail(job, run);
   if (job.step == "check") co_return co_await check(job, run);
   if (job.step == "finish") co_return co_await finish(job, run);
   if (job.step == "watch") co_return co_await watch(job, *status, run);
