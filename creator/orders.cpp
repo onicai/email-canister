@@ -83,9 +83,9 @@ void begin(const std::string &self, const std::string &manager,
   run("INSERT INTO settings VALUES(1, ?, 0)", manager);
   store(self, settings);
   // The manager keeps the numbers of this canister's orders: after a reinstall
-  // none may come again. The seconds since 1970 are ahead of an order a second.
+  // none may come again. The milliseconds since 1970 are ahead of an order each millisecond.
   run("INSERT INTO sqlite_sequence(name, seq) VALUES('orders', ?)",
-      now() / k_second_ns);
+      now() / (k_second_ns / 1000));
   log("", "installed, for the manager " + manager);
 }
 

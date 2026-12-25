@@ -137,6 +137,12 @@ def nothing_fails(group: Group, creator: str) -> Iterator[None]:
     yield
 
 
+@pytest.fixture(scope="module")
+def funded(group: Group, creator: str) -> None:
+    group.run("canister", "top-up", "--amount", "500t", CREATOR)
+
+
+# Before all that are funded
 def test__a_creator_without_cycles_waits_for_more(group: Group, creator: str) -> None:
     argument = wanted(new_code())
     called(group, CREATOR, "order", argument, USER_A)
@@ -146,11 +152,12 @@ def test__a_creator_without_cycles_waits_for_more(group: Group, creator: str) ->
     # Whoever ordered does not read why
     mine = called(group, CREATOR, "my_orders", who=USER_A)
     assert part(order, "backend") in mine and "note = null" in mine
-    group.run("canister", "top-up", "--amount", "500t", CREATOR)
+    group.run("canister", "top-up", "--amount", "10t", CREATOR)
     assert order_ended(group) == "done"
     assert made(group) == 2
 
 
+@pytest.mark.usefixtures("funded")
 def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     code, before = new_code(), made(group)
     argument = wanted(code, website=WEBSITE)
@@ -199,6 +206,7 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     assert backend in info and '"mail.example.com"' in info
 
 
+@pytest.mark.usefixtures("funded")
 @pytest.mark.parametrize(
     "how, lost",
     [
@@ -218,6 +226,7 @@ def test__a_call_that_fails_is_made_again(
     assert made(group) == before + 2
 
 
+@pytest.mark.usefixtures("funded")
 @pytest.mark.parametrize("how, step", [("trap", "backend"), ("ok trap", "webmail")])
 def test__a_lost_answer_makes_no_second_canister(
     group: Group, creator: str, how: str, step: str
@@ -234,6 +243,7 @@ def test__a_lost_answer_makes_no_second_canister(
     assert not part(newest(group), "webmail")
 
 
+@pytest.mark.usefixtures("funded")
 def test__a_manager_that_refuses_is_asked_again(group: Group, creator: str) -> None:
     group.change(new_per_day="0 : nat64")
     before = made(group)
@@ -288,6 +298,7 @@ def test__who_may_do_what(group: Group, creator: str) -> None:
     assert group.ids[MANAGER] in status and "per_day = 100" in status
 
 
+@pytest.mark.usefixtures("funded")
 def test__what_is_no_order(group: Group, creator: str) -> None:
     before = made(group)
 
@@ -325,6 +336,7 @@ def test__what_is_no_order(group: Group, creator: str) -> None:
     assert made(group) == before + 2
 
 
+@pytest.mark.usefixtures("funded")
 def test__a_reinstalled_creator_uses_no_number_again(
     group: Group, creator: str
 ) -> None:
