@@ -472,6 +472,7 @@ def test__adding_a_deployment_takes_two(identity: str) -> None:
     listed = ask("deployments")
     assert domain in listed and fake_principal(11) not in listed
     assert "is not added" in events()
+    assert state(first) == "done" and state(second) == "void"
 
 
 def test__new_settings_replace_the_approvers(

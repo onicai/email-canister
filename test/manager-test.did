@@ -60,8 +60,8 @@ type Proposal = record {
   approvals : vec principal;
   needed : nat64;
   due_ns : opt nat64; // when it takes effect, once it has the approvals
-  // open, done, cancelled, expired, or void: settings proposed before other
-  // ones took effect
+  // open, done, cancelled, expired, or void: a deployment that could not be
+  // added any more, or settings proposed before other ones took effect
   state : text;
   ended_ns : opt nat64;
 };

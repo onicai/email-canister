@@ -517,6 +517,36 @@ def test__a_webmail_lost_with_the_new_version_keeps_the_backend_new(
     group.add(FAR)
 
 
+def test__one_that_is_added_again_has_passed_nothing(group: Group) -> None:
+    put_old(group)
+    webmail = WEBMAIL[NEAR]
+    controllers = ("canister", "settings", "update", webmail)
+    group.fail(f"start {group.ids[webmail]}", "vanish", grace=60)
+    version = group.next_version()
+    group.approve(backend(version), version)
+    group.start(version, NEAR)
+
+    def starts() -> bool:
+        job = group.job()
+        return text(job, "step") == "start" and text(job, "part") == "webmail"
+
+    wait_until(starts, "the webmail's start", 240)
+    group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
+    group.change(look_again=30)
+    group.fail("", "", grace=5)
+    wait_until(lambda: group.ended_at(NEAR), "that the webmail is lost", 240)
+    # It is the manager's again before the last look, which then finds all well
+    group.run("canister", "start", webmail)
+    group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
+    group.went("done")
+    group.change(look_again=1)
+    assert "passed = opt" in group.listed(NEAR)
+    group.withdraw()
+    group.settle("resume")
+    group.add(NEAR)
+    assert not group.ended_at(NEAR) and "passed = null" in group.listed(NEAR)
+
+
 def test__a_restore_leaves_out_what_is_no_part_any_more(group: Group) -> None:
     put_old(group, FAR)
     old = hashes(group)

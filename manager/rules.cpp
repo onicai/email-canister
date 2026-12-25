@@ -204,8 +204,9 @@ bool in_hand(const std::string &deployment) {
                 deployment) != 0;
 }
 
-// Adds the deployment, or begins anew with one that had ended
-void add_deployment(const rules::Deployment &added) {
+// Adds the deployment, or begins anew with one that had ended. Replies false
+// when something changed since the proposal, so that it cannot.
+bool add_deployment(const rules::Deployment &added) {
   const std::vector<std::string> parts = {added.backend, added.webmail,
                                           added.domain};
   // Another proposal may have taken one of them meanwhile
@@ -213,17 +214,17 @@ void add_deployment(const rules::Deployment &added) {
     if (!canister.empty() && taken(canister, added.backend)) {
       log("", added.backend + " is not added: " + canister +
                   " is part of another deployment");
-      return;
+      return false;
     }
   if (in_hand(added.backend)) {
     log("", added.backend + " is not added: its last job has not ended yet");
-    return;
+    return false;
   }
   if (run("INSERT INTO deployments(canister, added_ns) VALUES(?, ?) "
           "ON CONFLICT(canister) DO UPDATE SET added_ns = excluded.added_ns, "
-          "ended_ns = 0 WHERE ended_ns != 0",
+          "ended_ns = 0, passed = '', again = 0 WHERE ended_ns != 0",
           added.backend, now()) == 0)
-    return; // it has it already
+    return true; // it has it already
   // One that is no part any more is kept until it has its own reserve again
   run("UPDATE parts SET deployment = '' WHERE deployment = ? AND "
       "canister NOT IN (?, ?, ?)",
@@ -235,6 +236,7 @@ void add_deployment(const rules::Deployment &added) {
           "ON CONFLICT(canister) DO UPDATE SET part = excluded.part, "
           "deployment = excluded.deployment",
           parts[part], added.backend, part);
+  return true;
 }
 
 std::string name_of(int64_t id) { return "proposal " + std::to_string(id); }
@@ -283,7 +285,10 @@ void carry_out(int64_t id) {
   run("UPDATE proposals SET needed = ? WHERE id = ?",
       rules::level_of(rules::present(), kind).approvals, id);
   if (kind == "deployment") {
-    add_deployment({row.text(1), row.text(5), row.text(6)});
+    if (!add_deployment({row.text(1), row.text(5), row.text(6)})) {
+      end(id, "void");
+      return;
+    }
   } else if (kind == "resume") {
     set_state("paused", "");
     // The others are for this pause too, not for the next one
