@@ -374,6 +374,8 @@ export type Backend = Named<Mailbox> & {
   // The caller's OpenChat user id, '' to delete it. Only a member of a
   // mailbox can set it.
   mail_openchat_set(id: string): Promise<void>
+  // Makes the caller an admin, with the code of the one-time link
+  claim_admin(code: string): Promise<void>
   admin_set_domain(domain: string): Promise<void>
   admin_set_bridge(bridge: Principal): Promise<void>
   admin_settings(): Promise<Settings>

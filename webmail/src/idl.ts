@@ -319,6 +319,7 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     mail_meeting_room_put: IDL.Func([IDL.Text, MeetingRoom], [IDL.Nat64], []),
     mail_meeting_room_delete: IDL.Func([IDL.Text, IDL.Nat64], [], []),
     mail_meeting_preset_set: IDL.Func([IDL.Text, MeetingPreset], [], []),
+    claim_admin: IDL.Func([IDL.Text], [], []),
     admin_set_domain: IDL.Func([IDL.Text], [], []),
     admin_set_bridge: IDL.Func([IDL.Principal], [], []),
     admin_settings: IDL.Func([], [Settings], ['query']),

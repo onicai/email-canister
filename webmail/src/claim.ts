@@ -1,0 +1,56 @@
+// The one-time link that makes its first user the admin of a new deployment:
+// this page with #claim=<code>. The code is taken out of the address as this
+// module loads, before anything else reads it, and is kept in memory only: a
+// reload forgets it, and the link opened again brings it back.
+
+import { errorText, type Backend, type Me } from './api'
+
+const PREFIX = '#claim='
+
+function take(): string | null {
+  const { hash, pathname, search } = window.location
+  if (!hash.startsWith(PREFIX)) return null
+  window.history.replaceState(null, '', pathname + search)
+  return hash.slice(PREFIX.length) || null
+}
+
+let code = take()
+
+// Opened over a page of the webmail, the link changes the address alone. Before
+// any other listener, which would take it for a mailbox.
+window.addEventListener('hashchange', (event) => {
+  if (!window.location.hash.startsWith(PREFIX)) return
+  event.stopImmediatePropagation()
+  window.location.reload()
+})
+
+export const linkWaits = () => code !== null
+
+export type LinkResult = 'none' | 'admin' | 'refused'
+
+// Uses the link, if the page was opened with one, for who is signed in. Fails
+// when that can be tried again, by signing in again.
+export async function claimLink(
+  api: Backend,
+  me: Me
+): Promise<{ me: Me; result: LinkResult }> {
+  if (code === null) return { me, result: 'none' }
+  // An admin has no use for it, and would only use it up
+  if (me.is_admin) {
+    code = null
+    return { me, result: 'none' }
+  }
+  try {
+    await api.claim_admin(code)
+  } catch (error) {
+    // It may have worked, with the answer lost on the way
+    const now = await api.mail_me()
+    if (!now.is_admin) {
+      if (!/does not work|too large/.test(errorText(error))) throw error
+      code = null
+      return { me: now, result: 'refused' }
+    }
+  }
+  code = null
+  return { me: { ...me, is_admin: true }, result: 'admin' }
+}

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 
 import { App } from './App'
 import { IconButton } from './Buttons'
+import './claim' // takes the code of a one-time link out of the address
 import {
   fetchSettings,
   loadSettings,

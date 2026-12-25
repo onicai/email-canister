@@ -680,8 +680,18 @@ export async function spamFromReader(page: Page): Promise<void> {
 // another left, and configured as the deployment would be. alice and bob are
 // onboarded too, unless the file onboards them itself. The relay stub starts
 // over as well, once the old backend can send it nothing more.
-export function freshBackend({ onboard = true } = {}): void {
-  icp('deploy', 'email-canister-test', '--mode', 'reinstall', '--yes')
+export function freshBackend({
+  onboard = true,
+  settings = [] as string[], // of the installation
+} = {}): void {
+  icp(
+    'deploy',
+    'email-canister-test',
+    '--mode',
+    'reinstall',
+    '--yes',
+    ...settings
+  )
   stub('stub_reset')
   icp(
     'canister',
