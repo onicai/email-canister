@@ -120,7 +120,7 @@ A new deployment gets one address for its webmail, and the manager has no method
 2. As that controller, change what has to change. Everyone keeps their identity and their mailbox, as these come from the webmail's own id.
    - **The mail domain stays**: give the webmail its new address with `set_domains` ([webmail-canister.md](webmail-canister.md)). Leave the backend and the domain canister as they are.
    - **A new mail domain**: do the same, give the backend a bridge on that domain with `admin_set_bridge`, if it sends mail, and then the domain with `admin_set_domain`. Reinstall the domain canister with the `webmail.wasm` of the release it runs, and the new domain and website. It holds no mail, and nothing else changes its website.
-   - **The domain is given up, and no new one follows**: empty the webmail's list with `set_domains '(vec {})'`, stop the domain canister, and leave it out in step 3. Clear the backend's domain with `admin_set_domain '("")'`, point its bridge at nothing with `admin_set_bridge '(principal "aaaaa-aa")'`, as it goes on sending through the old one, and remove the domain's MX records.
+   - **The domain is given up, and no new one follows**: empty the webmail's list with `set_domains '(vec {})'`, stop the domain canister, and leave it out in step 3. Clear the backend's domain with `admin_set_domain '("")'`, point its bridge, if it has one, at nothing with `admin_set_bridge '(principal "aaaaa-aa")'`, as it goes on sending through the old one, and remove the domain's MX records.
 3. Make the manager a controller again of all parts that stay, approve `add_deployment` with those, and then remove your own controller.
 4. Do not `restore` an upgrade from before: that brings the old address back.
 
