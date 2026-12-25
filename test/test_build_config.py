@@ -184,6 +184,7 @@ def test__the_manager_makes_only_these_calls() -> None:
         r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
     )
     assert sorted(calls) == [
+        ("canister", "info"),
         ("canister", "upgrade_health"),
         ("job.canister", "upgrade_finish"),
     ]

@@ -17,8 +17,9 @@
 // reserve and send make all of them ready. stop to check changes one part after
 // the other, the backend first: it refuses mail until all are well. When one
 // fails, it goes back, then those before it, the backend last. The webmail parts
-// hold no mail, so they can go back at any time. When it is too late for the
-// backend, it stays new, and this is the one case where the parts can differ.
+// hold no mail, so they can go back at any time. The parts can only differ when
+// it is too late for the backend, which then stays new, or when a part cannot go
+// back at all: people decide then, as after every failure.
 
 #include "steps.h"
 
@@ -1055,8 +1056,8 @@ IC_Task<bool> load(Job job, IC_CanisterStatus status, uint64_t run) {
 
 IC_Task<bool> finish(Job job, uint64_t run) {
   go_on();
-  auto finished = co_await IC_Call::bounded_wait(CandidTypePrincipal{job.on},
-                                                 "upgrade_finish");
+  auto finished = co_await IC_Call::bounded_wait(
+      CandidTypePrincipal{job.canister}, "upgrade_finish");
   if (gone(run)) co_return false;
   if (!finished && ++job.tries < k_max_tries) {
     job.note = plain(job.step + ": " + finished.error().to_string());
