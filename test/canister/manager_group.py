@@ -230,13 +230,17 @@ class Group:  # pylint: disable=too-many-public-methods
             )
 
     def approve(
-        self, wasm: bytes, version: str, webmail: Optional[bytes] = None
+        self,
+        wasm: bytes,
+        version: str,
+        webmail: Optional[bytes] = None,
+        urgent: bool = False,
     ) -> None:
         """Approves this backend as a release, with a good webmail or this one"""
         webmail = webmail or webmail_module(version)
         self.upload("backend", wasm)
         self.upload("webmail", webmail)
-        self.settle(release_action(version, sha(wasm), sha(webmail)))
+        self.settle(release_action(version, sha(wasm), sha(webmail), urgent))
 
     def next_version(self) -> str:
         self.releases += 1

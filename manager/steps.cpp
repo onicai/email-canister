@@ -95,9 +95,9 @@ const __uint128_t k_low_reserve = 30 * 86'400;
 // What a new canister has at least
 const __uint128_t k_first_reserve = 90 * 86'400;
 const __uint128_t k_least_memory = 3'221'225'472; // the IC's default, 3 GiB
-// A first installation, a minute apart: the IC refuses it for a while after
-// many others
-const int64_t k_max_first_tries = 10;
+// A new deployment that has nothing yet waits up to an hour between two tries,
+// and gives up after so many hours of trouble
+const int64_t k_hours_of_trouble = 24;
 // A deployment that cannot be reached or started for so long is set aside
 const int64_t k_aside_seconds = 1800;
 // For the upgrade in hand to end in any case. The freezing threshold in the
@@ -386,20 +386,11 @@ void answered(Job &job, const std::optional<IC_CallError> &error) {
   jobs::save(job);
 }
 
-// Tries again later. Nobody uses a new deployment yet, so its setup lets the
-// others go first meanwhile.
-void later(Job &job, int64_t seconds) {
-  if (job.kind == jobs::k_setup) job.aside = 1;
-  jobs::again(job, soon(seconds));
-}
-
 // A step that changed nothing yet failed: tries again, a few times
 void retry(Job &job, const IC_CallError &error) {
   job.note = plain(job.step + ": " + error.to_string());
-  const int64_t most =
-      job.kind == jobs::k_setup ? k_max_first_tries : k_max_tries;
-  if (++job.tries >= most) jobs::end(job, "failed");
-  else later(job, 30);
+  if (++job.tries >= k_max_tries) jobs::end(job, "failed");
+  else jobs::again(job, soon(30));
 }
 
 // Why the version that runs is not touched any further, or empty: what
@@ -738,6 +729,35 @@ IC_Task<bool> reserve(Job job, IC_CanisterStatus status, uint64_t run) {
   co_return true;
 }
 
+// The setup of a new deployment ends here. Its canisters stay as they are, and
+// nobody uses them.
+bool given_up(Job &job, const std::string &why) {
+  job.note = plain(subject(job) + ": " + why);
+  jobs::end(job, "failed");
+  return true;
+}
+
+// A call of a setup failed. Until it installs something it goes back to the
+// queue, and holds nobody up. After that it goes on like an upgrade, so that no
+// deployment stays half done for long. Time alone ends neither: the last call
+// failed too.
+bool trouble(Job &job, const std::string &why) {
+  job.note = plain(why);
+  if (job.trouble_ns == 0) job.trouble_ns = now();
+  const int64_t since =
+      now() - (job.asked_ns != 0 ? job.asked_ns : job.trouble_ns);
+  if (jobs::begun(job)) {
+    if (since >= hold_ns()) return given_up(job, job.note);
+    jobs::again(job, soon(20));
+    return true;
+  }
+  if (since >= k_hours_of_trouble * soon(3600) * k_second_ns)
+    return given_up(job, job.note);
+  job.step = "queued";
+  jobs::again(job, soon(std::clamp<int64_t>(since / k_second_ns, 60, 3600)));
+  return true;
+}
+
 IC_Task<bool> send(Job job, uint64_t run) {
   IC_Blob piece;
   {
@@ -769,6 +789,8 @@ IC_Task<bool> send(Job job, uint64_t run) {
     jobs::save(job);
     co_return true;
   }
+  if (job.kind == jobs::k_setup)
+    co_return trouble(job, "send: " + sent.error().to_string());
   retry(job, sent.error()); // sent twice, a piece is there once
   co_return false;
 }
@@ -1280,14 +1302,6 @@ IC_Task<bool> hand_back(Job job, IC_CanisterStatus status, uint64_t run) {
   co_return false;
 }
 
-// The setup of a new deployment ends here. Its canisters stay as they are, and
-// nobody uses them.
-bool given_up(Job &job, const std::string &why) {
-  job.note = plain(subject(job) + ": " + why);
-  jobs::end(job, "failed");
-  return true;
-}
-
 bool called_off(Job &job) {
   job.note = k_withdrawn;
   jobs::end(job, "cancelled");
@@ -1347,7 +1361,7 @@ std::string not_new(const Job &job, const setups::Setup &setup,
 IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
                      const IC_CanisterStatus &status, uint64_t run) {
   // Counted before the call, as a trap undoes what follows it
-  if (++job.tries > k_max_first_tries) {
+  if (++job.tries > k_max_tries) {
     given_up(job, "it cannot be set up: " + job.note);
     co_return false;
   }
@@ -1356,8 +1370,8 @@ IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
       "history", IC_Management::canister_info(CandidTypePrincipal{job.on}, 1));
   if (gone(run)) co_return false;
   if (!info) {
-    job.note = plain("its history: " + info.error().to_string());
-    later(job, 60);
+    --job.tries; // it only counts traps
+    trouble(job, "its history: " + info.error().to_string());
     co_return false;
   }
   if (const std::string why = not_new(job, setup, *info, status);
@@ -1371,7 +1385,8 @@ IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
 IC_Task<bool> vet(Job job, IC_CanisterStatus status, uint64_t run) {
   const setups::Setup setup = setups::of(job.of);
   const bool fresh = co_await is_new(job, setup, status, run);
-  if (gone(run) || !fresh) co_return false;
+  if (gone(run)) co_return false;
+  if (!fresh) co_return true;
   job.note.clear();
   const int64_t next = jobs::part_after(job, job.part, jobs::Among::All);
   if (next >= 0) jobs::turn_to(job, next, "vet");
@@ -1390,13 +1405,15 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   if (next_of(job) == Next::Wait) {
-    later(job, 20);
+    jobs::again(job, 20);
     co_return false;
   }
+  job.asked_ns = 0; // it had no effect, which would show by now
   if (!approved(job)) co_return called_off(job);
   const setups::Setup setup = setups::of(job.of);
   const bool fresh = co_await is_new(job, setup, status, run);
-  if (gone(run) || !fresh) co_return false;
+  if (gone(run)) co_return false;
+  if (!fresh) co_return true;
   if (!approved(job)) co_return called_off(job);
   const std::vector<IC_Blob> pieces = piece_hashes(job.proposal, job.part);
   asking(job, status);
@@ -1411,14 +1428,12 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
   if (installed.error().kind == IC_CallError::Kind::CallRejected &&
       installed.error().reject_code == IC_RejectCode::CanisterError)
     co_return given_up(job, job.note);
-  later(job, 60);
-  co_return false;
+  co_return trouble(job, job.note);
 }
 
 IC_Task<bool> try_it(Job job, uint64_t run) {
   if (job.tries >= k_max_tries)
     co_return given_up(job, "it gives no answer: " + job.note);
-  if (job.asked_ns == 0) job.asked_ns = now(); // since when it asks
   bool answers = false;
   if (job.part == jobs::k_backend) {
     const std::optional<Health> health = co_await ask_health(job, run);
@@ -1431,13 +1446,7 @@ IC_Task<bool> try_it(Job job, uint64_t run) {
     if (info) job.note = wrong(job, *info);
     answers = info.has_value();
   }
-  if (!answers) {
-    // The time alone says little, as other jobs can take it
-    if (++job.asked_at >= k_max_tries && now() - job.asked_ns >= hold_ns())
-      co_return given_up(job, "it gives no answer: " + job.note);
-    later(job, 10);
-    co_return false;
-  }
+  if (!answers) co_return trouble(job, job.note);
   if (!job.note.empty()) co_return given_up(job, job.note);
   // What is left in the store costs cycles, and does no harm
   auto cleared = co_await made(
@@ -1515,18 +1524,12 @@ IC_Task<bool> step(uint64_t run) {
   const bool dismissed =
       status ? !contains_text(status->settings.controllers, g_self)
              : not_ours(status.error());
-  if (job.kind == jobs::k_setup && (!status || dismissed)) {
-    job.note = plain(status ? "the manager is no controller of it"
-                            : "its status: " + status.error().to_string());
-    ++job.unseen;
-    if (job.trouble_ns == 0) job.trouble_ns = now();
-    // Its canisters are lost to it, so it waits for one that may only be down
-    if (job.unseen >= k_max_tries &&
-        (dismissed || now() - job.trouble_ns >= hold_ns()))
-      co_return given_up(job, job.note);
-    later(job, 30);
-    co_return false;
-  }
+  if (job.kind == jobs::k_setup && dismissed)
+    co_return given_up(job, status
+                                ? "the manager is no controller of it"
+                                : "its status: " + status.error().to_string());
+  if (job.kind == jobs::k_setup && !status)
+    co_return trouble(job, "its status: " + status.error().to_string());
   if (!status || dismissed) {
     // A hand-back whose answer was lost took effect
     if (job.step == "hand_back" && dismissed && job.asked_ns > 1) {

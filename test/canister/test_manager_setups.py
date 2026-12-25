@@ -34,7 +34,8 @@ from .test_manager_upgrades import as_version
 
 CODE = "a code of the first admin's link"
 CLAIM = candid_blob(hashlib.sha256(CODE.encode()).digest())
-FIRST, SECOND, THIRD = "3.1.1", "3.1.2", "3.1.3"
+FIRST, SECOND, THIRD = "3.1.1", "3.1.2", "3.1.5"
+URGENT = {True: "3.1.4", False: "3.1.3"}
 NUMBERS = count(100)
 
 
@@ -275,27 +276,25 @@ def test__a_step_that_fails_is_done_again(
     passed(group, parts[0], real("backend", FIRST))
 
 
-def test__one_in_trouble_lets_the_others_go_first(group: Group, creator: str) -> None:
-    old, stuck, after = ((made(group), made(group)) for _ in range(3))
-    assert asked(group, next(NUMBERS), old) == "queued"
-    assert ended(group, old[0]) == "done"
-    passed(group, old[0], real("backend", FIRST))
-    group.fail(f"send {stuck[0]}", " ".join(["refuse"] * 9))
-    assert asked(group, next(NUMBERS), stuck) == "queued"
-    assert asked(group, next(NUMBERS), after) == "queued"
+def test__an_outage_ends_no_setup(group: Group, creator: str) -> None:
+    each = [(made(group), made(group)) for _ in range(3)]
+    # The first of these is met at the second canister of the first one
+    group.fail("status", " ".join(["ok"] + ["vanish"] * 12), grace=5)
+    for parts in each:
+        assert asked(group, next(NUMBERS), parts) == "queued"
+    for parts in each:
+        assert ended(group, parts[0]) == "done", job_of(group, parts[0])
 
-    def aside() -> bool:
-        group.ask("wake")
-        return "aside = true" in job_of(group, stuck[0])
 
-    wait_until(aside, "the first refusal")
-    given_to_me(group, old[0])
-    assert "ended_ns = null" in job_of(group, stuck[0])
-    # But no other new one, as an outage would end them all
-    assert text(job_of(group, after[0]), "step") == "queued"
+def test__a_setup_that_never_gets_anywhere_ends(group: Group, creator: str) -> None:
+    parts = made(group), made(group)
+    # A day is two minutes here
+    group.fail(f"send {parts[0]}", " ".join(["refuse"] * 500), grace=5)
+    assert asked(group, next(NUMBERS), parts) == "queued"
+    assert ended(group, parts[0]) == "failed"
+    assert "send: " in text(job_of(group, parts[0]), "note")
+    assert not group.paused()
     group.fail("", "", grace=5)
-    assert ended(group, stuck[0]) == "done"
-    assert ended(group, after[0]) == "done"
 
 
 def test__a_program_that_refuses_its_settings(group: Group, creator: str) -> None:
@@ -388,6 +387,48 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
     group.withdraw()
 
 
+@pytest.mark.parametrize("urgent", [False, True])
+def test__what_comes_first(group: Group, creator: str, urgent: bool) -> None:
+    old, stuck, good = ((made(group), made(group)) for _ in range(3))
+    assert asked(group, next(NUMBERS), old) == "queued"
+    assert ended(group, old[0]) == "done"
+    group.ids["old"] = old[0]
+    group.groups(["old"])
+    version = URGENT[urgent]
+    group.ask("pause", '("so that all of them wait")')
+    # It tries again after a minute
+    group.fail(f"send {stuck[0]}", "refuse")
+    for parts in (stuck, good):
+        assert asked(group, next(NUMBERS), parts) == "queued"
+    group.approve(real("backend", version), version, real("webmail", version), urgent)
+    group.settle("resume")
+
+    page = "(record { before = null; limit = 100 : nat64 })"
+
+    # Nothing else wakes the manager from here on
+    def over() -> bool:
+        new = all("ended_ns = opt" in job_of(group, p[0]) for p in (stuck, good))
+        return new and f"upgrade of {old[0]}: look" in group.ask("events", page)
+
+    wait_until(over, "both new deployments and the upgrade", 900)
+    told = group.ask("events", page)
+
+    def at(parts: Sequence[str], step: str) -> int:
+        """How early its job came to this step, among all that happened"""
+        name = "upgrade" if parts is old else "setup"
+        found = re.findall(rf"{name} of {parts[0]}(?:, its [a-z ]+)?: {step}\b", told)
+        assert found, (parts, step, told)
+        return -told.rindex(found[-1])  # the newest is the first one there
+
+    began = {"upgrade": at(old, "look"), "stuck": at(stuck, "vet")}
+    began["good"] = at(good, "vet")
+    first = ["upgrade", "stuck", "good"] if urgent else ["stuck", "good", "upgrade"]
+    assert sorted(began, key=lambda name: began[name]) == first
+    # The good one did not wait for the one in trouble
+    assert at(good, "done") < at(stuck, "done")
+    group.withdraw()
+
+
 def test__a_waiting_setup_takes_the_release_there_is_by_then(
     group: Group, creator: str
 ) -> None:
@@ -408,7 +449,8 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
 
 def test__a_withdrawn_release_goes_to_nobody_new(group: Group, creator: str) -> None:
     parts = made(group), made(group)
-    group.fail("send", " ".join(["refuse"] * 4), grace=60)
+    # Its backend is there by then. Before that, it would wait for a release.
+    group.fail(f"send {parts[1]}", " ".join(["refuse"] * 4), grace=60)
     assert asked(group, next(NUMBERS), parts) == "queued"
 
     def sending() -> bool:

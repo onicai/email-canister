@@ -181,11 +181,12 @@ Job add(const Job &job) {
 }
 
 void begin(Job &job) {
-  // The release it was asked with may be withdrawn since, or an older one
+  // From its first part, also after a failed call at another one. The release it
+  // was asked with may be withdrawn since, or an older one.
   if (job.kind == k_setup)
     if (const std::optional<rollout::Release> release = rollout::proven())
       run("UPDATE jobs SET version = ?, sha256 = ?, webmail_sha256 = ?, "
-          "proposal = ? WHERE id = ?",
+          "proposal = ?, part = 0 WHERE id = ?",
           release->version, release->sha256, release->webmail_sha256,
           release->proposal, job.id);
   // Another job may have changed more parts, or people the deployment
@@ -257,23 +258,35 @@ std::optional<Job> next() {
           "a.ended_ns = 0)) ORDER BY id"))
     return job;
   if (rules::paused().empty()) {
-    // Somebody waits for it, and there are only so many a day. One after the
-    // other, or an outage would end them all.
-    std::optional<Job> setup =
-        one("WHERE ended_ns = 0 AND step = 'queued' "
-            "AND kind = 'setup' AND NOT EXISTS (SELECT 1 "
-            "FROM jobs s WHERE s.kind = 'setup' AND "
-            "s.ended_ns = 0 AND s.step != 'queued') "
-            "ORDER BY id");
-    if (setup && rollout::proven()) return setup;
-    const std::optional<Job> job = rollout::due();
-    if (job && may_begin(*job)) return job;
+    // An urgent release, then new deployments, as somebody waits for each and
+    // there are only so many a day, then the other releases
+    std::optional<Job> upgrade = rollout::due();
+    if (upgrade && !may_begin(*upgrade)) upgrade.reset();
+    if (upgrade && number("SELECT count(*) FROM proposals WHERE id = ? AND "
+                          "kind = 'urgent'",
+                          upgrade->proposal) != 0)
+      return upgrade;
+    if (std::optional<Job> setup =
+            one("WHERE ended_ns = 0 AND step = 'queued' AND kind = 'setup' "
+                "AND next_ns <= ? ORDER BY id",
+                now());
+        setup && rollout::proven())
+      return setup;
+    if (upgrade) return upgrade;
   }
-  return one("WHERE ended_ns = 0 AND step != 'queued' ORDER BY next_ns");
+  return one("WHERE ended_ns = 0 AND (step != 'queued' OR next_ns > ?) "
+             "ORDER BY next_ns",
+             now());
 }
 
 bool waits(const Job &job) {
-  return (job.step == "watch" || job.aside != 0) && job.next_ns > now();
+  return (job.step == "watch" || job.step == "queued" || job.aside != 0) &&
+         job.next_ns > now();
+}
+
+bool begun(const Job &job) {
+  return job.kind != k_setup || job.step == "try" || job.asked_ns != 0 ||
+         (job.part != k_backend && job.step != "vet");
 }
 
 bool idle() {
@@ -296,7 +309,9 @@ void save(const Job &job) {
 void go(Job &job, const std::string &step) {
   job.step = step;
   job.asked_ns = job.asked_at = job.next_ns = job.tries = 0;
-  job.trouble_ns = job.aside = 0;
+  // A setup that went back to the queue has not come further than before yet
+  if (begun(job)) job.trouble_ns = 0;
+  job.aside = 0;
   save(job);
   log("", name_of(job) + ": " + step +
               (job.note.empty() ? "" : " (" + job.note + ")"));

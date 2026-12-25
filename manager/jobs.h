@@ -50,8 +50,7 @@ struct Job {
   int64_t sent{0};              // pieces in the deployment's store
   int64_t held_until_ns{0};     // the backend said it refuses mail until then
   int64_t asked_ns{0};   // when the step's command went out, 0 before that
-  int64_t asked_at{0};   // the canister's version number then, or how
-                         // often a new one gave no answer
+  int64_t asked_at{0};   // the canister's version number then
   int64_t next_ns{0};    // when to look at it again
   int64_t tries{0};      // of this step
   int64_t unseen{0};     // how often in a row its status could not be had
@@ -80,12 +79,18 @@ std::string restorable(int64_t upgrade);
 // Why it cannot be undone, or empty
 std::string not_restorable(int64_t upgrade);
 
-// The job in hand, or the one to begin. An upgrade that is due and not in the
-// queue yet has the id 0. Otherwise one that waits for its time, if there is
-// one; nothing when all is done or paused.
+// The job in hand, or the one to begin, by one order that is worked out anew
+// each time: those that wait for their time, once it has come; what people
+// decided for one deployment, a restore or a hand-back; an urgent release; new
+// deployments; other releases. An upgrade that is due and not in the queue yet
+// has the id 0. Otherwise one that waits for its time, if there is one; nothing
+// when all is done or paused.
 std::optional<Job> next();
 // Whether the job only waits for its time, so that other things can be done
 bool waits(const Job &job);
+// Whether it may have changed something. A setup has not until it installs the
+// first program: before that, it holds nothing up and can begin anew.
+bool begun(const Job &job);
 // No job is in hand, those aside not counted
 bool idle();
 
