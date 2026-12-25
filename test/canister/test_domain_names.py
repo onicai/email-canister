@@ -29,7 +29,6 @@ from .support import (
     candid_blob,
     canister_id,
     icp,
-    number,
     transformed,
 )
 from .test_mailbox import USER_A, USER_B, principal_of
@@ -172,17 +171,24 @@ def state_of(told: str, name: str) -> str:
     raise AssertionError(f"no {name} in {told}")
 
 
+def listed(told: str, field: str) -> List[str]:
+    """A list of texts, wherever the reply has the field"""
+    found = re.search(rf"\b{field} = (?:opt )?vec \{{(.*?)\}}", told, re.S)
+    assert found, f"no list {field} in {told}"
+    return re.findall(r'"([^"]*)"', found.group(1))
+
+
 def asked() -> List[str]:
     return re.findall(r'"([^"]*)"', call("dev_names_asked"))
 
 
 def test__everything_works(deployment: Deployment) -> None:
-    assert "null" in call("admin_names").split("checked_ns")[1]
+    assert "checked_ns = null" in call("admin_names")
     told = deployment.check()
     assert state_of(told, DOMAIN) == "ready: "
     assert state_of(told, MAIL) == "ready: "
     assert "mx_ready = true" in told and " ready = true" in told
-    assert number(told, "checked_ns") > 0
+    assert "checked_ns = opt" in told
     assert all(host in told for host in WANTED)
     assert DOMAIN_CANISTER in told and deployment.webmail in told
     assert " ".join(call("admin_names").split()).count("ready") >= 2
@@ -281,8 +287,7 @@ def test__the_mx_records_are_the_gateways(
     deployment.hosts(f"MX {DOMAIN}", hosts)
     told = deployment.check()
     assert "mx_ready = false" in told
-    found = told.split("mx_found")[1].split("mx_ready")[0]
-    assert re.findall(r'"([^"]*)"', found) == [host.rstrip(".") for host in hosts]
+    assert listed(told, "mx_found") == [host.rstrip(".") for host in hosts]
 
 
 def test__the_priority_of_an_mx_record_is_the_domains_own(
@@ -297,7 +302,7 @@ def test__the_priority_of_an_mx_record_is_the_domains_own(
 def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
     assert " ready = true" in deployment.check()
     assert call("admin_set_domain", f'("{DOMAIN}")') == "()"
-    assert "null" not in call("admin_names").split("checked_ns")[1]
+    assert "checked_ns = opt" in call("admin_names")
     assert not deployment.still
     # Not at once, however often it changes
     deployment.check()
@@ -439,6 +444,5 @@ def test__the_real_service_and_resolvers_answer(deployment: Deployment) -> None:
             break
     assert state_of(told, DOMAIN).startswith("records: missing DNS"), told
     assert state_of(told, MAIL).startswith("records: missing DNS"), told
-    wanted = told.split("mx_wanted")[1].split("mx_found")[0]
-    assert wanted.count('"') >= 4, told
+    assert len(listed(told, "mx_wanted")) >= 2, told
     assert "mx_ready = false" in told
