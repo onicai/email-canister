@@ -486,18 +486,21 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     group.add(FAR)
 
 
-@pytest.mark.parametrize("step", ["start", "install"])
+@pytest.mark.parametrize(
+    "step, its_own", [("start", ""), ("install", ""), ("start", "9.9.9")]
+)
 def test__a_webmail_lost_with_the_new_version_keeps_the_backend_new(
-    group: Group, step: str
+    group: Group, step: str, its_own: str
 ) -> None:
     put_old(group, FAR)
     old = hashes(group)
     controllers = ("canister", "settings", "update", WEB)
+    if step == "install" or its_own:
+        # Then only its public status says what it runs
+        group.run(*controllers, "--status-visibility", "public", "-f")
     if step == "start":
         group.fail(f"start {group.ids[WEB]}", "vanish", grace=60)
     else:
-        # Only its public status says that the install took effect
-        group.run(*controllers, "--status-visibility", "public", "-f")
         group.fail(f"install {group.ids[WEB]}", "trap", grace=60, run=60)
     wanted = release(group)
 
@@ -511,6 +514,11 @@ def test__a_webmail_lost_with_the_new_version_keeps_the_backend_new(
             lambda: wanted[WEB] in group.run("canister", "status", WEB), "the new wasm"
         )
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
+    if its_own:
+        # Those who took it install a version of their own
+        third = webmail_module(its_own)
+        group.upgrade_by_hand(third, WEB)
+        wanted[WEB] = sha(third)
     group.change(look_again=20)
     group.fail("", "", grace=5)
     # Not added again before the last look, which is at the parts it has now
