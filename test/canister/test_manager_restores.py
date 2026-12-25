@@ -217,8 +217,11 @@ def test__mailboxes_that_are_never_converted_undo_the_upgrade(group: Group) -> N
     until = time.time_ns() + 285 * 10**9
     group.approve(backend(version, waiting=3, held_until_ns=until), version)
     group.start(version, NEAR)
-    assert group.ended() == "restored"
-    assert "wait for their conversion: 3" in group.note()
+    # It says so meanwhile too, so also when the time is over between two looks
+    waits = "wait for their conversion: 3"
+    wait_until(lambda: waits in group.note(), "the wait")
+    assert "ended_ns = null" in group.job()
+    assert group.ended() == "restored" and waits in group.note()
     assert sha(old) in group.runs(NEAR)
 
 
