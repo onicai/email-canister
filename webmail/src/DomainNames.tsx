@@ -271,7 +271,7 @@ export function DomainNames({
             <ChangeForm className="row wrap" onSubmit={add}>
               <input
                 aria-label="New web address"
-                placeholder={`Another web address, as mail.${under}`}
+                placeholder="Another web address"
                 value={added}
                 onChange={(e) => setAdded(e.target.value)}
                 autoCapitalize="none"

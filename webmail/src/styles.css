@@ -261,11 +261,18 @@ nav.navigation {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 12px;
+  background: var(--surface); /* readable over any background picture */
+  color: var(--ink);
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
 .address-news p {
   margin: 0;
+}
+/* A long DNS record wraps, so that its Copy button stays in sight */
+.row.tight > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .brand {
   margin-right: auto;
