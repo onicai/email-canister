@@ -202,6 +202,7 @@ def test__a_restore_calls_off_the_next_try(group: Group) -> None:
     group.began(before + 1)
     group.went("failed")
     undone = group.newest()
+    group.withdraw()  # else FAR gets this one first
     group.settle("resume")
     asked_again(group)
     group.settle(f"restore = {undone} : nat64")

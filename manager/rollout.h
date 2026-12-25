@@ -4,11 +4,13 @@
 // groups before has it and an approver confirmed a check of them by hand. It
 // always stops there, also at a group without deployments.
 //
-// Two rules hold at every moment. No release goes to a group before every
-// deployment of the groups before it passed and people confirmed that. And
-// nothing counts as passed without a check of the program that runs there, made
-// after the last install or restore: `deployments.passed` keeps that, and how
-// a job ended is no proof of it.
+// Two rules hold. A release goes on to the next group only when it passed at
+// every deployment of the groups before and people confirmed that. And nothing
+// counts as passed without a check of the program that runs there, made after
+// the last install or restore: `deployments.passed` keeps that, and how a job
+// ended is no proof of it. What happens to a group after it was confirmed, a
+// restore there or a deployment that new settings move to it, does not hold up
+// the group that was reached, but it does hold up the next confirmation.
 //
 // The rest of a group is not queued ahead: which deployment comes next is
 // worked out each time from the release, its group and how its jobs ended. So a

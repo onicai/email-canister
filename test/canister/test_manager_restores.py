@@ -72,7 +72,8 @@ def test__a_restore_that_fails_keeps_the_snapshot(group: Group) -> None:
     try:
         # The old wasm is back, but not the mail
         group.upgrade_by_hand(old)
-        group.fail("undo_load", " ".join(["refuse"] * 500), grace=5)
+        # A lost answer counts for many refusals, so it gives up sooner
+        group.fail("undo_load", " ".join(["vanish"] * 500), grace=5)
         group.settle(f"restore = {group.newest()} : nat64")
         group.went("failed")
         for _ in range(5):
