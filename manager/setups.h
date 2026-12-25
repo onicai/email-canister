@@ -12,7 +12,6 @@
 #pragma once
 
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,13 +27,15 @@ struct Setup {
   std::string mail_domain;
   std::vector<std::string> addresses; // of the webmail, under the mail domain
   std::vector<uint8_t> claim_hash;    // of the first admin's one-time link
+
+  bool operator==(const Setup &) const = default;
 };
 
 // Asks for it, or how it goes when it was asked for already: queued, a step of
 // steps.cpp, done, failed or cancelled. Traps when it is refused.
 std::string request(const Setup &setup, const std::string &self, bool can_pay);
 
-std::optional<Setup> of(int64_t id);
+Setup of(int64_t id);
 
 // Whether the canister is one of a setup that has not ended yet
 bool holds(const std::string &canister);

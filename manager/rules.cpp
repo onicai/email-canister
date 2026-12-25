@@ -424,8 +424,11 @@ bool is_approver(const std::string &principal) {
                 principal, present_id()) != 0;
 }
 
-bool is_operator(const std::string &principal) {
-  return number("SELECT count(*) FROM operators WHERE principal = ? AND "
+const char *const k_members_only = "approvers and operators only";
+
+bool is_member(const std::string &principal) {
+  return is_approver(principal) ||
+         number("SELECT count(*) FROM operators WHERE principal = ? AND "
                 "settings = ?",
                 principal, present_id()) != 0;
 }

@@ -279,7 +279,7 @@ def test__only_approvers_may_use_it(identity: str) -> None:
 
 def test__operators_prepare_and_decide_nothing(four: Dict[str, str]) -> None:
     operator, everyone = principal_of(NOBODY), list(four.values())
-    ready = settings(everyone, operators=f'vec {{ principal "{operator}" }}')
+    ready = settings(everyone, operators=principals([operator]))
     wanted = propose(f"settings = {ready}")
     assert f"; operators: {operator}; creator: none; " in proposal(wanted)
     approve(wanted, USER_A, USER_B, USER_C)

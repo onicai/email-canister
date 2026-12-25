@@ -110,14 +110,16 @@ class Group:  # pylint: disable=too-many-public-methods
         assert done.returncode == 0 or not ok, f"{args}: {done.stdout}{done.stderr}"
         return done.stdout + done.stderr
 
-    def call(self, canister: str, method: str, argument: str = "()") -> str:
+    def call(
+        self, canister: str, method: str, argument: str = "()", who: str = ""
+    ) -> str:
         return call_canister_api(
             icp_yaml_path=self.folder / "icp.yaml",
             canister_name=canister,
             canister_method=method,
             canister_argument=argument,
             network="local",
-            identity=self.identity,
+            identity=who or self.identity,
         )
 
     def ask(self, method: str, argument: str = "()") -> str:

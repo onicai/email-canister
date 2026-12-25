@@ -411,9 +411,7 @@ void went_back(const Job &job) {
   keep_snapshot(job.id, job.part,
                 static_cast<int64_t>(rules::present().keep_seconds));
   // The backend's snapshot can still be wanted, for its mail
-  if (job.part != k_backend)
-    run("UPDATE job_parts SET undone = 1 WHERE job = ? AND part = ?", job.id,
-        job.part);
+  if (job.part != k_backend) left_out(job);
 }
 
 void keep_snapshot(int64_t job, int64_t part, int64_t seconds) {

@@ -1,6 +1,6 @@
 #include "setups.h"
 
-#include <algorithm>
+#include <optional>
 #include <set>
 #include <string_view>
 
@@ -10,7 +10,6 @@
 #include "jobs.h"
 #include "rollout.h"
 #include "rules.h"
-#include "sha256.h"
 
 using database::k_second_ns;
 using database::log;
@@ -48,16 +47,6 @@ bool is_domain(std::string_view name) {
   }
 }
 
-// All of a request in one text. No part of it can hold a line's end.
-std::string text_of(const setups::Setup &s) {
-  std::string text = s.backend + "\n" + s.webmail + "\n" + s.domain + "\n" +
-                     s.website + "\n" + s.mail_domain + "\n" +
-                     sha256_hex(s.claim_hash.data(), s.claim_hash.size());
-  for (const std::string &address : s.addresses)
-    text += "\n" + address;
-  return text;
-}
-
 void require_valid(const setups::Setup &s, const std::string &self) {
   require(is_domain(s.mail_domain), "give a mail domain like example.com");
   require(s.claim_hash.size() == 32,
@@ -90,24 +79,20 @@ void require_valid(const setups::Setup &s, const std::string &self) {
   }
 }
 
-std::string state_of(int64_t id) {
-  Query row("SELECT step FROM jobs WHERE kind = 'setup' AND of = ?", id);
-  require(row.next(), "no such setup");
-  return row.text(0);
-}
-
 } // namespace
 
 namespace setups {
 
 std::string request(const Setup &setup, const std::string &self, bool can_pay) {
-  const std::string text = text_of(setup);
   {
-    Query row("SELECT id, request FROM setups WHERE creator = ? AND number = ?",
+    Query row("SELECT s.id, j.step FROM setups s JOIN jobs j ON "
+              "j.kind = 'setup' AND j.of = s.id "
+              "WHERE s.creator = ? AND s.number = ?",
               setup.creator, setup.number);
     if (row.next()) {
-      require(row.text(1) == text, "this number was for another deployment");
-      return state_of(row.integer(0));
+      require(of(row.integer(0)) == setup,
+              "this number was for another deployment");
+      return row.text(1);
     }
   }
   require_valid(setup, self);
@@ -123,12 +108,11 @@ std::string request(const Setup &setup, const std::string &self, bool can_pay) {
   std::string addresses;
   for (const std::string &address : setup.addresses)
     addresses += address + " ";
-  run("INSERT INTO setups(creator, number, request, backend, webmail, domain, "
+  run("INSERT INTO setups(creator, number, backend, webmail, domain, "
       "website, mail_domain, addresses, claim_hash, created_ns) "
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      setup.creator, setup.number, text, setup.backend, setup.webmail,
-      setup.domain, setup.website, setup.mail_domain, addresses,
-      setup.claim_hash, now());
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      setup.creator, setup.number, setup.backend, setup.webmail, setup.domain,
+      setup.website, setup.mail_domain, addresses, setup.claim_hash, now());
   jobs::Job job;
   job.kind = jobs::k_setup;
   job.canister = setup.backend;
@@ -144,11 +128,11 @@ std::string request(const Setup &setup, const std::string &self, bool can_pay) {
   return added.step;
 }
 
-std::optional<Setup> of(int64_t id) {
+Setup of(int64_t id) {
   Query row("SELECT creator, number, backend, webmail, domain, website, "
             "mail_domain, addresses, claim_hash FROM setups WHERE id = ?",
             id);
-  if (!row.next()) return std::nullopt;
+  require(row.next(), "the setup has no request");
   Setup setup;
   setup.creator = row.text(0);
   setup.number = row.integer(1);

@@ -42,7 +42,9 @@ struct Settings {
 void begin(const Settings &settings, const std::string &self);
 Settings present();
 bool is_approver(const std::string &principal);
-bool is_operator(const std::string &principal);
+// Or an operator: they prepare, and see everything
+bool is_member(const std::string &principal);
+extern const char *const k_members_only; // what others are told
 
 // The canisters of a deployment to add; `domain` is empty without one
 struct Deployment {

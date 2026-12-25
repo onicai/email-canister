@@ -422,11 +422,16 @@ def test__a_part_that_is_not_the_deployments_stops_it(
     assert not group.snapshots(FAR)
 
 
-def hand_back(group: Group, backend_of: str = FAR) -> None:
-    group.settle(
+def handing_back(group: Group, backend_of: str = FAR) -> str:
+    """The action, to this test's identity"""
+    return (
         f'hand_back = record {{ canister = principal "{group.ids[backend_of]}"; '
         f'controllers = vec {{ principal "{group.me}" }} }}'
     )
+
+
+def hand_back(group: Group, backend_of: str = FAR) -> None:
+    group.settle(handing_back(group, backend_of))
 
 
 def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
@@ -467,11 +472,7 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     group.settle("resume")
     # Whoever approves this read of the parts from before
-    back = (
-        f'hand_back = record {{ canister = principal "{group.ids[FAR]}"; '
-        f'controllers = vec {{ principal "{group.me}" }} }}'
-    )
-    waits = new_id(group.ask("propose", f"(variant {{ {back} }})"))
+    waits = new_id(group.ask("propose", f"(variant {{ {handing_back(group)} }})"))
     group.settle(deployment(group.ids[FAR], group.ids[WEB]))
     assert group.state(waits) == "void"
     assert not group.ended_at(FAR)

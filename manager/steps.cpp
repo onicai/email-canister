@@ -1262,6 +1262,12 @@ bool given_up(Job &job, const std::string &why) {
   return true;
 }
 
+bool called_off(Job &job) {
+  job.note = k_withdrawn;
+  jobs::end(job, "cancelled");
+  return true;
+}
+
 // Why this is no empty canister that the creator made for the manager alone, or
 // empty when it is one
 std::string not_new(const Job &job, const setups::Setup &setup,
@@ -1324,14 +1330,8 @@ IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
   co_return true;
 }
 
-setups::Setup setup_of(const Job &job) {
-  const std::optional<setups::Setup> setup = setups::of(job.of);
-  if (!setup) IC_API::trap("the setup has no request");
-  return *setup;
-}
-
 IC_Task<bool> vet(Job job, IC_CanisterStatus status, uint64_t run) {
-  const setups::Setup setup = setup_of(job);
+  const setups::Setup setup = setups::of(job.of);
   const bool fresh = co_await is_new(job, setup, status, run);
   if (gone(run) || !fresh) co_return false;
   job.note.clear();
@@ -1355,11 +1355,11 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::again(job, 20);
     co_return false;
   }
-  if (!approved(job)) co_return given_up(job, k_withdrawn);
-  const setups::Setup setup = setup_of(job);
+  if (!approved(job)) co_return called_off(job);
+  const setups::Setup setup = setups::of(job.of);
   const bool fresh = co_await is_new(job, setup, status, run);
   if (gone(run) || !fresh) co_return false;
-  if (!approved(job)) co_return given_up(job, k_withdrawn);
+  if (!approved(job)) co_return called_off(job);
   const std::vector<IC_Blob> pieces = piece_hashes(job.proposal, job.part);
   asking(job, status);
   auto installed = co_await made(
@@ -1410,7 +1410,8 @@ IC_Task<bool> try_it(Job job, uint64_t run) {
   // From here on it is a deployment like the others, of the last group. An
   // upgrade to the same release follows, whose last look lets it pass, or one to
   // a newer release that is on its way.
-  const setups::Setup setup = setup_of(job);
+  const setups::Setup setup = setups::of(job.of);
+  // First, as a canister of a setup under way cannot be added
   jobs::end(job, "done");
   if (!rules::enroll({setup.backend, setup.webmail, setup.domain}))
     co_return given_up(job, "the deployment cannot be added");

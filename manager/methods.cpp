@@ -21,7 +21,6 @@ namespace {
 // Fits a query's reply, with room for the rest of it
 const int64_t k_max_backup = 1'900'000;
 const char *const k_approvers_only = "approvers only";
-const char *const k_members_only = "approvers and operators only";
 
 std::string g_self;
 
@@ -43,8 +42,7 @@ std::string deciding_approver(IC_API &ic_api) {
 // nothing by itself
 std::string require_member(IC_API &ic_api) {
   std::string caller = ic_api.get_caller().get_text();
-  if (!rules::is_approver(caller) && !rules::is_operator(caller))
-    IC_API::trap(k_members_only);
+  if (!rules::is_member(caller)) IC_API::trap(rules::k_members_only);
   return caller;
 }
 

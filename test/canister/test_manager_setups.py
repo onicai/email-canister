@@ -29,8 +29,8 @@ from .manager_group import (
     sha,
 )
 from .support import ROOT, candid_blob, number, outer, records, text, wait_until
+from .test_manager import deployment
 from .test_manager_upgrades import as_version
-from .toolchain import call_canister_api
 
 CODE = "a code of the first admin's link"
 CLAIM = candid_blob(hashlib.sha256(CODE.encode()).digest())
@@ -270,14 +270,7 @@ def test__a_program_that_refuses_its_settings(group: Group, creator: str) -> Non
     # A stranger reads neither the canisters nor the domain in it
     page = "(record { before = null; limit = 100 : nat64 })"
     theirs = "".join(
-        call_canister_api(
-            icp_yaml_path=group.folder / "icp.yaml",
-            canister_name=MANAGER,
-            canister_method=method,
-            canister_argument=page,
-            network="local",
-            identity="anonymous",
-        )
+        group.call(MANAGER, method, page, "anonymous")
         for method in ("upgrades", "events")
     )
     assert parts[0] not in theirs and "example.icp0.io" not in theirs
@@ -290,12 +283,8 @@ def test__a_pause_holds_new_deployments_up(group: Group, creator: str) -> None:
     assert asked(group, number_of, parts) == "queued"
     group.ask("wake")
     # Nor can its canisters go to another deployment meanwhile
-    action = (
-        f'add_deployment = record {{ backend = principal "{parts[0]}"; '
-        f'webmail = principal "{parts[1]}"; domain = null }}'
-    )
     assert "part of another deployment" in group.call(
-        MANAGER, "propose", f"(variant {{ {action} }})"
+        MANAGER, "propose", f"(variant {{ {deployment(*parts)} }})"
     )
     assert asked(group, number_of, parts) == "queued"
     group.settle("resume")

@@ -147,7 +147,6 @@ CREATE TABLE setups( -- the new deployments that the creator asked for: setups.h
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   creator TEXT NOT NULL,
   number INTEGER NOT NULL, -- the creator's own for it
-  request TEXT NOT NULL, -- all of it, to know the same one again
   backend TEXT NOT NULL,
   webmail TEXT NOT NULL,
   domain TEXT NOT NULL, -- canister, or empty
@@ -192,7 +191,8 @@ CREATE TABLE job_parts( -- what a job does to each canister
   snapshots_before TEXT NOT NULL DEFAULT '',
   delete_ns INTEGER NOT NULL DEFAULT 0, -- when to delete the snapshot
   deleted INTEGER NOT NULL DEFAULT 0, -- 1 once that is done
-  undone INTEGER NOT NULL DEFAULT 0, -- 1 when this part went back by itself
+  -- 1 when this part went back by itself, or was left out of a hand-back
+  undone INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(job, part)
 ) WITHOUT ROWID;
 CREATE INDEX jobs_open ON jobs(id) WHERE ended_ns = 0;

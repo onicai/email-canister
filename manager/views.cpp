@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,22 +34,8 @@ CandidTypeOptNat64 opt_time(int64_t ns) {
   return CandidTypeOptNat64{value};
 }
 
-bool sees_all(IC_API &ic_api) {
-  const std::string caller = ic_api.get_caller().get_text();
-  return rules::is_approver(caller) || rules::is_operator(caller);
-}
-
 bool is_letter(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-// Those who act under the manager, by any settings: they are public
-bool is_named(const std::string &principal) {
-  return database::number(
-             "SELECT (SELECT count(*) FROM approvers WHERE principal = ?1) + "
-             "(SELECT count(*) FROM operators WHERE principal = ?1) + "
-             "(SELECT count(*) FROM settings WHERE creator = ?1)",
-             principal) != 0;
 }
 
 // Whether the word can be a principal, or a piece of one that was cut off: two
@@ -56,7 +43,6 @@ bool is_named(const std::string &principal) {
 bool like_principal(const std::string &word) {
   size_t fives = 0; // in a row
   size_t groups = 0;
-  if (word.find_first_of("._@+") != std::string::npos) return false;
   for (size_t at = 0; at <= word.size();) {
     const size_t end = std::min(word.find('-', at), word.size());
     fives = end - at == 5 ? fives + 1 : 0;
@@ -77,7 +63,32 @@ bool like_domain(const std::string &word) {
                       word.end(), is_letter));
 }
 
-std::string public_text(const std::string &text) {
+// Who reads, and so what they see of a text
+struct Reader {
+  bool all{false};
+  std::set<std::string> named; // who acts under the manager: they are public
+
+  std::string text(const std::string &text) const {
+    return all ? text : hidden(text);
+  }
+
+private:
+  std::string hidden(const std::string &text) const;
+};
+
+Reader reader_of(IC_API &ic_api) {
+  Reader reader;
+  reader.all = rules::is_member(ic_api.get_caller().get_text());
+  if (reader.all) return reader;
+  // By any settings, as the log has them all
+  Query row("SELECT principal FROM approvers UNION SELECT principal FROM "
+            "operators UNION SELECT creator FROM settings");
+  while (row.next())
+    reader.named.insert(row.text(0));
+  return reader;
+}
+
+std::string Reader::hidden(const std::string &text) const {
   const auto in_word = [](char c) {
     return is_letter(c) || (c >= '0' && c <= '9') ||
            std::string("-._@+").find(c) != std::string::npos;
@@ -100,7 +111,7 @@ std::string public_text(const std::string &text) {
     }
     const bool hide =
         like_domain(word) ||
-        (word != "aaaaa-aa" && like_principal(word) && !is_named(word));
+        (word != "aaaaa-aa" && like_principal(word) && !named.contains(word));
     out += (hide ? "(hidden)" : word) + after;
   }
   return out;
@@ -224,6 +235,17 @@ CandidType deployment_value(const std::string &canister, int64_t added_ns,
   return r;
 }
 
+void reply_deployments(IC_API &ic_api, Query &row) {
+  std::vector<CandidType> values;
+  const rules::Settings settings = rules::present();
+  while (row.next())
+    values.push_back(deployment_value(row.text(0), row.integer(1),
+                                      rollout::group_of(settings, row.text(0)),
+                                      row.integer(2), row.text(3)));
+  ic_api.to_wire(
+      CandidTypeVecOf(deployment_value("aaaaa-aa", 0, 0, 0, ""), values));
+}
+
 CandidType snapshot_value(const std::string &canister, const std::string &id) {
   CandidTypeRecord r;
   r.append("canister", CandidTypePrincipal{canister});
@@ -231,13 +253,13 @@ CandidType snapshot_value(const std::string &canister, const std::string &id) {
   return r;
 }
 
-CandidType job_value(const jobs::Job &job, bool all) {
+CandidType job_value(const jobs::Job &job, const Reader &reader) {
   std::vector<CandidType> snapshots;
-  if (all) // a snapshot's id has the canister's in it
+  if (reader.all) // a snapshot's id has the canister's in it
     for (const jobs::Snapshot &kept : jobs::snapshots_of(job.id))
       snapshots.push_back(snapshot_value(kept.canister, kept.id));
   std::optional<std::string> canister;
-  if (all) canister = job.canister;
+  if (reader.all) canister = job.canister;
   CandidTypeRecord r;
   r.append("id", nat64(job.id));
   r.append("kind", CandidTypeText{job.kind});
@@ -245,7 +267,7 @@ CandidType job_value(const jobs::Job &job, bool all) {
   r.append("version", CandidTypeText{job.version});
   r.append("part", CandidTypeText{jobs::name_of_part(job.part)});
   r.append("step", CandidTypeText{job.step});
-  r.append("note", CandidTypeText{all ? job.note : public_text(job.note)});
+  r.append("note", CandidTypeText{reader.text(job.note)});
   r.append("snapshots",
            CandidTypeVecOf(snapshot_value("aaaaa-aa", ""), snapshots));
   r.append("aside", CandidTypeBool{job.aside != 0});
@@ -272,9 +294,9 @@ void status() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   ic_api.from_wire();
   std::optional<std::string> paused;
-  const bool all = sees_all(ic_api);
+  const Reader reader = reader_of(ic_api);
   if (const std::string why = rules::paused(); !why.empty())
-    paused = all ? why : public_text(why);
+    paused = reader.text(why);
   CandidTypeRecord r;
   r.append("version", CandidTypeText{k_version});
   r.append("paused", CandidTypeOptText{paused});
@@ -293,7 +315,7 @@ void status() {
   going_out.append("waits_since_ns", opt_time(waits_since));
   r.append("rollout", going_out);
   rules::Settings settings = rules::present();
-  if (!all) {
+  if (!reader.all) {
     settings.first.clear();
     settings.second.clear();
   }
@@ -328,7 +350,7 @@ void releases() {
 void proposals() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   const Page page = read_page(ic_api);
-  const bool all = sees_all(ic_api);
+  const Reader reader = reader_of(ic_api);
   const rules::Settings settings = rules::present();
   std::vector<CandidType> values;
   Query row(
@@ -340,7 +362,7 @@ void proposals() {
     const rules::Level &level = rules::level_of(settings, row.text(5));
     Proposal p;
     p.id = row.integer(0);
-    p.text = all ? row.text(1) : public_text(row.text(1));
+    p.text = reader.text(row.text(1));
     // From the hash of a text with a gap, the ids in it could be tried out
     if (p.text == row.text(1)) p.hash = row.text(2);
     p.proposed_by = row.text(3);
@@ -362,57 +384,42 @@ void proposals() {
 void upgrades() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   const Page page = read_page(ic_api);
-  const bool all = sees_all(ic_api);
+  const Reader reader = reader_of(ic_api);
   std::vector<CandidType> values;
   for (const jobs::Job &job : jobs::list(page.before, page.limit))
-    values.push_back(job_value(job, all));
-  ic_api.to_wire(CandidTypeVecOf(job_value(jobs::Job{}, false), values));
+    values.push_back(job_value(job, reader));
+  ic_api.to_wire(CandidTypeVecOf(job_value(jobs::Job{}, reader), values));
 }
 
 void deployments() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
-  if (!sees_all(ic_api)) IC_API::trap("approvers and operators only");
+  if (!reader_of(ic_api).all) IC_API::trap(rules::k_members_only);
   ic_api.from_wire();
-  std::vector<CandidType> values;
-  const rules::Settings settings = rules::present();
   Query row("SELECT canister, added_ns, ended_ns, passed FROM deployments "
             "ORDER BY added_ns, canister");
-  while (row.next())
-    values.push_back(deployment_value(row.text(0), row.integer(1),
-                                      rollout::group_of(settings, row.text(0)),
-                                      row.integer(2), row.text(3)));
-  ic_api.to_wire(
-      CandidTypeVecOf(deployment_value("aaaaa-aa", 0, 0, 0, ""), values));
+  reply_deployments(ic_api, row);
 }
 
 void deployment() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   std::string canister;
   ic_api.from_wire(CandidTypePrincipal{&canister});
-  // At most one
-  std::vector<CandidType> values;
   Query row("SELECT d.canister, added_ns, ended_ns, passed FROM deployments d "
             "JOIN parts p ON p.deployment = d.canister WHERE p.canister = ?",
             canister);
-  while (row.next())
-    values.push_back(
-        deployment_value(row.text(0), row.integer(1),
-                         rollout::group_of(rules::present(), row.text(0)),
-                         row.integer(2), row.text(3)));
-  ic_api.to_wire(
-      CandidTypeVecOf(deployment_value("aaaaa-aa", 0, 0, 0, ""), values));
+  reply_deployments(ic_api, row); // at most one
 }
 
 void events() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   const Page page = read_page(ic_api);
-  const bool all = sees_all(ic_api);
+  const Reader reader = reader_of(ic_api);
   std::vector<CandidType> values;
   Query row("SELECT id, at_ns, who, what FROM events WHERE id < ? "
             "ORDER BY id DESC LIMIT ?",
             page.before, page.limit);
   while (row.next())
     values.push_back(event_value(row.integer(0), row.integer(1), row.text(2),
-                                 all ? row.text(3) : public_text(row.text(3))));
+                                 reader.text(row.text(3))));
   ic_api.to_wire(CandidTypeVecOf(event_value(0, 0, "", ""), values));
 }
