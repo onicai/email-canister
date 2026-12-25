@@ -25,6 +25,7 @@ from .manager_group import (
     WEBMAIL,
     WEBSITE,
     Group,
+    as_long,
     called,
     given_to_me,
     going_on,
@@ -38,8 +39,8 @@ from .test_manager import deployment
 
 CODE = "a code of the first admin's link"
 CLAIM = candid_blob(hashlib.sha256(CODE.encode()).digest())
-FIRST, SECOND, THIRD = "3.1.1", "3.1.2", "3.1.5"
-URGENT = {True: "3.1.4", False: "3.1.3"}
+FIRST, SECOND, THIRD = as_long("3.1.1"), as_long("3.1.2"), as_long("3.1.5")
+URGENT = {True: as_long("3.1.4"), False: as_long("3.1.3")}
 NUMBERS = count(100)
 
 

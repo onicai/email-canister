@@ -419,11 +419,35 @@ class Group:  # pylint: disable=too-many-public-methods
         return sorted(set(found) - {self.ids[canister]})
 
 
+PRESENT = (ROOT / "version.txt").read_text().strip()
+
+
+def as_long(version: str) -> str:
+    """This version, made as long as the build's: 3.0.1 is 3.0.1001 in a build
+    of 1.3.0rc1"""
+    start, last = version.rsplit(".", 1)
+    longer = len(PRESENT) - len(version)
+    return f"{start}.{10**longer + int(last)}" if longer else version
+
+
+def in_wasm(version: str) -> bytes:
+    """As the compiler writes it: 8 characters, such as 1.3.0rc1, are the
+    number of an i64.const (0x42), in signed LEB128; others are a text"""
+    if len(version) != 8:
+        return version.encode() + b"\0"
+    rest = int.from_bytes(version.encode(), "little")
+    code = [0x42]
+    while rest >= 0x40:
+        code.append(rest & 0x7F | 0x80)
+        rest >>= 7
+    return bytes([*code, rest])
+
+
 def as_version(wasm: bytes, version: str) -> bytes:
-    """This build, under another version of the same length"""
-    present = (ROOT / "version.txt").read_text().strip().encode()
-    assert len(present) == len(version) and wasm.count(present + b"\0") >= 1
-    return wasm.replace(present + b"\0", version.encode() + b"\0")
+    """This build, under another version, which as_long gave"""
+    present, other = in_wasm(PRESENT), in_wasm(version)
+    assert len(present) == len(other) and wasm.count(present) >= 1
+    return wasm.replace(present, other)
 
 
 def real(program: str, version: str) -> bytes:

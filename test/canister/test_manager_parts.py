@@ -27,6 +27,8 @@ from .manager_group import (
     WEBMAIL,
     WEBSITE,
     Group,
+    as_long,
+    as_version,
     backend,
     going_on,
     group,
@@ -669,15 +671,9 @@ def test__a_restore_leaves_out_what_is_no_part_any_more(group: Group) -> None:
 def test__the_real_webmail_keeps_its_settings(group: Group) -> None:
     put_old(group, FAR)
     build = (ROOT / "build/webmail.wasm").read_bytes()
-    present = (ROOT / "version.txt").read_text().strip().encode()
-    first, second = "3.0.1", "3.0.2"
-
-    def as_version(version: str) -> bytes:
-        assert len(present) == len(version) and build.count(present + b"\0") >= 1
-        return build.replace(present + b"\0", version.encode() + b"\0")
-
+    first, second = as_long("3.0.1"), as_long("3.0.2")
     old = backend(first)
-    group.approve(old, first, as_version(first))
+    group.approve(old, first, as_version(build, first))
     group.withdraw()
     group.install(FAR, old)
     for part, shows, domain in (
@@ -690,8 +686,8 @@ def test__the_real_webmail_keeps_its_settings(group: Group) -> None:
             f'domains = vec {{ "{domain}" }}; mail_domain = null; '
             f"shows = variant {{ {shows} }} }})"
         )
-        group.install(part, as_version(first), args=path, form="candid")
-    new, webmail = backend(second), as_version(second)
+        group.install(part, as_version(build, first), args=path, form="candid")
+    new, webmail = backend(second), as_version(build, second)
     group.approve(new, second, webmail)
     group.start(second, FAR)
     group.went("done")
