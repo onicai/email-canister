@@ -11,6 +11,7 @@
 #include "ic_api.h"
 #include "rollout.h"
 #include "rules.h"
+#include "schema.h"
 #include "setups.h"
 #include "steps.h"
 #include "uploads.h"
@@ -81,7 +82,7 @@ CandidTypeRecord settings(rules::Settings &s) {
 
 void start(IC_API &ic_api) {
   g_self = ic_api.get_canister_self().get_text();
-  database::open();
+  database::open("manager.db", k_schema);
   steps::start(g_self);
 }
 

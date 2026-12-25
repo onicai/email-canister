@@ -50,6 +50,7 @@
 #include "rules.h"
 #include "setups.h"
 #include "sha256.h"
+#include "texts.h"
 #include "uploads.h"
 
 using database::k_second_ns;
@@ -57,6 +58,7 @@ using database::now;
 using database::number;
 using database::Query;
 using jobs::Job;
+using texts::plain;
 
 namespace {
 
@@ -117,14 +119,6 @@ bool gone(uint64_t run) { return run != g_run; }
 
 // Gives the present run its time again: a step can make several slow calls
 void go_on() { g_run_until = now() + g_run_ns; }
-
-// For the log and the pages, whatever another canister said
-std::string plain(const std::string &text) {
-  std::string out;
-  for (const char c : text.substr(0, 300))
-    out += c >= ' ' && c <= '~' ? c : '?';
-  return out;
-}
 
 std::string hex(const IC_Blob &bytes) {
   static const char *const digits = "0123456789abcdef";

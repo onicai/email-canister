@@ -6,8 +6,10 @@ FROM --platform=linux/amd64 ${IMAGE}
 WORKDIR /app/email-canister
 
 # Only what the build reads
-COPY icpp.toml icpp-webmail.toml Makefile version.txt ./
+COPY icpp.toml icpp-webmail.toml icpp-manager.toml icpp-creator.toml Makefile version.txt ./
 COPY src ./src/
+COPY manager ./manager/
+COPY creator ./creator/
 COPY webmail-canister ./webmail-canister/
 COPY shims ./shims/
 COPY vendor ./vendor/

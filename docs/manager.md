@@ -127,6 +127,18 @@ It looks for work each minute, on a timer, and at once after an approval, a conf
 
 Everything is in one SQLite file in stable memory, which survives the manager's own upgrades. An approver downloads it with `backup`, in pieces; a copy opens in any SQLite tool. `events` is the log of what was proposed, approved, cancelled and done. The database refuses to change or delete an event.
 
+## The creator
+
+`creator/` is the canister that the settings name as creator. It makes the empty canisters, with the manager as their only controller, and asks for the deployment with `set_up`. It never controls one of them, and it holds only the cycles for new deployments, so whoever takes it over gets those cycles and can make empty deployments, and reaches no mail.
+
+- Its installation names the manager, for good. It has to be on the subnet where the new deployments go. `change_settings`, for its controllers, sets the operators and how many new orders it takes in 24 hours, 0 for none.
+- A controller or an operator lets a person order with `allow`, and says how many deployments in all. Orders that failed count too: allow one more to replace one.
+- The person makes a random code, 128 bits or more, keeps it, and calls `order` with its SHA-256, the mail domain, the webmail's addresses and, for a canister on the bare domain, their website. The same order again makes nothing new, and `my_orders` shows how it goes. Once it is `done`, the link with the code makes whoever opens it first, within 7 days, the admin (`claim_admin`, [design.md](design.md)). The code is nowhere but with that person.
+- Each canister starts with 3 trillion cycles, on top of what the IC takes for making it. With too few cycles the creator waits, and goes on after a top-up.
+- A call that fails is made again, later each time, up to an hour apart. When the creator loses the answer about a canister, as a trap on it would, the order ends as `failed`, and a canister with those cycles may be left under the manager: it never makes one twice.
+- It asks the manager until that says `done`, `failed` or `cancelled`, also when the manager refuses for now, as at its own limit for a day.
+- Whoever orders sees only their own orders. Controllers and operators see all of them, with what went wrong. That a mail domain is somebody's is not checked here: mail goes to the deployment that the domain's DNS records name.
+
 ## Build and test
 
-`make build-manager` builds `build/manager.wasm`, after `make build-all`. The rules' tests are in `test/canister/test_manager.py`. Those of the upgrades and the restores, in `test_manager_upgrades.py`, `test_manager_restores.py`, `test_manager_rollout.py`, `test_manager_passed.py` and `test_manager_parts.py` next to it, make every step fail once, and need `make build-manager-test`, the last one also `make build-webmail`. Those of new deployments, in `test_manager_setups.py`, run the real backend and webmail.
+`make build-managers` builds `build/manager.wasm` and `build/creator.wasm`, after `make build-all`. Each release carries both, with their hashes, from the same reproducible build as the other wasms. The rules' tests are in `test/canister/test_manager.py`. Those of the upgrades and the restores, in `test_manager_upgrades.py`, `test_manager_restores.py`, `test_manager_rollout.py`, `test_manager_passed.py` and `test_manager_parts.py` next to it, make every step fail once, and need `make build-managers-test`, the last one also `make build-webmail`. Those of new deployments, in `test_manager_setups.py`, run the real backend and webmail. `test_creator.py` goes with the creator from an order to the first mail in the new mailbox.

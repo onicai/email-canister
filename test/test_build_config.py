@@ -11,6 +11,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 # pylint: disable=missing-function-docstring
 
 ROOT = Path(__file__).parent.parent
@@ -26,22 +28,25 @@ def test__test_build_uses_the_same_libraries() -> None:
     assert libraries("icpp.toml") == libraries("icpp-test.toml")
 
 
-def test__the_manager_has_the_mail_backends_sqlite() -> None:
+def test__the_manager_and_the_creator_have_the_mail_backends_sqlite() -> None:
     [sqlite] = [t for t in libraries("icpp.toml") if t["lib_name"] == "sqlite3"]
     assert libraries("icpp-manager.toml") == [sqlite]
+    assert libraries("icpp-creator.toml") == [sqlite]
 
 
-def test__the_managers_test_build_only_adds_its_hook() -> None:
+@pytest.mark.parametrize("name", ["manager", "creator"])
+def test__a_test_build_only_adds_its_hook(name: str) -> None:
     build, test = (
-        tomllib.loads((ROOT / name).read_text())
-        for name in ("icpp-manager.toml", "icpp-manager-test.toml")
+        tomllib.loads((ROOT / f"icpp-{each}.toml").read_text())
+        for each in (name, f"{name}-test")
     )
-    assert test["build-wasm"].pop("cpp_compile_flags") == ["-DMANAGER_TEST_HOOKS"]
+    hooks = [f"-D{name.upper()}_TEST_HOOKS"]
+    assert test["build-wasm"].pop("cpp_compile_flags") == hooks
     assert build["build-wasm"].pop("cpp_compile_flags") == []
-    for name in ("canister", "did_path"):
-        assert test["build-wasm"].pop(name) != build["build-wasm"].pop(name)
+    for key in ("canister", "did_path"):
+        assert test["build-wasm"].pop(key) != build["build-wasm"].pop(key)
     assert test == build
-    dids = [ROOT / "manager/manager.did", ROOT / "test/manager-test.did"]
+    dids = [ROOT / f"{name}/{name}.did", ROOT / f"test/{name}-test.did"]
     lines = [did.read_text().splitlines() for did in dids]
     assert [line for line in lines[1] if "dev_fail" not in line] == lines[0]
 
@@ -198,6 +203,27 @@ def test__the_manager_makes_only_these_calls() -> None:
     assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
 
 
+def test__the_creator_makes_only_these_calls() -> None:
+    # It makes canisters for the manager alone, and never controls one
+    code = "\n".join(
+        re.sub(r"(?<!:)//[^\n]*", "", p.read_text())
+        for p in (ROOT / "creator").iterdir()
+        if p.suffix in (".cpp", ".h") and not p.name.startswith("._")  # macOS
+    )
+    assert re.findall(r"\bIC_Management\b\S*?(?=\()", code) == [
+        "IC_Management::create_canister"
+    ]
+    assert re.findall(r"settings\.controllers = (.*);", code) == [
+        "std::vector<std::string>{orders::manager()}"
+    ]
+    calls = re.findall(
+        r'IC_Call::\w+\(\s*CandidTypePrincipal{(\S+)},\s*"(\w+)"\)', code
+    )
+    assert calls == [("orders::manager()", "set_up")]
+    assert len(re.findall(r"\bIC_Call\b", code)) == 1
+    assert not re.search(r"ic0_|WASM_SYMBOL_IMPORTED|import_module|import_name", code)
+
+
 def test__only_the_store_opens_database_files() -> None:
     # A file has one connection, so that the canister knows every open file
     # and can close it before a purge or an export (docs/storage-per-mailbox.md)
@@ -205,7 +231,7 @@ def test__only_the_store_opens_database_files() -> None:
     # shims/ is compiled into the canister too
     sources = [
         p
-        for folder in ("src", "shims", "manager")
+        for folder in ("src", "shims", "manager", "creator")
         for p in (ROOT / folder).rglob("*")
         if p.suffix in (".c", ".cpp", ".h") and not p.name.startswith("._")  # macOS
     ]

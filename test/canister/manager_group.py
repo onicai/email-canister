@@ -413,6 +413,85 @@ class Group:  # pylint: disable=too-many-public-methods
         return sorted(set(found) - {self.ids[canister]})
 
 
+def as_version(wasm: bytes, version: str) -> bytes:
+    """This build, under another version of the same length"""
+    present = (ROOT / "version.txt").read_text().strip().encode()
+    assert len(present) == len(version) and wasm.count(present + b"\0") >= 1
+    return wasm.replace(present + b"\0", version.encode() + b"\0")
+
+
+def real(program: str, version: str) -> bytes:
+    name = {"backend": "email-canister-test", "webmail": "webmail"}[program]
+    return as_version((ROOT / f"build/{name}.wasm").read_bytes(), version)
+
+
+def said(output: str) -> str:
+    """The text that a call replied"""
+    found = re.fullmatch(r'\s*\(\s*"(.*?)",?\s*\)\s*', output, re.S)
+    assert found, output
+    return found.group(1)
+
+
+def job_of(group: Group, backend_id: str) -> str:
+    """The setup of this backend, as the manager shows it"""
+    page = "(record { before = null; limit = 20 : nat64 })"
+    [found] = [
+        outer(each)
+        for each in records(group.ask("upgrades", page))
+        if 'kind = "setup"' in each and backend_id in outer(each)
+    ]
+    return found
+
+
+def ended(group: Group, backend_id: str) -> str:
+    def over() -> bool:
+        group.ask("wake")
+        return "ended_ns = opt" in job_of(group, backend_id)
+
+    wait_until(over, f"the setup of {backend_id}", 900)
+    return text(job_of(group, backend_id), "step")
+
+
+def listed(group: Group, backend_id: str) -> str:
+    """What the manager says of the deployment that this canister is part of"""
+    return group.ask("deployment", f'(principal "{backend_id}")')
+
+
+def passed(group: Group, backend_id: str, wasm: bytes) -> None:
+    """The normal last look lets it pass, as every other deployment"""
+
+    def there() -> bool:
+        group.ask("wake")
+        return f'passed = opt "{sha(wasm)}"' in listed(group, backend_id)
+
+    wait_until(there, "the last look at the new deployment", 300)
+
+
+def given_to_me(group: Group, backend_id: str) -> None:
+    """Hands the deployment back, as only a controller may ask its parts"""
+    before = group.newest()
+    group.settle(
+        f'hand_back = record {{ canister = principal "{backend_id}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }}'
+    )
+
+    def over() -> bool:
+        group.ask("wake")
+        job = group.job()
+        return number(job, "id") > before and 'step = "done"' in job
+
+    wait_until(over, "the hand-back", 300)
+
+
+def by_id(
+    group: Group, canister: str, method: str, argument: str = "()", who: str = ""
+) -> str:
+    """Calls a canister that the group has no name for"""
+    told = group.call(canister, method, argument, who)
+    assert "Failed call" not in told and "Timed out" not in told, told
+    return told
+
+
 @pytest.fixture(scope="module")
 def group(
     network: str, identity: str, tmp_path_factory: pytest.TempPathFactory

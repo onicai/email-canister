@@ -22,6 +22,7 @@ import pytest
 from . import support
 from .fake_backend import module
 from .manager_group import (
+    as_version,
     FAR,
     MAILS,
     MANAGER,
@@ -607,13 +608,6 @@ def mails(group: Group, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setattr(support, "ICP_YAML_PATH", group.folder / "icp.yaml")
     monkeypatch.setattr(support, "CANISTER_NAME", MAILS)
     return MAILS
-
-
-def as_version(wasm: bytes, version: str) -> bytes:
-    """This build, under another version of the same length"""
-    present = (ROOT / "version.txt").read_text().strip().encode()
-    assert len(present) == len(version) and wasm.count(present + b"\0") >= 1
-    return wasm.replace(present + b"\0", version.encode() + b"\0")
 
 
 def test__real_mail_backends_keep_their_mail(

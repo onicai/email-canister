@@ -1,0 +1,28 @@
+# The creator's test build: adds dev_fail, which makes a call of an order fail.
+# test/test_build_config.py checks that the rest is icpp-creator.toml's.
+[build-wasm]
+canister = "creator-test"
+did_path = "test/creator-test.did"
+cpp_compile_flags = ["-DCREATOR_TEST_HOOKS"]
+cpp_paths = ["creator/*.cpp", "manager/database.cpp", "manager/texts.cpp", "src/store/sql.cpp"]
+cpp_include_dirs = ["manager", "src/store", "vendor/sqlite3"]
+cpp_link_flags = ["-Wl,-z,stack-size=8388608"]
+c_paths = []
+c_include_dirs = []
+c_compile_flags = []
+
+[[build-library]]
+lib_name = "sqlite3"
+c_paths = ["vendor/sqlite3/sqlite3.c", "src/store/sqlite_vfs.c"]
+c_include_dirs = ["vendor/sqlite3"]
+c_compile_flags_defaults = ["-O3", "-fno-exceptions", "-fvisibility=hidden", "-DNDEBUG", "-DICPP_VERBOSE=0"]
+c_compile_flags = [
+    "-DSQLITE_OS_OTHER=1",
+    "-DSQLITE_THREADSAFE=0",
+    "-DSQLITE_OMIT_WAL",
+    "-DSQLITE_ENABLE_FTS5",
+    "-DSQLITE_OMIT_LOAD_EXTENSION",
+    "-DSQLITE_DEFAULT_MEMSTATUS=0",
+    "-DSQLITE_TEMP_STORE=3",
+    "-DSQLITE_DQS=0",
+]
