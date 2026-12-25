@@ -1,0 +1,383 @@
+"""The checks of a deployment's own names, on a local replica: what they ask,
+what they say is missing, and when they register a name. The custom-domain
+service and the DNS resolvers are played by the test, which gives their
+answers; one test asks the real ones.
+
+$ make build-test build-webmail
+$ icp network start -d
+$ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_domain_names.py
+
+Reinstalls the email-canister-test and webmail-wasm canisters.
+"""
+
+# pylint: disable=missing-function-docstring, redefined-outer-name
+
+import hashlib
+import json
+import re
+import time
+from typing import Iterator, List
+
+import dns.message
+import dns.rcode
+import dns.rrset
+import pytest
+
+from .support import CANISTER_NAME, call, candid_blob, canister_id, icp, number
+from .support import transformed_with
+from .test_mailbox import USER_A, USER_B, principal_of
+from .test_storage import upgrade
+from .test_webmail_canister import WEBMAIL, settings
+
+SERVICE = "https://icp0.io/custom-domains/v1/"
+GATEWAY = "MX boundary.dfinity.network"
+HOSTS = ["10 mx1.gateway.example.", "10 mx2.gateway.example."]
+WANTED = ["10 mx1.gateway.example", "10 mx2.gateway.example"]
+DOMAIN = "example.com"
+MAIL = "mail.example.com"
+OTHER = "ryjl3-tyaaa-aaaaa-aaaba-cai"
+DOMAIN_CANISTER = "rrkah-fqaaa-aaaaa-aaaaq-cai"
+CODE = "0123456789abcdef0123456789abcdef"
+FILE = f"https://{DOMAIN}/.well-known/ic-smtp-canister-id"
+
+
+class Deployment:
+    """The backend, and what the test answers it"""
+
+    def __init__(self, identity: str) -> None:
+        self.identity = identity
+        self.backend = canister_id(CANISTER_NAME, identity)
+        self.webmail = canister_id(WEBMAIL, identity)
+
+    def install(self, domain_canister: bool = True, told: bool = True) -> None:
+        icp(
+            *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
+            settings(
+                backend=f'principal "{self.backend}"', domains=f'vec {{ "{MAIL}" }}'
+            ),
+            identity=self.identity,
+        )
+        ids = f'webmail = opt principal "{self.webmail}"; ' if told else ""
+        if domain_canister:
+            ids += f'domain_canister = opt principal "{DOMAIN_CANISTER}"; '
+        claim_hash = candid_blob(hashlib.sha256(CODE.encode()).digest())
+        icp(
+            *("deploy", CANISTER_NAME, "--mode", "reinstall", "--yes", "--args"),
+            f'(record {{ domain = "{DOMAIN}"; claim_hash = blob "{claim_hash}"; '
+            f"{ids}}})",
+            identity=self.identity,
+        )
+
+    def answer(self, asked: str, status: int, body: bytes) -> None:
+        argument = f'("{asked}", {status} : nat64, blob "{candid_blob(body)}")'
+        assert call("dev_names_answer", argument) == "()"
+
+    def service(self, name: str, status: int, **said: str) -> None:
+        """The answer about `name`, or about "<name>/validate" """
+        error = said.pop("errors", None)
+        body = {
+            "status": "success" if status == 200 else "error",
+            "message": "As the service says it",
+            "data": {"domain": name.split("/", maxsplit=1)[0], **said},
+            **({"errors": error} if error else {}),
+        }
+        self.answer(f"GET {SERVICE}{name}", status, json.dumps(body).encode())
+
+    def registered(self, name: str, canister: str, state: str = "registered") -> None:
+        self.service(name, 200, canister_id=canister, registration_status=state)
+
+    def unknown(self, name: str) -> None:
+        self.service(name, 404, errors=f"not_found: Domain {name} not found")
+
+    def valid(self, name: str, canister: str) -> None:
+        self.service(
+            f"{name}/validate", 200, canister_id=canister, validation_status="valid"
+        )
+
+    def hosts(self, asked: str, hosts: List[str]) -> None:
+        self.answer(asked, 200, mx_response(hosts))
+
+    def all_ready(self) -> None:
+        self.registered(DOMAIN, DOMAIN_CANISTER)
+        self.registered(MAIL, self.webmail)
+        self.hosts(GATEWAY, HOSTS)
+        self.hosts(f"MX {DOMAIN}", HOSTS)
+
+    def check(self) -> str:
+        """A check now, as the timer does it, and what it found"""
+        self.still = "true" in call("dev_names_tick")
+        for _ in range(60):
+            told = call("admin_names_check")
+            if "busy:" not in told:
+                return told
+            time.sleep(1)
+        raise AssertionError(told)
+
+    still = False
+
+
+@pytest.fixture(scope="module")
+def built(network: str, identity: str) -> Deployment:  # pylint: disable=unused-argument
+    for user in (USER_A, USER_B):
+        principal_of(user)  # which creates the identity
+    for canister in (CANISTER_NAME, WEBMAIL):
+        icp(
+            "deploy",
+            canister,
+            "--mode",
+            "reinstall",
+            "--yes",
+            "--args",
+            "()" if canister == CANISTER_NAME else settings(),
+            identity=identity,
+        )
+        icp("canister", "top-up", "--amount", "20t", canister, identity=identity)
+    return Deployment(identity)
+
+
+@pytest.fixture
+def deployment(built: Deployment) -> Iterator[Deployment]:
+    built.install()
+    built.all_ready()
+    yield built
+
+
+def mx_response(hosts: List[str], rcode: dns.rcode.Rcode = dns.rcode.NOERROR) -> bytes:
+    query = dns.message.make_query(f"{DOMAIN}.", "MX")
+    query.id = 0
+    response = dns.message.make_response(query)
+    response.set_rcode(rcode)
+    if hosts:
+        response.answer.append(
+            dns.rrset.from_text(f"{DOMAIN}.", 300, "IN", "MX", *hosts)
+        )
+    return response.to_wire()
+
+
+def state_of(told: str, name: str) -> str:
+    """The state and the problem of the name"""
+    for each in re.findall(r"record \{[^{}]*\}", told):
+        if f'name = "{name}"' in each:
+            state = re.search(r'state = "([^"]*)"', each)
+            problem = re.search(r'problem = "([^"]*)"', each)
+            assert state and problem, each
+            return f"{state.group(1)}: {problem.group(1)}"
+    raise AssertionError(f"no {name} in {told}")
+
+
+def asked() -> List[str]:
+    return re.findall(r'"([^"]*)"', call("dev_names_asked"))
+
+
+def test__everything_works(deployment: Deployment) -> None:
+    assert "null" in call("admin_names").split("checked_ns")[1]
+    told = deployment.check()
+    assert state_of(told, DOMAIN) == "ready: "
+    assert state_of(told, MAIL) == "ready: "
+    assert "mx_ready = true" in told and number(told, "checked_ns") > 0
+    assert all(host in told for host in WANTED)
+    assert DOMAIN_CANISTER in told and deployment.webmail in told
+    assert " ".join(call("admin_names").split()).count("ready") >= 2
+    # The service names no missing record of a name that works, and none is
+    # registered again
+    assert not [each for each in asked() if "validate" in each or "POST" in each]
+
+
+def test__a_name_is_registered_once_its_records_are_right(
+    deployment: Deployment,
+) -> None:
+    missing = "missing DNS CNAME record from _acme-challenge.mail.example.com."
+    deployment.unknown(MAIL)
+    deployment.service(
+        f"{MAIL}/validate", 422, errors=f"unprocessable_entity: {missing}"
+    )
+    assert state_of(deployment.check(), MAIL) == f"records: {missing}"
+    # Another canister's id in the TXT record is not ours to register
+    deployment.valid(MAIL, OTHER)
+    told = state_of(deployment.check(), MAIL)
+    assert told.startswith(f"records: The TXT record _canister-id.{MAIL}")
+    assert OTHER in told
+    assert not [each for each in asked() if "POST" in each]
+
+    deployment.valid(MAIL, deployment.webmail)
+    assert state_of(deployment.check(), MAIL) == "registering: "
+    assert f"POST {SERVICE}{MAIL}" in asked()
+    deployment.registered(MAIL, deployment.webmail, "registering")
+    assert state_of(deployment.check(), MAIL) == "registering: "
+    # One that failed is asked for again, but not at every check
+    deployment.registered(MAIL, deployment.webmail, "An unexpected error occurred")
+    assert state_of(deployment.check(), MAIL) == "registering: "
+    assert not [each for each in asked() if "POST" in each]
+    deployment.registered(MAIL, deployment.webmail)
+    assert state_of(deployment.check(), MAIL) == "ready: "
+
+
+def test__a_name_moves_here_when_its_records_say_so(deployment: Deployment) -> None:
+    deployment.registered(DOMAIN, OTHER)
+    deployment.valid(DOMAIN, OTHER)
+    assert state_of(deployment.check(), DOMAIN).startswith("records: ")
+    assert not [each for each in asked() if "PATCH" in each]
+    deployment.valid(DOMAIN, DOMAIN_CANISTER)
+    assert state_of(deployment.check(), DOMAIN) == "registering: "
+    assert f"PATCH {SERVICE}{DOMAIN}" in asked()
+
+
+def test__a_website_elsewhere_names_the_mail_server(built: Deployment) -> None:
+    built.install(domain_canister=False)
+    built.all_ready()
+    built.unknown(DOMAIN)
+    assert "not registered" in state_of(built.check(), DOMAIN)
+    built.registered(DOMAIN, OTHER)
+    built.answer(f"GET {FILE}", 404, b"<html>")
+    assert "does not answer with" in state_of(built.check(), DOMAIN)
+    built.answer(f"GET {FILE}", 200, OTHER.encode())
+    assert "another mail server: " + OTHER in state_of(built.check(), DOMAIN)
+    built.answer(f"GET {FILE}", 200, f"{built.backend}\n".encode())
+    assert state_of(built.check(), DOMAIN) == "ready: "
+    # It registers and moves nothing that is not its own
+    assert not [each for each in asked() if not each.startswith(("GET ", "MX "))]
+
+
+def test__no_answer_is_not_a_missing_record(deployment: Deployment) -> None:
+    deployment.answer(f"GET {SERVICE}{MAIL}", 500, b"")
+    deployment.answer(f"GET {SERVICE}{DOMAIN}", 200, b"<html>not the service</html>")
+    deployment.answer(GATEWAY, 500, b"")
+    told = deployment.check()
+    assert state_of(told, MAIL) == state_of(told, DOMAIN) == "unknown: "
+    assert "mx_wanted = null" in told and "mx_ready = false" in told
+
+
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        [],
+        HOSTS[:1],
+        [*HOSTS, "20 mx.old-provider.example."],
+        ["10 mx.old-provider.example."],
+    ],
+)
+def test__the_mx_records_are_the_gateways(
+    deployment: Deployment, hosts: List[str]
+) -> None:
+    deployment.hosts(f"MX {DOMAIN}", hosts)
+    told = deployment.check()
+    assert "mx_ready = false" in told
+    found = told.split("mx_found")[1].split("mx_ready")[0]
+    assert re.findall(r'"([^"]*)"', found) == [host.rstrip(".") for host in hosts]
+
+
+def test__the_link_starts_the_checks_and_they_end(deployment: Deployment) -> None:
+    deployment.hosts(f"MX {DOMAIN}", [])
+    deployment.check()
+    assert not deployment.still
+    assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
+    deployment.check()
+    assert deployment.still
+    # They go on after an upgrade
+    assert upgrade(deployment.identity) == ""
+    deployment.all_ready()
+    deployment.hosts(f"MX {DOMAIN}", [])
+    deployment.check()
+    assert deployment.still
+    # Until all works
+    deployment.all_ready()
+    deployment.check()
+    deployment.check()
+    assert not deployment.still
+
+
+def test__they_become_rarer_and_stop() -> None:
+    hour = 3600 * 10**9
+    for gone_on, wait in (
+        (0, hour // 6),
+        (24 * hour - 1, hour // 6),
+        (24 * hour, hour),
+        (7 * 24 * hour, 6 * hour),
+        (28 * 24 * hour, 0),
+    ):
+        told = call("dev_names_pause", f"({gone_on} : nat64)")
+        assert int(re.sub(r"\D", "", told.split(":")[0])) == wait, gone_on
+
+
+def test__a_deployment_that_was_told_nothing_checks_nothing(built: Deployment) -> None:
+    built.install(told=False, domain_canister=False)
+    assert "(null)" in call("admin_names")
+    assert "was not told" in call("admin_names_check")
+    assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
+    assert "false" in call("dev_names_tick")
+    assert not asked()
+    # An upgrade can tell it, and what it leaves out stays
+    webmail = f'opt principal "{built.webmail}"'
+    argument = f"(record {{ hold_seconds = 0 : nat64; webmail = {webmail} }})"
+    assert upgrade(built.identity, args=argument, args_format="candid") == ""
+    built.all_ready()
+    assert state_of(built.check(), MAIL) == "ready: "
+    argument = "(record { hold_seconds = 0 : nat64 })"
+    assert upgrade(built.identity, args=argument, args_format="candid") == ""
+    assert "(null)" not in call("admin_names")
+
+
+def test__only_admins_see_and_start_them(deployment: Deployment) -> None:
+    # pylint: disable=unused-argument
+    for method in ("admin_names", "admin_names_check"):
+        assert "admins only" in call(method, "()", USER_B)
+    # One who asks at once again is shown the last result
+    call("admin_names_check")
+    asked()
+    call("admin_names_check")
+    assert not asked()
+
+
+def test__what_the_nodes_agree_on() -> None:
+    said = b'{"status":"error","errors":"not_found: a \\"b\\" \\u00e9\\n","x":1}'
+    status, text = transformed_with("names_transform", 404, said, "service")
+    assert (status, text.splitlines()[:2]) == (404, ["", ""])
+    assert text.splitlines()[2].startswith('not_found: a "b" ')
+    long = b'{"status":"error","errors":"' + b"x" * 5000
+    assert len(transformed_with("names_transform", 422, long, "service")[1]) < 400
+    for status, body in ((500, said), (200, b"<html>"), (302, said), (200, b"")):
+        assert transformed_with("names_transform", status, body, "service")[0] == 502
+    for body in (b"<html>", b"", b"a" * 64, b"two words"):
+        assert transformed_with("names_transform", 200, body, "file") == (404, "")
+
+    def mx(response: bytes, status: int = 200) -> object:
+        return transformed_with("names_transform", status, response, "mx")
+
+    # In one order and in lower case, whatever the resolver's
+    mixed = ["20 B.example.", "10 a.example.", "10 C.a.example."]
+    assert mx(mx_response(mixed)) == (200, "10 a.example\n10 c.a.example\n20 b.example")
+    # RFC 7505: a name that takes no mail
+    assert mx(mx_response(["0 ."])) == (404, "")
+    assert mx(mx_response([])) == (404, "")
+    assert mx(mx_response([], dns.rcode.NXDOMAIN)) == (404, "")
+    assert mx(mx_response([], dns.rcode.SERVFAIL)) == (502, "")
+    assert mx(mx_response(HOSTS), 500) == (502, "")
+    # Cut short anywhere, it is no answer, and nothing traps
+    whole = mx_response(HOSTS)
+    for end in range(0, len(whole), 7):
+        assert mx(whole[:end]) == (502, ""), end
+
+
+def test__a_host_name_that_points_at_itself_ends() -> None:
+    wire = bytearray(mx_response(["10 a.example."]))
+    at = len(wire) - len(b"\x01a\x07example\x00")
+    # The name's place in the message, as its own first two bytes
+    wire[at : at + 2] = bytes([0xC0 | at >> 8, at & 0xFF])
+    assert transformed_with("names_transform", 200, bytes(wire), "mx") == (404, "")
+
+
+def test__the_real_service_and_resolvers_answer(deployment: Deployment) -> None:
+    # pylint: disable=unused-argument
+    # The network may fail once; a deployment asks again, too
+    assert call("dev_names_real", "(true)") == "()"
+    told = ""
+    for _ in range(3):
+        call("dev_names_tick")
+        told = deployment.check()
+        if "unknown" not in told and "mx_wanted = null" not in told:
+            break
+    assert state_of(told, DOMAIN).startswith("records: missing DNS"), told
+    assert state_of(told, MAIL).startswith("records: missing DNS"), told
+    wanted = told.split("mx_wanted")[1].split("mx_found")[0]
+    assert wanted.count('"') >= 4, told
+    assert "mx_ready = false" in told

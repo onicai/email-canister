@@ -9,6 +9,7 @@
 #include "allowlist.h"
 #include "api.h"
 #include "db.h"
+#include "domain_names.h"
 #include "mail_store.h"
 #include "outbox_store.h"
 #include "owner.h"
@@ -56,13 +57,29 @@ std::string hex(const std::vector<uint8_t> &bytes) {
   return text;
 }
 
-// What both arguments can set; what is null stays as it is
-void store_settings(const std::optional<bool> &managed,
-                    const std::optional<std::string> &bridge) {
-  if ((managed && !db::set_setting("managed", *managed ? "1" : "")) ||
-      (bridge && !store::set_bridge(*bridge)))
-    IC_API::trap("could not store the settings");
-}
+// What both arguments can set; what is null or left out stays as it is
+struct Common {
+  std::optional<bool> managed;
+  // The canister that sends the mail; the webmail; and the one that answers
+  // on the bare mail domain, if there is one
+  std::optional<std::string> bridge, webmail, domain_canister;
+
+  void append_to(CandidTypeRecord &in) {
+    in.append("managed", CandidTypeOptBool{&managed});
+    in.append("bridge", CandidTypeOptPrincipal{&bridge});
+    in.append("webmail", CandidTypeOptPrincipal{&webmail});
+    in.append("domain_canister", CandidTypeOptPrincipal{&domain_canister});
+  }
+
+  void keep() const {
+    if ((managed && !db::set_setting("managed", *managed ? "1" : "")) ||
+        (bridge && !store::set_bridge(*bridge)) ||
+        (webmail && !db::set_setting("webmail", *webmail)) ||
+        (domain_canister &&
+         !db::set_setting("domain_canister", *domain_canister)))
+      IC_API::trap("could not store the settings");
+  }
+};
 
 } // namespace
 
@@ -72,19 +89,17 @@ void install(IC_API &ic_api) {
   if (no_argument(ic_api)) return;
   std::string domain;
   std::vector<uint8_t> claim_hash;
-  std::optional<bool> managed;
-  std::optional<std::string> bridge;
+  Common common;
   CandidTypeRecord in;
   in.append("domain", CandidTypeText{&domain});
   in.append("claim_hash", CandidTypeVecNat8{&claim_hash});
-  in.append("managed", CandidTypeOptBool{&managed});
-  in.append("bridge", CandidTypeOptPrincipal{&bridge});
+  common.append_to(in);
   ic_api.from_wire(in);
   domain = lower(domain);
   if (!valid_domain(domain)) IC_API::trap("not a domain");
   if (claim_hash.size() != 32)
     IC_API::trap("claim_hash is the SHA-256 of the link's code, 32 bytes");
-  store_settings(managed, bridge);
+  common.keep();
   if (!store::set_domain(domain) ||
       !store::set_claim(hex(claim_hash),
                         static_cast<int64_t>(IC_API::time()) + k_claim_ns))
@@ -94,14 +109,12 @@ void install(IC_API &ic_api) {
 uint64_t upgrade(IC_API &ic_api) {
   if (no_argument(ic_api)) return 0;
   uint64_t hold_seconds = 0;
-  std::optional<bool> managed;
-  std::optional<std::string> bridge;
+  Common common;
   CandidTypeRecord in;
   in.append("hold_seconds", CandidTypeNat64{&hold_seconds});
-  in.append("managed", CandidTypeOptBool{&managed});
-  in.append("bridge", CandidTypeOptPrincipal{&bridge});
+  common.append_to(in);
   ic_api.from_wire(in);
-  store_settings(managed, bridge);
+  common.keep();
   return hold_seconds;
 }
 
@@ -121,5 +134,6 @@ void claim_admin() {
   const std::string refused =
       store::claim_admin(ic_api.get_caller().get_text(), code, now_ns);
   if (!refused.empty()) IC_API::trap(refused);
+  names::begin();
   ic_api.to_wire();
 }

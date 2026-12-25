@@ -1,6 +1,7 @@
 #include "api.h"
 #include "db.h"
 #include "dev_hooks.h"
+#include "domain_names.h"
 #include "hold.h"
 #include "ic_api.h"
 #include "ingest.h"
@@ -19,6 +20,7 @@ void canister_init() {
   ingest::start(ic_api.get_canister_self().get_text());
   outbox::start(ic_api.get_canister_self().get_text());
   release::start();
+  names::start(ic_api.get_canister_self().get_text());
 }
 
 void canister_post_upgrade() {
@@ -28,5 +30,6 @@ void canister_post_upgrade() {
   ingest::start(ic_api.get_canister_self().get_text());
   outbox::start(ic_api.get_canister_self().get_text());
   release::start();
+  names::start(ic_api.get_canister_self().get_text());
   dev_record_cost(__func__);
 }

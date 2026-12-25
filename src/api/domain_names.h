@@ -1,0 +1,25 @@
+// The deployment's own names, and whether the internet knows them: the mail
+// domain, whose website tells the mail gateway where the mail goes, the
+// webmail's addresses, and the MX records. Asks the IC's custom-domain
+// service, registers a name there once its DNS records are right, and shows
+// the admins what is still missing.
+//
+// Only in a deployment that was told the ids of its webmail and of its domain
+// canister, by whoever installs it (setup.h). The results are on the heap: an
+// upgrade asks again.
+
+#pragma once
+
+#include <string>
+
+namespace names {
+
+// Goes on with the checks that began with the one-time link, if they are not
+// done. Timers do not survive an upgrade: call from init and post_upgrade.
+void start(const std::string &self);
+
+// From now on they run by themselves: often at first, then rarer, until every
+// name works, for four weeks at most
+void begin();
+
+} // namespace names

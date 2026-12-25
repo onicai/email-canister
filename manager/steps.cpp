@@ -37,6 +37,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "api.h"
@@ -264,13 +265,23 @@ std::vector<IC_Blob> piece_hashes(int64_t release, int64_t part) {
 }
 
 // The post_upgrade argument: the deployment refuses mail for a while, and from
-// then on leaves its releases to the manager
-IC_Blob hold_argument(int64_t part) {
-  // The webmail refuses nothing, and reads no argument
-  if (part != jobs::k_backend) return {'D', 'I', 'D', 'L', 0, 0};
+// then on leaves its releases to the manager. It also learns the ids of its
+// other canisters.
+IC_Blob hold_argument(const Job &job) {
+  // The webmail refuses nothing, and keeps its settings
+  if (job.part != jobs::k_backend) return {'D', 'I', 'D', 'L', 0, 0};
   CandidTypeRecord hold;
   hold.append("hold_seconds", CandidTypeNat64{rules::present().hold_seconds});
   hold.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
+  for (const auto &[name, part] :
+       {std::pair{"webmail", jobs::k_webmail},
+        std::pair{"domain_canister", jobs::k_domain}}) {
+    Query found("SELECT target FROM job_parts WHERE job = ? AND part = ?",
+                job.id, part);
+    std::optional<std::string> id;
+    if (found.next()) id = found.text(0);
+    hold.append(name, CandidTypeOptPrincipal{id});
+  }
   CandidArgs args;
   args.append(hold);
   return CandidSerialize(args).get_B().vec_uint8_t();
@@ -899,7 +910,7 @@ IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
   auto installed = co_await made(
       job.step, IC_Management::install_chunked_code(
                     CandidTypePrincipal{job.on}, upgrade_mode(), pieces,
-                    from_hex(job.wanted()), hold_argument(job.part)));
+                    from_hex(job.wanted()), hold_argument(job)));
   if (gone(run)) co_return false;
   answered(job, error_of(installed));
   co_return true;

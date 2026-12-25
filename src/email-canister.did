@@ -200,6 +200,29 @@ type ExportChunkRequest = record { offset : nat64; length : nat64 };
 type ExportChunk = record { data : blob; size : nat64; started_ns : nat64 };
 // managed: others install its releases, so mail_me names no newer one
 type Settings = record { domain : text; bridge : opt principal; managed : bool };
+// Whether the deployment's names work, by its last check
+type Names = record {
+    // The mail domain and the webmail's addresses
+    names : vec NameState;
+    // The MX records that the mail domain needs and those it has, each a mail
+    // host with its priority before it; null when they could not be had
+    mx_wanted : opt vec text;
+    mx_found : opt vec text;
+    mx_ready : bool;
+    problem : text; // why the webmail's addresses are not in names, or empty
+    checked_ns : opt nat64; // null before the first check
+};
+// canister: which one must answer on the name; null for a website that is not
+// on a canister of the deployment. state: "ready"; "registering", which takes
+// some minutes; "records", a DNS record is missing or wrong; "website", the
+// website does not name this mail server; "unknown", there was no answer.
+// problem: what is wrong, or empty.
+type NameState = record {
+    name : text;
+    canister : opt principal;
+    state : text;
+    problem : text;
+};
 
 // A calendar event: one VEVENT block (RFC 5545) with lines ending in CRLF,
 // whose UID line is the uid, and the span it covers in UTC seconds, with a
@@ -280,18 +303,23 @@ service : () -> {
     // An installation without an argument starts empty, and a controller sets
     // it up. With the argument
     //   (record { domain : text; claim_hash : blob; managed : opt bool;
-    //             bridge : opt principal })
+    //             bridge : opt principal; webmail : opt principal;
+    //             domain_canister : opt principal })
     // it has these settings from the start. claim_hash is the SHA-256 of a
     // random code: whoever is signed in and calls claim_admin with that code
     // first, within 7 days, is given the admin role. managed: others install
-    // its releases, so it does not look for newer ones.
+    // its releases, so it does not look for newer ones. webmail and
+    // domain_canister are the deployment's other canisters, the second the
+    // one that answers on the mail domain itself, if there is one: with the
+    // webmail's id it checks its own names, see admin_names.
     "claim_admin" : (text) -> ();
 
     // For whoever upgrades the canister, a controller. An upgrade with the
     // argument
     //   (record { hold_seconds : nat64; managed : opt bool;
-    //             bridge : opt principal })
-    // stores managed and bridge unless they are null or left out, and with
+    //             bridge : opt principal; webmail : opt principal;
+    //             domain_canister : opt principal })
+    // stores the others unless they are null or left out, and with
     // hold_seconds above 0, at most 1800, holds the
     // deployment: it answers mail with 451 and every change with "busy:", and
     // sends nothing, so that a snapshot from before the upgrade can still be
@@ -317,12 +345,23 @@ service : () -> {
     // The newest release's version.txt, as every node agrees on it: 200 and
     // the version, or 404 for anything else
     "release_transform" : (HttpTransformArgs) -> (HttpOutcallResult) query;
+    // What the custom-domain service, a website or a DoH resolver says of a
+    // name, as every node agrees on it
+    "names_transform" : (HttpTransformArgs) -> (HttpOutcallResult) query;
 
     // Admins only: the controllers, and whoever was given the admin role
     "admin_set_domain" : (text) -> ();
     // This one is for controllers only: the bridge sees all that is sent
     "admin_set_bridge" : (principal) -> ();
     "admin_settings" : () -> (Settings) query;
+    // Null when the deployment was not told its webmail's id, and so checks
+    // nothing. After the one-time link was used it checks by itself, for four
+    // weeks or until everything works, and it registers a name with the IC's
+    // custom-domain service once the name's DNS records are right.
+    "admin_names" : () -> (opt Names) query;
+    // Checks now, which takes some seconds; within 15 seconds of the last
+    // check it replies what that found
+    "admin_names_check" : () -> (Names);
     "admin_create_mailbox" : (NewMailbox) -> ();
     // The third argument, the mailbox's uidvalidity as listed, refuses the
     // call if the address was created again since

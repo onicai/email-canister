@@ -57,6 +57,8 @@ ADMIN_CALLS = {
     "admin_set_domain": '("x.example")',
     "admin_set_bridge": '(principal "aaaaa-aa")',
     "admin_settings": "()",
+    "admin_names": "()",
+    "admin_names_check": "()",
     "admin_create_mailbox": (
         '(record { local = "x"; quota_bytes = null; first_member = null })'
     ),

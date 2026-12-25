@@ -121,6 +121,12 @@ std::vector<uint8_t> argument(const Setup &setup, int64_t part) {
     r.append("claim_hash", CandidTypeVecNat8{setup.claim_hash});
     r.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
     r.append("bridge", CandidTypeOptPrincipal{std::optional<std::string>{}});
+    // For the checks of its own names
+    std::optional<std::string> domain;
+    if (!setup.domain.empty()) domain = setup.domain;
+    r.append("webmail",
+             CandidTypeOptPrincipal{std::optional<std::string>{setup.webmail}});
+    r.append("domain_canister", CandidTypeOptPrincipal{domain});
   } else {
     r.append("backend", CandidTypePrincipal{setup.backend});
 #ifdef MANAGER_TEST_HOOKS

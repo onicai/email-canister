@@ -77,6 +77,7 @@ RULES = {
     # Called by the management canister, whose calls are not inspected
     "dkim_transform": CONTROLLERS,
     "release_transform": CONTROLLERS,
+    "names_transform": CONTROLLERS,
     # Sent as a query; the update call after it is refused for what it asks
     "http_request": CONTROLLERS,
     "http_request_update": "",

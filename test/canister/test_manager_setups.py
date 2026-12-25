@@ -160,6 +160,10 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
     # Whoever has the link becomes its admin, once
     assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
+    # It knows its other canisters, and so checks its own names
+    names = called(group, parts[0], "admin_names_check")
+    assert '"example.com"' in names and parts[2] in names
+    assert all(address in names for address in addresses) and parts[1] in names
     # The number is taken, and so are the canisters
     other = asked(group, 1, parts, mail_domain="example.org")
     assert "this number was for another deployment" in other

@@ -174,11 +174,18 @@ def candid_blob(data: bytes) -> str:
 
 def transformed(method: str, status: int, body: bytes) -> Tuple[int, str]:
     """What an HTTPS outcall's transform makes of a response"""
+    return transformed_with(method, status, body, "")
+
+
+def transformed_with(
+    method: str, status: int, body: bytes, context: str
+) -> Tuple[int, str]:
+    """The same with the context that the request named"""
     output = call(
         method,
         f"(record {{ response = record {{ status = {status} : nat; "
         'headers = vec { record { name = "Date"; value = "now" } }; '
-        f'body = blob "{candid_blob(body)}" }}; context = blob "" }})',
+        f'body = blob "{candid_blob(body)}" }}; context = blob "{context}" }})',
     )
     assert "headers = vec {}" in output
     return number(output, "status"), blob_of(output, "body").decode()
