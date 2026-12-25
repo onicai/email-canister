@@ -94,7 +94,7 @@ IC_Task<void> make(Order order) {
   IC_CanisterSettings settings;
   settings.controllers = std::vector<std::string>{orders::manager()};
   settings.freezing_threshold = k_first_reserve;
-  const IC_CallResult<CandidTypePrincipal> result =
+  IC_CallResult<CandidTypePrincipal> result =
       co_await made(IC_Management::create_canister(settings, k_first_cycles));
   if (!orders::waits(order)) {
     // It ended meanwhile. The canister is the manager's, and nobody uses it.
@@ -148,7 +148,7 @@ IC_Task<void> ask(Order order) {
   wanted.append("mail_domain", CandidTypeText{order.mail_domain});
   wanted.append("addresses", CandidTypeVecText{order.addresses});
   wanted.append("claim_hash", CandidTypeVecNat8{order.claim_hash});
-  const IC_CallResult<IC_CallReply> result = co_await made(set_up_call(wanted));
+  IC_CallResult<IC_CallReply> result = co_await made(set_up_call(wanted));
   if (!orders::waits(order)) co_return;
   if (!result) {
     // Also when the manager refuses it for now, as at its limit for a day. The
