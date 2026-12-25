@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "ic_api.h"
 #include "ic_async.h"
 
 namespace dns {

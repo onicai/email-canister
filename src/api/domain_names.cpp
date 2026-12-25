@@ -391,6 +391,11 @@ CandidTypeRecord record() {
     r.append("problem", CandidTypeText{n.problem});
     return r;
   };
+  const auto hosts = [](const std::optional<std::vector<std::string>> &list) {
+    const CandidType none = CandidTypeVecText{std::vector<std::string>{}};
+    return list ? CandidTypeOptOf(none, CandidTypeVecText{*list})
+                : CandidTypeOptOf(none);
+  };
   std::vector<CandidType> all;
   for (const Name &n : g_found.names)
     all.push_back(value(n));
@@ -398,8 +403,8 @@ CandidTypeRecord record() {
   if (g_found.checked_ns != 0) checked = g_found.checked_ns;
   CandidTypeRecord r;
   r.append("names", CandidTypeVecOf(value(Name{}), all));
-  r.append("mx_wanted", CandidTypeOptVecText{g_found.mx_wanted});
-  r.append("mx_found", CandidTypeOptVecText{g_found.mx_found});
+  r.append("mx_wanted", hosts(g_found.mx_wanted));
+  r.append("mx_found", hosts(g_found.mx_found));
   r.append("mx_ready", CandidTypeBool{g_found.mx_ready()});
   r.append("problem", CandidTypeText{g_found.problem});
   r.append("checked_ns", CandidTypeOptNat64{checked});
