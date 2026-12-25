@@ -102,41 +102,70 @@ CandidType proposal_value(const Proposal &p) {
   return r;
 }
 
-CandidType release_value(const std::string &version, const std::string &sha256,
-                         int64_t size, int64_t proposal, int64_t approved_ns) {
+CandidType release_value(const rollout::Release &release, int64_t size,
+                         int64_t webmail_size, int64_t approved_ns) {
   CandidTypeRecord r;
-  r.append("version", CandidTypeText{version});
-  r.append("sha256", CandidTypeText{sha256});
-  r.append("size", nat64(size));
-  r.append("proposal", nat64(proposal));
+  r.append("version", CandidTypeText{release.version});
+  r.append("backend_sha256", CandidTypeText{release.sha256});
+  r.append("backend_size", nat64(size));
+  r.append("webmail_sha256", CandidTypeText{release.webmail_sha256});
+  r.append("webmail_size", nat64(webmail_size));
+  r.append("proposal", nat64(release.proposal));
   r.append("approved_ns", opt_time(approved_ns));
   return r;
 }
 
+CandidType part_value(int64_t part, const std::string &canister,
+                      int64_t reserve) {
+  CandidTypeRecord r;
+  r.append("part", CandidTypeText{jobs::name_of_part(part)});
+  r.append("canister", CandidTypePrincipal{canister});
+  r.append("lowered_from_seconds", opt_time(reserve));
+  return r;
+}
+
 CandidType deployment_value(const std::string &canister, int64_t added_ns,
-                            int64_t group, int64_t ended_ns, int64_t reserve,
+                            int64_t group, int64_t ended_ns,
                             const std::string &passed) {
+  std::vector<CandidType> parts;
+  Query row("SELECT part, canister, reserve FROM parts WHERE deployment = ? "
+            "ORDER BY part",
+            canister);
+  while (row.next())
+    parts.push_back(part_value(row.integer(0), row.text(1), row.integer(2)));
   CandidTypeRecord r;
   r.append("canister", CandidTypePrincipal{canister});
+  r.append("parts", CandidTypeVecOf(part_value(0, "aaaaa-aa", 0), parts));
   r.append("added_ns", nat64(added_ns));
   r.append("group", nat64(group));
   r.append("ended_ns", opt_time(ended_ns));
-  r.append("lowered_from_seconds", opt_time(reserve));
   std::optional<std::string> sha256;
   if (!passed.empty()) sha256 = passed;
   r.append("passed", CandidTypeOptText{sha256});
   return r;
 }
 
+CandidType snapshot_value(const std::string &canister, const std::string &id) {
+  CandidTypeRecord r;
+  r.append("canister", CandidTypePrincipal{canister});
+  r.append("snapshot", CandidTypeText{id});
+  return r;
+}
+
 CandidType job_value(const jobs::Job &job) {
+  std::vector<CandidType> snapshots;
+  for (const jobs::Snapshot &kept : jobs::snapshots_of(job.id))
+    snapshots.push_back(snapshot_value(kept.canister, kept.id));
   CandidTypeRecord r;
   r.append("id", nat64(job.id));
   r.append("kind", CandidTypeText{job.kind});
   r.append("canister", CandidTypePrincipal{job.canister});
   r.append("version", CandidTypeText{job.version});
+  r.append("part", CandidTypeText{jobs::name_of_part(job.part)});
   r.append("step", CandidTypeText{job.step});
   r.append("note", CandidTypeText{job.note});
-  r.append("snapshot", CandidTypeText{job.snapshot});
+  r.append("snapshots",
+           CandidTypeVecOf(snapshot_value("aaaaa-aa", ""), snapshots));
   r.append("aside", CandidTypeBool{job.aside != 0});
   r.append("created_ns", nat64(job.created_ns));
   r.append("ended_ns", opt_time(job.ended_ns));
@@ -192,12 +221,19 @@ void releases() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   ic_api.from_wire();
   std::vector<CandidType> values;
-  Query row("SELECT version, sha256, size, proposal, approved_ns FROM releases "
-            "ORDER BY proposal DESC");
-  while (row.next())
-    values.push_back(release_value(row.text(0), row.text(1), row.integer(2),
-                                   row.integer(3), row.integer(4)));
-  ic_api.to_wire(CandidTypeVecOf(release_value("", "", 0, 0, 0), values));
+  Query row("SELECT version, sha256, size, webmail_sha256, webmail_size, "
+            "proposal, approved_ns FROM releases ORDER BY proposal DESC");
+  while (row.next()) {
+    rollout::Release release;
+    release.version = row.text(0);
+    release.sha256 = row.text(1);
+    release.webmail_sha256 = row.text(3);
+    release.proposal = row.integer(5);
+    values.push_back(
+        release_value(release, row.integer(2), row.integer(4), row.integer(6)));
+  }
+  ic_api.to_wire(
+      CandidTypeVecOf(release_value(rollout::Release{}, 0, 0, 0), values));
 }
 
 void proposals() {
@@ -248,15 +284,14 @@ void deployments() {
   ic_api.from_wire();
   std::vector<CandidType> values;
   const rules::Settings settings = rules::present();
-  Query row(
-      "SELECT canister, added_ns, ended_ns, reserve, passed FROM deployments "
-      "ORDER BY added_ns, canister");
+  Query row("SELECT canister, added_ns, ended_ns, passed FROM deployments "
+            "ORDER BY added_ns, canister");
   while (row.next())
-    values.push_back(deployment_value(
-        row.text(0), row.integer(1), rollout::group_of(settings, row.text(0)),
-        row.integer(2), row.integer(3), row.text(4)));
+    values.push_back(deployment_value(row.text(0), row.integer(1),
+                                      rollout::group_of(settings, row.text(0)),
+                                      row.integer(2), row.text(3)));
   ic_api.to_wire(
-      CandidTypeVecOf(deployment_value("aaaaa-aa", 0, 0, 0, 0, ""), values));
+      CandidTypeVecOf(deployment_value("aaaaa-aa", 0, 0, 0, ""), values));
 }
 
 void events() {

@@ -187,6 +187,62 @@ rules::Settings load(int64_t id) {
   return s;
 }
 
+// Whether a job of it is open still, which looks at the parts it had then
+bool in_hand(const std::string &deployment) {
+  return number("SELECT count(*) FROM jobs WHERE canister = ? AND "
+                "ended_ns = 0",
+                deployment) != 0;
+}
+
+// Whether the canister is part of another deployment than this one. A webmail
+// can go to another backend once its own deployment ended and no job of that
+// can touch it any more, but a backend names its deployment until it is handed
+// back.
+bool taken(const std::string &canister, const std::string &deployment) {
+  Query row("SELECT d.canister, d.ended_ns = 0 OR p.part = 0 FROM parts p "
+            "JOIN deployments d ON d.canister = p.deployment "
+            "WHERE p.canister = ? AND d.canister != ?",
+            canister, deployment);
+  return row.next() && (row.integer(1) != 0 || in_hand(row.text(0)));
+}
+
+// Adds the deployment, or begins anew with one that had ended. Replies false
+// when something changed since the proposal, so that it cannot.
+bool add_deployment(const rules::Deployment &added) {
+  const std::vector<std::string> parts = {added.backend, added.webmail,
+                                          added.domain};
+  // Another proposal may have taken one of them meanwhile
+  for (const std::string &canister : parts)
+    if (!canister.empty() && taken(canister, added.backend)) {
+      log("", added.backend + " is not added: " + canister +
+                  " is part of another deployment");
+      return false;
+    }
+  if (in_hand(added.backend)) {
+    log("", added.backend + " is not added: its last job has not ended yet");
+    return false;
+  }
+  if (run("INSERT INTO deployments(canister, added_ns) VALUES(?, ?) "
+          "ON CONFLICT(canister) DO UPDATE SET added_ns = excluded.added_ns, "
+          "ended_ns = 0, passed = '', again = 0 WHERE ended_ns != 0",
+          added.backend, now()) == 0) {
+    log("", added.backend + " is not added: the manager has it already");
+    return false;
+  }
+  // One that is no part any more is kept until it has its own reserve again
+  run("UPDATE parts SET deployment = '' WHERE deployment = ? AND "
+      "canister NOT IN (?, ?, ?)",
+      added.backend, added.backend, added.webmail, added.domain);
+  run("DELETE FROM parts WHERE deployment = '' AND reserve = 0");
+  for (size_t part = 0; part < parts.size(); ++part)
+    if (!parts[part].empty())
+      run("INSERT INTO parts(canister, deployment, part) VALUES(?, ?, ?) "
+          "ON CONFLICT(canister) DO UPDATE SET part = excluded.part, "
+          "deployment = excluded.deployment",
+          parts[part], added.backend, part);
+  return true;
+}
+
 std::string name_of(int64_t id) { return "proposal " + std::to_string(id); }
 
 int64_t add(const std::string &who, const std::string &self,
@@ -224,8 +280,8 @@ void void_resumes() {
 }
 
 void carry_out(int64_t id) {
-  Query row("SELECT kind, canister, settings, text, upgrade FROM proposals "
-            "WHERE id = ?",
+  Query row("SELECT kind, canister, settings, text, upgrade, webmail, domain "
+            "FROM proposals WHERE id = ?",
             id);
   require(row.next(), "no such proposal");
   const std::string kind = row.text(0);
@@ -233,11 +289,10 @@ void carry_out(int64_t id) {
   run("UPDATE proposals SET needed = ? WHERE id = ?",
       rules::level_of(rules::present(), kind).approvals, id);
   if (kind == "deployment") {
-    // One that had ended begins anew
-    run("INSERT INTO deployments(canister, added_ns) VALUES(?, ?) "
-        "ON CONFLICT(canister) DO UPDATE SET added_ns = excluded.added_ns, "
-        "ended_ns = 0 WHERE ended_ns != 0",
-        row.text(1), now());
+    if (!add_deployment({row.text(1), row.text(5), row.text(6)})) {
+      end(id, "void");
+      return;
+    }
   } else if (kind == "resume") {
     set_state("paused", "");
     // The others are for this pause too, not for the next one
@@ -245,8 +300,9 @@ void carry_out(int64_t id) {
     void_resumes();
   } else if (kind == "release" || kind == "urgent") {
     run("UPDATE releases SET approved_ns = ? WHERE proposal = ?", now(), id);
-    run("INSERT INTO known SELECT sha256, version FROM releases "
-        "WHERE proposal = ?",
+    run("INSERT INTO known SELECT sha256, version, 'backend' FROM releases "
+        "WHERE proposal = ?1 UNION ALL SELECT webmail_sha256, version, "
+        "'webmail' FROM releases WHERE proposal = ?1",
         id);
     rollout::begin(id);
   } else if (kind == "restore") {
@@ -356,14 +412,30 @@ int64_t due_ns(int64_t proposal, const Level &level) {
 }
 
 int64_t propose_deployment(const std::string &who, const std::string &self,
-                           const std::string &canister) {
-  require(!reserved(canister, self), "this is no deployment's backend");
+                           const Deployment &deployment) {
+  std::set<std::string> named;
+  std::string text = "add the deployment " + deployment.backend +
+                     " with the webmail " + deployment.webmail;
+  if (!deployment.domain.empty())
+    text += " and the domain canister " + deployment.domain;
+  for (const std::string &canister :
+       {deployment.backend, deployment.webmail, deployment.domain}) {
+    if (canister.empty()) continue; // it has no domain canister
+    require(!reserved(canister, self), canister + " is no deployment's");
+    require(named.insert(canister).second, canister + " is named twice");
+    require(!taken(canister, deployment.backend),
+            canister + " is part of another deployment");
+  }
   require(number("SELECT count(*) FROM deployments WHERE canister = ? AND "
                  "ended_ns = 0",
-                 canister) == 0,
+                 deployment.backend) == 0,
           "the manager has this deployment already");
-  return add(who, self, "deployment", "add the deployment " + canister,
-             canister);
+  require(!in_hand(deployment.backend),
+          "its last job has not ended yet: wait for that");
+  const int64_t id = add(who, self, "deployment", text, deployment.backend);
+  run("UPDATE proposals SET webmail = ?, domain = ? WHERE id = ?",
+      deployment.webmail, deployment.domain, id);
+  return id;
 }
 
 int64_t propose_resume(const std::string &who, const std::string &self) {
@@ -373,20 +445,27 @@ int64_t propose_resume(const std::string &who, const std::string &self) {
 
 int64_t propose_release(const std::string &who, const std::string &self,
                         const std::string &version, const std::string &sha256,
-                        bool urgent) {
+                        const std::string &webmail_sha256, bool urgent) {
   require(uploads::is_version(version), "a version is X.Y.Z");
-  require(number("SELECT count(*) FROM releases WHERE version = ? OR "
-                 "sha256 = ?",
-                 version, sha256) == 0,
-          "this version or this wasm is a release already, or proposed as one");
-  // Else one name could stand for two wasms, here or in what people checked
-  require(number("SELECT count(*) FROM known WHERE version = ? OR sha256 = ?",
-                 version, sha256) == 0,
-          "this version or this wasm was approved before: it takes a new one");
+  require(sha256 != webmail_sha256,
+          "the backend and the webmail are two wasms");
+  for (const std::string &wasm : {sha256, webmail_sha256}) {
+    require(number("SELECT count(*) FROM releases WHERE version = ?1 OR "
+                   "sha256 = ?2 OR webmail_sha256 = ?2",
+                   version, wasm) == 0,
+            "this version or this wasm is a release already, or proposed as "
+            "one");
+    // Else one name could stand for two wasms, here or in what people checked
+    require(number("SELECT count(*) FROM known WHERE version = ? OR sha256 = ?",
+                   version, wasm) == 0,
+            "this version or this wasm was approved before: it takes a new "
+            "one");
+  }
   const int64_t id = add(who, self, urgent ? "urgent" : "release",
                          std::string(urgent ? "urgent release " : "release ") +
-                             version + ", sha256 " + sha256);
-  uploads::make_release(who, id, version, sha256);
+                             version + ", backend sha256 " + sha256 +
+                             ", webmail sha256 " + webmail_sha256);
+  uploads::make_release(who, id, version, sha256, webmail_sha256);
   return id;
 }
 
@@ -395,8 +474,9 @@ int64_t propose_restore(const std::string &who, const std::string &self,
   const std::string canister = jobs::restorable(upgrade);
   const int64_t id =
       add(who, self, "restore",
-          "restore the snapshot of job " + std::to_string(upgrade) + " on " +
-              canister + ", which loses the mail that came in since",
+          "restore the snapshots from before job " + std::to_string(upgrade) +
+              " on " + canister +
+              " and its other parts, which loses the mail that came in since",
           canister);
   run("UPDATE proposals SET upgrade = ? WHERE id = ?", upgrade, id);
   return id;
@@ -411,7 +491,8 @@ int64_t propose_hand_back(const std::string &who, const std::string &self,
   // The IC's most is 10. Without one, nobody could ever repair it.
   const std::set<std::string> sorted(controllers.begin(), controllers.end());
   require(!sorted.empty() && sorted.size() <= 10, "name 1 to 10 controllers");
-  std::string text = "hand the deployment " + canister + " back to";
+  std::string text =
+      "hand the deployment " + canister + ", with all its parts, back to";
   for (const std::string &controller : sorted) {
     require(!reserved(controller, self),
             controller + " cannot be its controller");

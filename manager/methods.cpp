@@ -95,22 +95,28 @@ void canister_inspect_message() {
 void upload_start() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   const std::string who = require_approver(ic_api);
+  std::string program;
   uint64_t size = 0;
-  ic_api.from_wire(CandidTypeNat64{&size});
-  uploads::start(who, size);
+  CandidArgs args;
+  args.append(CandidTypeText{&program});
+  args.append(CandidTypeNat64{&size});
+  ic_api.from_wire(args);
+  uploads::start(who, program, size);
   ic_api.to_wire();
 }
 
 void upload_chunk() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   const std::string who = require_approver(ic_api);
+  std::string program;
   uint64_t number = 0;
   std::vector<uint8_t> data;
   CandidArgs args;
+  args.append(CandidTypeText{&program});
   args.append(CandidTypeNat64{&number});
   args.append(CandidTypeVecNat8{&data});
   ic_api.from_wire(args);
-  const int64_t left = uploads::add(who, number, data);
+  const int64_t left = uploads::add(who, program, number, data);
   ic_api.to_wire(CandidTypeNat64{static_cast<uint64_t>(left)});
 }
 
@@ -122,19 +128,27 @@ void propose() {
   std::string canister;
   std::string version;
   std::string sha256;
+  std::string webmail_sha256;
+  rules::Deployment added;
+  std::optional<std::string> domain;
   bool urgent = false;
   uint64_t upgrade = 0;
   std::vector<std::string> controllers;
   rules::Settings proposed;
   CandidTypeRecord release;
   release.append("version", CandidTypeText{&version});
-  release.append("sha256", CandidTypeText{&sha256});
+  release.append("backend_sha256", CandidTypeText{&sha256});
+  release.append("webmail_sha256", CandidTypeText{&webmail_sha256});
   release.append("urgent", CandidTypeBool{&urgent});
+  CandidTypeRecord deployment;
+  deployment.append("backend", CandidTypePrincipal{&added.backend});
+  deployment.append("webmail", CandidTypePrincipal{&added.webmail});
+  deployment.append("domain", CandidTypeOptPrincipal{&domain});
   CandidTypeRecord hand_back;
   hand_back.append("canister", CandidTypePrincipal{&canister});
   hand_back.append("controllers", CandidTypeVecPrincipal{&controllers});
   CandidTypeVariant action{&kind};
-  action.append("add_deployment", CandidTypePrincipal{&canister});
+  action.append("add_deployment", deployment);
   action.append("resume", CandidTypeNull{});
   action.append("release", release);
   action.append("restore", CandidTypeNat64{&upgrade});
@@ -143,11 +157,13 @@ void propose() {
   ic_api.from_wire(action);
 
   int64_t id = 0;
+  added.domain = domain.value_or("");
   if (kind == "add_deployment")
-    id = rules::propose_deployment(who, g_self, canister);
+    id = rules::propose_deployment(who, g_self, added);
   else if (kind == "resume") id = rules::propose_resume(who, g_self);
   else if (kind == "release")
-    id = rules::propose_release(who, g_self, version, sha256, urgent);
+    id = rules::propose_release(who, g_self, version, sha256, webmail_sha256,
+                                urgent);
   else if (kind == "restore")
     id = rules::propose_restore(who, g_self, static_cast<int64_t>(upgrade));
   else if (kind == "hand_back")

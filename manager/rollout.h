@@ -32,7 +32,8 @@ const int64_t k_last_group = 3;
 struct Release {
   int64_t proposal{0};
   std::string version;
-  std::string sha256;
+  std::string sha256; // of its backend
+  std::string webmail_sha256;
   int64_t group{0};    // the last one it may go to
   int64_t since_ns{0}; // since when
 };
@@ -65,14 +66,14 @@ void try_again(const std::string &who, const std::string &canister);
 // The upgrade that due() gave begins
 void begins(const std::string &canister);
 
-// The one place where a release passes at a deployment: the last look asked the
-// deployment itself, and the IC says that it runs this wasm
+// The one place where a release passes at a deployment: the last look asked each
+// of its parts, and the IC says that they run the release's wasms
 void passes(const jobs::Job &job);
 
-// A wasm is about to be installed there: what passed before counts no more
+// A wasm is about to be installed on one of its parts: what passed before counts no more
 void changes(const std::string &canister);
 
-// A snapshot is about to be loaded there: what passed counts no more, nor does
+// A snapshot is about to be loaded on one of its parts: what passed counts no more, nor does
 // it get the release again until people ask for that once more
 void goes_back(const std::string &canister);
 

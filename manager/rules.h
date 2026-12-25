@@ -38,13 +38,20 @@ void begin(const Settings &settings, const std::string &self);
 Settings present();
 bool is_approver(const std::string &principal);
 
+// The canisters of a deployment to add; `domain` is empty without one
+struct Deployment {
+  std::string backend;
+  std::string webmail;
+  std::string domain;
+};
+
 // Each replies the new proposal's id
 int64_t propose_deployment(const std::string &who, const std::string &self,
-                           const std::string &canister);
+                           const Deployment &deployment);
 int64_t propose_resume(const std::string &who, const std::string &self);
 int64_t propose_release(const std::string &who, const std::string &self,
                         const std::string &version, const std::string &sha256,
-                        bool urgent);
+                        const std::string &webmail_sha256, bool urgent);
 int64_t propose_restore(const std::string &who, const std::string &self,
                         int64_t upgrade);
 int64_t propose_hand_back(const std::string &who, const std::string &self,

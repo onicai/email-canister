@@ -15,6 +15,7 @@ import hashlib
 import re
 import sqlite3
 import time
+import zlib
 from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List
@@ -32,6 +33,8 @@ from .support import (
     icp,
     icp_any,
     number,
+    outer,
+    records,
     text,
     wait_until,
 )
@@ -45,8 +48,8 @@ WASM = b"\0asm\1\0\0\0"
 
 # An approver's methods, each with an argument it takes
 APPROVER_CALLS = {
-    "upload_start": "(8 : nat64)",
-    "upload_chunk": '(0 : nat64, blob "x")',
+    "upload_start": '("backend", 8 : nat64)',
+    "upload_chunk": '("backend", 0 : nat64, blob "x")',
     "propose": "(variant { resume })",
     "approve": '(1 : nat64, "x")',
     "confirm_check": '("1.3.0", 1 : nat64)',
@@ -151,25 +154,49 @@ def events() -> str:
     return ask("events", "(record { before = null; limit = 100 : nat64 })")
 
 
-def upload(data: bytes = WASM, identity: str = USER_A) -> str:
+def deployment(backend: str, webmail: str = "", domain: str = "") -> str:
+    """The action that adds it, with a webmail of its own"""
+    number_of = zlib.crc32(backend.encode())
+    last = f'opt principal "{domain}"' if domain else "null"
+    return (
+        f'add_deployment = record {{ backend = principal "{backend}"; '
+        f'webmail = principal "{webmail or fake_principal(number_of)}"; '
+        f"domain = {last} }}"
+    )
+
+
+def upload(data: bytes = WASM, identity: str = USER_A, program: str = "backend") -> str:
     """Uploads the wasm, and returns its sha256"""
-    assert ask("upload_start", f"({len(data)} : nat64)", identity) == "()"
+    begin = f'("{program}", {len(data)} : nat64)'
+    assert ask("upload_start", begin, identity) == "()"
     for n, at in enumerate(range(0, len(data), MIB)):
         piece = candid_blob(data[at : at + MIB])
-        left = new_id(ask("upload_chunk", f'({n} : nat64, blob "{piece}")', identity))
+        argument = f'("{program}", {n} : nat64, blob "{piece}")'
+        left = new_id(ask("upload_chunk", argument, identity))
         assert left == (len(data) - 1) // MIB - n
     return hashlib.sha256(data).hexdigest()
+
+
+def webmail_of(data: bytes) -> bytes:
+    """Another small wasm, that goes with this backend"""
+    return WASM + b"\0\x05\4" + hashlib.sha256(data).digest()[:4]
+
+
+def release_action(
+    version: str, sha256: str, webmail_sha256: str, urgent: bool = False
+) -> str:
+    return (
+        f'release = record {{ version = "{version}"; backend_sha256 = "{sha256}"; '
+        f'webmail_sha256 = "{webmail_sha256}"; urgent = {str(urgent).lower()} }}'
+    )
 
 
 def release(
     version: str = "1.3.0", urgent: bool = False, data: bytes = WASM, by: str = USER_A
 ) -> int:
     sha256 = upload(data, by)
-    return propose(
-        f'release = record {{ version = "{version}"; sha256 = "{sha256}"; '
-        f"urgent = {str(urgent).lower()} }}",
-        by,
-    )
+    webmail = upload(webmail_of(data), by, "webmail")
+    return propose(release_action(version, sha256, webmail, urgent), by)
 
 
 def approved() -> bool:
@@ -254,7 +281,7 @@ def test__a_release_takes_two_approvals_and_the_wait(identity: str) -> None:
         assert state(wanted) == "open" and not approved()
     wait_for(wanted)
     assert approved()
-    assert number(ask("releases"), "size") == len(WASM)
+    assert number(ask("releases"), "backend_size") == len(WASM)
 
 
 def test__an_approval_names_the_proposals_hash(identity: str) -> None:
@@ -272,43 +299,57 @@ def test__an_approval_names_the_proposals_hash(identity: str) -> None:
     assert "no such proposal" in ask("approve", '(99 : nat64, "x")', USER_B)
 
 
-def test__a_release_is_the_wasm_that_was_uploaded() -> None:
+def test__a_release_is_the_two_wasms_that_were_uploaded() -> None:
     other = hashlib.sha256(b"other").hexdigest()
-    action = (
-        '(variant { release = record { version = "1.3.0"; '
-        f'sha256 = "{other}"; urgent = false }} }})'
-    )
-    assert "upload the whole wasm first" in ask("propose", action, USER_A)
+
+    def said(version: str, one: str, two: str, by: str = USER_A) -> str:
+        action = release_action(version, one, two)
+        return ask("propose", f"(variant {{ {action} }})", by)
+
+    assert "whole wasm of the backend first" in said("1.3.0", other, "x")
     sha256 = upload()
-    assert f"your upload has the sha256 {sha256}" in ask("propose", action, USER_A)
-    # Nor may another approver propose it as theirs
-    action = action.replace(other, sha256)
-    assert "upload the whole wasm first" in ask("propose", action, USER_B)
+    wrong = f"upload of the backend has the sha256 {sha256}"
+    assert wrong in said("1.3.0", other, "x")
+    assert "whole wasm of the webmail first" in said("1.3.0", sha256, other)
+    webmail = upload(webmail_of(WASM), program="webmail")
+    wrong = f"upload of the webmail has the sha256 {webmail}"
+    assert wrong in said("1.3.0", sha256, other)
+    assert "are two wasms" in said("1.3.0", sha256, sha256)
+    # Nor may another approver propose them as theirs
+    assert "upload the whole wasm" in said("1.3.0", sha256, webmail, USER_B)
     for version in ("1.3", "1.3.0.1", "1.3.x", "01.3.0", "", "1..3"):
-        wrong = action.replace("1.3.0", version)
-        assert "a version is X.Y.Z" in ask("propose", wrong, USER_A), version
-    new_id(ask("propose", action, USER_A))
-    upload(identity=USER_B)
-    assert "is a release already" in ask("propose", action, USER_B)
+        assert "a version is X.Y.Z" in said(version, sha256, webmail), version
+    wanted = new_id(said("1.3.0", sha256, webmail))
+    # Approvers compare both with the release's notes
+    told = text(proposal(wanted), "text")
+    assert told == (f"release 1.3.0, backend sha256 {sha256}, webmail sha256 {webmail}")
+    assert "is a release already" in said("1.3.0", other, "x", USER_B)
+    # Neither wasm under another version, nor as the other program
+    for one, two in ((sha256, other), (other, webmail), (webmail, sha256)):
+        assert "is a release already" in said("1.4.0", one, two, USER_B)
 
 
 def test__an_upload_comes_in_whole_pieces() -> None:
     data = WASM + bytes(range(256)) * 4096  # 1 MiB and 8 bytes
     assert "start the upload first" in ask(
-        "upload_chunk", '(0 : nat64, blob "x")', USER_A
+        "upload_chunk", '("backend", 0 : nat64, blob "x")', USER_A
     )
-    assert "1 byte to 20 MiB" in ask("upload_start", "(0 : nat64)", USER_A)
-    large = f"({20 * MIB + 1} : nat64)"
+    assert "1 byte to 20 MiB" in ask("upload_start", '("backend", 0 : nat64)', USER_A)
+    large = f'("backend", {20 * MIB + 1} : nat64)'
     assert "1 byte to 20 MiB" in ask("upload_start", large, USER_A)
-    ask("upload_start", f"({len(data)} : nat64)", USER_A)
+    ask("upload_start", f'("backend", {len(data)} : nat64)', USER_A)
     assert "the next piece is number 0" in ask(
-        "upload_chunk", '(1 : nat64, blob "x")', USER_A
+        "upload_chunk", '("backend", 1 : nat64, blob "x")', USER_A
     )
     assert f"piece 0 has {MIB} bytes" in ask(
-        "upload_chunk", '(0 : nat64, blob "x")', USER_A
+        "upload_chunk", '("backend", 0 : nat64, blob "x")', USER_A
+    )
+    assert "a backend and a webmail" in ask(
+        "upload_start", '("bridge", 8 : nat64)', USER_A
     )
     release(data=data)
-    assert number(ask("releases"), "size") == len(data)
+    assert number(ask("releases"), "backend_size") == len(data)
+    assert number(ask("releases"), "webmail_size") == len(webmail_of(data))
 
 
 def test__an_urgent_release_takes_three_approvals() -> None:
@@ -340,11 +381,17 @@ def test__one_approver_cancels_or_withdraws_a_release() -> None:
     assert state(again) == "cancelled" and "version" not in ask("releases")
     assert "the proposal is cancelled" in ask("cancel", f"({again} : nat64)", USER_B)
     # Not any more once it was approved: neither its version nor its wasm
-    for version, data in (("1.3.0", WASM + b"\0"), ("1.4.0", WASM)):
-        sha256 = upload(data)
-        action = f'release = record {{ version = "{version}"; sha256 = "{sha256}"; '
-        said = ask("propose", f"(variant {{ {action} urgent = false }} }})", USER_A)
-        assert "was approved before" in said
+    old, webmail = (
+        hashlib.sha256(data).hexdigest() for data in (WASM, webmail_of(WASM))
+    )
+    for version, one, two in (
+        ("1.3.0", "x", "y"),
+        ("1.4.0", old, "y"),
+        ("1.4.0", "x", webmail),
+    ):
+        action = release_action(version, one, two)
+        said = ask("propose", f"(variant {{ {action} }})", USER_A)
+        assert "was approved before" in said, (version, one, two)
 
 
 def test__pausing_takes_one_and_going_on_two() -> None:
@@ -374,14 +421,14 @@ def test__pausing_takes_one_and_going_on_two() -> None:
 def test__the_settings_name_the_groups(four: Dict[str, str]) -> None:
     first, second, other = (fake_principal(seed) for seed in (5, 6, 7))
     for canister in (first, second, other):
-        approve(propose(f'add_deployment = principal "{canister}"'), USER_A, USER_B)
+        approve(propose(deployment(canister)), USER_A, USER_B)
     assert ask("deployments").count("group = 3") == 3
     groups = {"group_1": canisters(5), "group_2": canisters(6)}
     wanted = propose(f"settings = {settings(list(four.values()), **groups)}")
     assert f"; group 1: {first}; group 2: {second}; " in proposal(wanted)
     approve(wanted, USER_A, USER_B, USER_C)
     wait_for(wanted)
-    listed = ask("deployments").split("record {")[1:]
+    listed = [outer(each) for each in records(ask("deployments"))]
     found = {
         text(d.replace("principal ", ""), "canister"): number(d, "group")
         for d in listed
@@ -391,25 +438,57 @@ def test__the_settings_name_the_groups(four: Dict[str, str]) -> None:
 
 def test__adding_a_deployment_takes_two(identity: str) -> None:
     canister = fake_principal(7)
-    wanted = propose(f'add_deployment = principal "{canister}"')
+    wanted = propose(deployment(canister))
     approve(wanted, USER_A)
     assert canister not in ask("deployments")
     approve(wanted, USER_B)
     assert canister in ask("deployments")
-    again = f'(variant {{ add_deployment = principal "{canister}" }})'
+    again = f"(variant {{ {deployment(canister)} }})"
     assert "has this deployment already" in ask("propose", again, USER_A)
     this = canister_id(MANAGER, identity)
-    itself = f'(variant {{ add_deployment = principal "{this}" }})'
-    assert "no deployment's backend" in ask("propose", itself, USER_A)
+    itself = f"(variant {{ {deployment(this)} }})"
+    assert "is no deployment's" in ask("propose", itself, USER_A)
+
+    def refused(why: str, *parts: str) -> None:
+        action = f"(variant {{ {deployment(*parts)} }})"
+        assert why in ask("propose", action, USER_A), parts
+
+    webmail, domain, new = (fake_principal(seed) for seed in (8, 9, 10))
+    refused("is named twice", new, new)
+    refused("is named twice", new, webmail, webmail)
+    refused("is no deployment's", new, this)
+    # A canister is part of one deployment only
+    refused("part of another deployment", new, canister)
+    refused("part of another deployment", new, webmail, canister)
+    first = propose(deployment(new, webmail, domain))
+    assert text(proposal(first), "text") == (
+        f"add the deployment {new} with the webmail {webmail} and the domain "
+        f"canister {domain}"
+    )
+    # Two at once: the one that takes effect first has it
+    second = propose(deployment(fake_principal(11), webmail))
+    for each in (first, second):
+        approve(each, USER_A, USER_B)
+    listed = ask("deployments")
+    assert domain in listed and fake_principal(11) not in listed
+    assert "is not added" in events()
+    assert state(first) == "done" and state(second) == "void"
+    # Nor does a deployment change its webmail that way
+    first, second = (
+        propose(deployment(fake_principal(12), fake_principal(seed)))
+        for seed in (13, 14)
+    )
+    for each in (first, second):
+        approve(each, USER_A, USER_B)
+    assert fake_principal(14) not in ask("deployments")
+    assert state(first) == "done" and state(second) == "void"
 
 
 def test__new_settings_replace_the_approvers(
     identity: str, four: Dict[str, str]
 ) -> None:
     lost, others = four[USER_C], [p for who, p in four.items() if who != USER_C]
-    pending, once = release(), propose(
-        f'add_deployment = principal "{fake_principal(5)}"'
-    )
+    pending, once = release(), propose(deployment(fake_principal(5)))
     approve(once, USER_C)
     upload(WASM + b"\1", USER_C)
 
@@ -504,9 +583,7 @@ def test__a_proposal_without_enough_approvals_expires(
     approve(wanted, USER_A)
     removal = propose(f"settings = {settings(others, **times)}")
     approve(removal, USER_A, USER_B, USER_C)
-    short, enough = (
-        propose(f'add_deployment = principal "{fake_principal(n)}"') for n in (8, 9)
-    )
+    short, enough = (propose(deployment(fake_principal(n))) for n in (8, 9))
     approve(short, USER_B, USER_C)
     approve(enough, USER_B, USER_C)
     before = due(enough)
@@ -525,8 +602,8 @@ def test__a_proposal_without_enough_approvals_expires(
 
 def test__an_approver_has_at_most_five_open() -> None:
     for n in range(5):
-        propose(f'add_deployment = principal "{fake_principal(20 + n)}"')
-    sixth = f'(variant {{ add_deployment = principal "{fake_principal(30)}" }})'
+        propose(deployment(fake_principal(20 + n)))
+    sixth = f"(variant {{ {deployment(fake_principal(30))} }})"
     assert "5 proposals open" in ask("propose", sixth, USER_A)
     new_id(ask("propose", sixth, USER_B))
 
@@ -564,7 +641,10 @@ def test__a_backup_is_the_whole_database(tmp_path: Path) -> None:
     file.write_bytes(found)
     with sqlite3.connect(file) as copy:
         assert copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-        pieces = copy.execute("SELECT data FROM release_pieces ORDER BY number")
+        pieces = copy.execute(
+            "SELECT data FROM release_pieces WHERE program = 'backend' "
+            "ORDER BY number"
+        )
         assert b"".join(row[0] for row in pieces) == data
         assert copy.execute("SELECT count(*) FROM approvals").fetchone() == (1,)
         # The log only grows, whatever a later release's code asks of it

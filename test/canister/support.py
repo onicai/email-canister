@@ -75,6 +75,29 @@ def text(output: str, field: str) -> str:
     return found.group(1)
 
 
+def records(output: str) -> List[str]:
+    """The records of a vec, without splitting those within them"""
+    found, depth, begin, quoted = [], 0, 0, False
+    for at, char in enumerate(output):
+        if char == '"' and output[at - 1] != "\\":
+            quoted = not quoted
+        if quoted or char not in "{}":
+            continue
+        depth += 1 if char == "{" else -1
+        if char == "{" and depth == 2:
+            begin = at + 1
+        elif char == "}" and depth == 1:
+            found.append(output[begin:at])
+    return found
+
+
+def outer(record: str) -> str:
+    """The record's own fields, without the records within it"""
+    while (less := re.sub(r"\{[^{}]*\}", "", record)) != record:
+        record = less
+    return record
+
+
 def stats() -> Dict[str, int]:
     output = call("admin_ingest_stats")
     names = ("queued", "indexed", "quarantined", "quarantined_moves")

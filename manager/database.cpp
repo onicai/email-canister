@@ -44,6 +44,8 @@ CREATE TABLE proposals(
   -- deployment, resume, release, urgent, restore, hand_back or settings
   kind TEXT NOT NULL,
   canister TEXT NOT NULL DEFAULT '', -- of a deployment
+  webmail TEXT NOT NULL DEFAULT '', -- of a deployment to add, and its domain
+  domain TEXT NOT NULL DEFAULT '', -- canister, if it has one
   upgrade INTEGER NOT NULL DEFAULT 0, -- the job to undo
   settings INTEGER NOT NULL DEFAULT 0, -- the ones proposed
   present INTEGER NOT NULL, -- the settings when it was made
@@ -73,21 +75,26 @@ CREATE TABLE controllers( -- that a deployment handed back gets
 ) WITHOUT ROWID;
 
 CREATE TABLE uploads(
-  principal TEXT PRIMARY KEY,
-  size INTEGER NOT NULL
+  principal TEXT NOT NULL,
+  program TEXT NOT NULL, -- backend or webmail
+  size INTEGER NOT NULL,
+  PRIMARY KEY(principal, program)
 ) WITHOUT ROWID;
 CREATE TABLE upload_pieces(
   principal TEXT NOT NULL,
+  program TEXT NOT NULL,
   number INTEGER NOT NULL,
   data BLOB NOT NULL,
-  PRIMARY KEY(principal, number)
+  PRIMARY KEY(principal, program, number)
 );
 
 CREATE TABLE releases(
   proposal INTEGER PRIMARY KEY,
   version TEXT NOT NULL UNIQUE,
-  sha256 TEXT NOT NULL UNIQUE,
+  sha256 TEXT NOT NULL UNIQUE, -- the backend's
   size INTEGER NOT NULL,
+  webmail_sha256 TEXT NOT NULL UNIQUE,
+  webmail_size INTEGER NOT NULL,
   approved_ns INTEGER NOT NULL DEFAULT 0,
   -- The last group it may go to: 0 for all but the present one
   reached INTEGER NOT NULL DEFAULT 0,
@@ -95,24 +102,32 @@ CREATE TABLE releases(
 );
 CREATE TABLE release_pieces( -- 1 MiB each, as an install takes them
   proposal INTEGER NOT NULL,
+  program TEXT NOT NULL,
   number INTEGER NOT NULL,
   data BLOB NOT NULL,
-  PRIMARY KEY(proposal, number)
+  PRIMARY KEY(proposal, program, number)
 );
 
 CREATE TABLE known( -- every release ever approved, also one withdrawn since
   sha256 TEXT PRIMARY KEY,
-  version TEXT NOT NULL
+  version TEXT NOT NULL,
+  program TEXT NOT NULL
 ) WITHOUT ROWID;
 
 CREATE TABLE deployments(
-  canister TEXT PRIMARY KEY,
+  canister TEXT PRIMARY KEY, -- its backend
   added_ns INTEGER NOT NULL,
   ended_ns INTEGER NOT NULL DEFAULT 0, -- gets no more releases: rollout.h
-  -- The wasm that passed its check here, and that nothing was installed or
-  -- restored over since; or empty. Only rollout.cpp reads and writes it.
+  -- The release, by its backend's wasm, that passed its check here on all
+  -- parts, and that nothing was installed or restored over since; or empty.
+  -- Only rollout.cpp reads and writes it.
   passed TEXT NOT NULL DEFAULT '',
-  again INTEGER NOT NULL DEFAULT 0, -- people asked for another try
+  again INTEGER NOT NULL DEFAULT 0 -- people asked for another try
+) WITHOUT ROWID;
+CREATE TABLE parts( -- the canisters of the deployments: jobs.h
+  canister TEXT PRIMARY KEY,
+  deployment TEXT NOT NULL, -- its backend; empty once it is no part any more
+  part INTEGER NOT NULL,
   -- Its own freezing threshold in seconds, while the manager lowered it, and
   -- when to try to put it back
   reserve INTEGER NOT NULL DEFAULT 0,
@@ -127,9 +142,8 @@ CREATE TABLE jobs( -- see jobs.h
   note TEXT NOT NULL DEFAULT '',
   version TEXT NOT NULL,
   sha256 TEXT NOT NULL,
-  old_sha256 TEXT NOT NULL,
-  snapshot TEXT NOT NULL,
-  snapshots_before TEXT NOT NULL DEFAULT '',
+  webmail_sha256 TEXT NOT NULL,
+  part INTEGER NOT NULL DEFAULT 0, -- the one in hand
   proposal INTEGER NOT NULL,
   of INTEGER NOT NULL,
   sent INTEGER NOT NULL DEFAULT 0,
@@ -142,13 +156,24 @@ CREATE TABLE jobs( -- see jobs.h
   trouble_ns INTEGER NOT NULL DEFAULT 0,
   aside INTEGER NOT NULL DEFAULT 0,
   created_ns INTEGER NOT NULL,
-  ended_ns INTEGER NOT NULL DEFAULT 0,
-  delete_ns INTEGER NOT NULL DEFAULT 0 -- when to delete the snapshot
+  ended_ns INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE job_parts( -- what a job does to each canister
+  job INTEGER NOT NULL,
+  part INTEGER NOT NULL,
+  target TEXT NOT NULL, -- the canister
+  old_sha256 TEXT NOT NULL DEFAULT '',
+  snapshot TEXT NOT NULL DEFAULT '',
+  snapshots_before TEXT NOT NULL DEFAULT '',
+  delete_ns INTEGER NOT NULL DEFAULT 0, -- when to delete the snapshot
+  deleted INTEGER NOT NULL DEFAULT 0, -- 1 once that is done
+  undone INTEGER NOT NULL DEFAULT 0, -- 1 when this part went back by itself
+  PRIMARY KEY(job, part)
+) WITHOUT ROWID;
 CREATE INDEX jobs_open ON jobs(id) WHERE ended_ns = 0;
 CREATE INDEX jobs_canister ON jobs(canister, id);
 CREATE INDEX jobs_proposal ON jobs(proposal);
-CREATE INDEX jobs_snapshots ON jobs(delete_ns) WHERE delete_ns != 0;
+CREATE INDEX job_snapshots ON job_parts(delete_ns) WHERE delete_ns != 0;
 
 -- What happened. Nothing is ever changed or deleted here.
 CREATE TABLE events(

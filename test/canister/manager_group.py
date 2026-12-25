@@ -1,6 +1,7 @@
 """The manager and the deployments under it, on a local network of their own
-with two subnets: the manager and one deployment on the first, another on the
-second. For the tests of the manager's upgrades and restores."""
+with two subnets: the manager and one deployment on the first, two others on the
+second. Each has a backend and a webmail, and one a domain canister as well.
+For the tests of the manager's upgrades and restores."""
 
 # pylint: disable=missing-function-docstring, redefined-outer-name, unused-argument
 
@@ -11,23 +12,42 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 import pytest
 
-from .fake_backend import health, module, unsigned
-from .support import ROOT, number, text, wait_until
-from .test_manager import level, new_id, settings
+from .fake_backend import (
+    health,
+    module,
+    unsigned,
+    webmail_module,
+    webmail_settings,
+)
+from .support import ROOT, number, outer, records, text, wait_until
+from .test_manager import deployment, level, new_id, release_action, settings
 from .toolchain import call_canister_api
 
 MIB = 1 << 20
 MANAGER, NEAR, FAR, MAILS, SLEEPER = "manager", "near", "far", "mails", "sleeper"
+# The other parts of each deployment, which is named after its backend
+WEBMAIL = {NEAR: "near-web", FAR: "far-web", MAILS: "mails-web"}
+DOMAIN_OF = {FAR: "far-domain"}
+WEBSITE = "https://www.example.com"
+PARTS = {
+    name: [name, WEBMAIL[name]] + ([DOMAIN_OF[name]] if name in DOMAIN_OF else [])
+    for name in (NEAR, FAR, MAILS)
+}
+ALL_CANISTERS = [
+    MANAGER,
+    *(part for parts in PARTS.values() for part in parts),
+    SLEEPER,
+]
 ICP_YAML = (
     "canisters:\n"
     + "".join(
         f"  - name: {name}\n    build:\n      steps:\n"
         f"        - type: pre-built\n          path: {name}.wasm\n"
-        for name in (MANAGER, NEAR, FAR, MAILS, SLEEPER)
+        for name in ALL_CANISTERS
     )
     + """
 networks:
@@ -103,7 +123,40 @@ class Group:  # pylint: disable=too-many-public-methods
         assert "Failed call" not in output and "Timed out" not in output, output
         return output
 
-    def install(self, canister: str, wasm: bytes, mode: str = "reinstall") -> None:
+    def deployment(self, canister: str) -> str:
+        """The action that adds it"""
+        return deployment(*(self.ids[part] for part in PARTS[canister]))
+
+    def add(self, canister: str) -> None:
+        """Gives the manager control of all parts, and adds the deployment"""
+        for part in PARTS[canister]:
+            self.run(
+                *("canister", "settings", "update", part),
+                *("--add-controller", self.ids[MANAGER], "-f"),
+            )
+        self.settle(self.deployment(canister))
+
+    def install_webmail(self, canister: str, wasm: bytes) -> None:
+        """On a deployment's webmail, and on its domain canister"""
+        for part in PARTS[canister][1:]:
+            website = WEBSITE if part in DOMAIN_OF.values() else None
+            path = self.folder / f"{part}.args"
+            path.write_bytes(webmail_settings(self.ids[canister], website))
+            self.install(part, wasm, args=path)
+
+    def install_all(self, canister: str, wasm: bytes, version: str) -> None:
+        """All parts of a release, by hand"""
+        self.install(canister, wasm)
+        self.install_webmail(canister, webmail_module(version))
+
+    def install(
+        self,
+        canister: str,
+        wasm: bytes,
+        mode: str = "reinstall",
+        args: Optional[Path] = None,
+        form: str = "bin",
+    ) -> None:
         path = self.folder / f"{canister}.wasm"
         path.write_bytes(wasm)
         self.run("canister", "start", canister, ok=False)
@@ -111,11 +164,14 @@ class Group:  # pylint: disable=too-many-public-methods
         for snapshot in self.snapshots(canister):
             self.run("canister", "snapshot", "delete", canister, snapshot)
 
+        given = ("--args-file", str(args), "--args-format", form) if args else ()
+
         def installed() -> bool:
             # The IC refuses it for a while after many installs
             told = self.run(
                 *("canister", "install", canister, "--mode", mode),
                 *("--wasm", str(path), "--yes"),
+                *given,
                 ok=False,
             )
             assert "rate limited" in told or "rror" not in told, told
@@ -123,12 +179,12 @@ class Group:  # pylint: disable=too-many-public-methods
 
         wait_until(installed, f"the install of {canister}", 400)
 
-    def upgrade_by_hand(self, wasm: bytes) -> None:
+    def upgrade_by_hand(self, wasm: bytes, canister: str = NEAR) -> None:
         """As another controller, whatever the manager is doing"""
         path = self.folder / "by-hand.wasm"
         path.write_bytes(wasm)
         self.run(
-            *("canister", "install", NEAR, "--mode", "upgrade"),
+            *("canister", "install", canister, "--mode", "upgrade"),
             *("--wasm", str(path), "--yes"),
         )
 
@@ -146,14 +202,16 @@ class Group:  # pylint: disable=too-many-public-methods
         self.ask("approve", f'({wanted} : nat64, "{told}")')
         return wanted
 
-    def approve(self, wasm: bytes, version: str) -> None:
-        self.ask("upload_start", f"({len(wasm)} : nat64)")
+    def upload(self, program: str, wasm: bytes) -> None:
+        self.ask("upload_start", f'("{program}", {len(wasm)} : nat64)')
         for n, at in enumerate(range(0, len(wasm), MIB)):
             piece = wasm[at : at + MIB]
-            # Too long for a command line: (nat64, vec nat8), encoded here
+            # Too long for a command line: (text, nat64, vec nat8), encoded here
             path = self.folder / "piece.bin"
             path.write_bytes(
-                b"DIDL\x01\x6d\x7b\x02\x78\x00"
+                b"DIDL\x01\x6d\x7b\x03\x71\x78\x00"
+                + unsigned(len(program))
+                + program.encode()
                 + n.to_bytes(8, "little")
                 + unsigned(len(piece))
                 + piece
@@ -162,10 +220,15 @@ class Group:  # pylint: disable=too-many-public-methods
                 *("canister", "call", MANAGER, "upload_chunk"),
                 *("--args-file", str(path), "--args-format", "bin"),
             )
-        self.settle(
-            f'release = record {{ version = "{version}"; sha256 = "{sha(wasm)}"; '
-            "urgent = false }"
-        )
+
+    def approve(
+        self, wasm: bytes, version: str, webmail: Optional[bytes] = None
+    ) -> None:
+        """Approves this backend as a release, with a good webmail or this one"""
+        webmail = webmail or webmail_module(version)
+        self.upload("backend", wasm)
+        self.upload("webmail", webmail)
+        self.settle(release_action(version, sha(wasm), sha(webmail)))
 
     def next_version(self) -> str:
         self.releases += 1
@@ -213,9 +276,13 @@ class Group:  # pylint: disable=too-many-public-methods
 
     def ended_at(self, canister: str) -> bool:
         """Whether the manager gives it no more releases"""
-        listed = self.ask("deployments").split("record {")
-        [found] = [told for told in listed if self.ids[canister] in told]
-        return "ended_ns = opt" in found
+        return "ended_ns = opt" in self.listed(canister)
+
+    def listed(self, canister: str) -> str:
+        """What the manager says of the deployment, without its parts"""
+        told = [outer(each) for each in records(self.ask("deployments"))]
+        [found] = [each for each in told if self.ids[canister] in each]
+        return found
 
     def nothing_begins(self) -> None:
         before = self.newest()
@@ -248,9 +315,19 @@ class Group:  # pylint: disable=too-many-public-methods
         self.ask("cancel", f"({proposal} : nat64)")
 
     def job(self, back: int = 0) -> str:
-        """The newest job, or an earlier one"""
+        """The newest job, or an earlier one, without its snapshots"""
+        return outer(self.whole_job(back))
+
+    def whole_job(self, back: int = 0) -> str:
         page = "(record { before = null; limit = 5 : nat64 })"
-        return self.ask("upgrades", page).split("record {")[1 + back]
+        return records(self.ask("upgrades", page))[back]
+
+    def snapshot(self, canister: str = NEAR, back: int = 0) -> str:
+        """That the job took of this canister, or empty"""
+        for told in re.findall(r"\{([^{}]*)\}", self.whole_job(back)):
+            if self.ids[canister] in told:
+                return text(told, "snapshot")
+        return ""
 
     def at(self, step: str) -> bool:
         """Whether the newest job is at this step; looks for work at once"""
@@ -262,7 +339,7 @@ class Group:  # pylint: disable=too-many-public-methods
         output = self.ask("upgrades", PAGE)
         return number(output, "id") if "id = " in output else 0
 
-    def ended(self, back: int = 0, seconds: float = 240) -> str:
+    def ended(self, back: int = 0, seconds: float = 420) -> str:
         """How the newest job ended"""
 
         def over() -> bool:
@@ -340,19 +417,15 @@ def group(
             subnets = json.load(answer)["subnet_configs"]
         apps = [k for k, v in subnets.items() if v["subnet_kind"] == "Application"]
         assert len(apps) == 2
-        for canister in (MANAGER, NEAR, FAR, MAILS, SLEEPER):
-            subnet = apps[canister in (FAR, MAILS)]
+        for canister in ALL_CANISTERS:
+            subnet = apps[canister in PARTS[FAR] + PARTS[MAILS]]
             the.run("canister", "create", canister, "--subnet", subnet)
             the.run("canister", "top-up", "--amount", "20t", canister)
             status_text = the.run("canister", "status", canister, "--id-only")
             the.ids[canister] = status_text.strip().splitlines()[-1]
         the.install_manager("install", "--args", f"({one_approver(the.me)})")
-        for canister in (NEAR, FAR, MAILS):
-            the.run(
-                *("canister", "settings", "update", canister),
-                *("--add-controller", the.ids[MANAGER], "-f"),
-            )
-            the.settle(f'add_deployment = principal "{the.ids[canister]}"')
+        for canister in PARTS:
+            the.add(canister)
         yield the
     finally:
         subprocess.run(["icp", "network", "stop"], cwd=folder, check=False)
@@ -383,7 +456,7 @@ def put_old(group: Group, canister: str = NEAR) -> bytes:
     wasm = backend(version)
     group.approve(wasm, version)
     group.withdraw()
-    group.install(canister, wasm)
+    group.install_all(canister, wasm, version)
     return wasm
 
 
