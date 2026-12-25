@@ -501,6 +501,7 @@ def test__a_removal_leaves_the_second_look_at_another_address(
         theirs.works(name)
     assert call("admin_add_address", f'("{more}")') == "()"
     theirs.check()
+    theirs.check()  # which begins with whether they still run after the first
     assert not theirs.still and theirs.info("sign_in") == [MAIL, more]
     theirs.leads(MAIL, "elsewhere.example")
     theirs.looked([MAIL, more])
