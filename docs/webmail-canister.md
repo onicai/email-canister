@@ -81,7 +81,7 @@ icp deploy webmail --environment ic --args-file build/webmail-settings.did
 
   The last command prints the release that runs, and the settings, which are as before.
 
-- **After a snapshot.** Loading one brings back the addresses of that day, also one that you removed since. To keep such an address from answering again, not even for a moment, upgrade the canister before you start it, to the release that the snapshot holds, with a Candid list of the addresses that you have now (`vec text`, all of them) as the argument.
+- **After a snapshot.** Loading one brings back the addresses of that day, also one that you removed since. To keep such an address from answering again, not even for a moment, upgrade the canister before you start it, to the release that the snapshot holds, with all addresses that you have now as the argument: `--args '(record { replace_domains = opt vec { "mail.example.com" } })'`.
 
 ## Move from an asset canister
 

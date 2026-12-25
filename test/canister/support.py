@@ -172,15 +172,11 @@ def candid_blob(data: bytes) -> str:
     return "".join(f"\\{byte:02x}" for byte in data)
 
 
-def transformed(method: str, status: int, body: bytes) -> Tuple[int, str]:
-    """What an HTTPS outcall's transform makes of a response"""
-    return transformed_with(method, status, body, "")
-
-
-def transformed_with(
-    method: str, status: int, body: bytes, context: str
+def transformed(
+    method: str, status: int, body: bytes, context: str = ""
 ) -> Tuple[int, str]:
-    """The same with the context that the request named"""
+    """What an HTTPS outcall's transform makes of a response, for a request
+    with this context"""
     output = call(
         method,
         f"(record {{ response = record {{ status = {status} : nat; "

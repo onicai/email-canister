@@ -217,6 +217,7 @@ const names: Names = {
   mx_wanted: [gateway],
   mx_found: [['10 mx.old.example']],
   mx_ready: false,
+  ready: false,
   problem: '',
   checked_ns: [1n],
 }

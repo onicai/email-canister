@@ -66,10 +66,11 @@ void schedule(uint64_t delay_ns);
 // key is fetched again after a while
 IC_Task<void> fetch_key(dkim::KeyName name) {
   const std::string query = dkim::txt_query(name);
-  std::optional<dns::Answer> first;
-  for (int round = 0; !query.empty() && !first && round < 2; ++round)
-    first = co_await dns::ask(query, "dkim_transform", "");
-  const std::string record = first && first->status == 200 ? first->text : "";
+  dns::Answer answer; // 502, until the resolvers give one
+  for (int round = 0; !query.empty() && answer.status == 502 && round < 2;
+       ++round)
+    answer = co_await dns::ask(query, "dkim_transform", "");
+  const std::string record = answer.status == 200 ? answer.text : "";
   dkim::remember(name, record, static_cast<int64_t>(IC_API::time()));
 }
 
@@ -341,15 +342,10 @@ void ingest_process() {
 
 void dkim_transform() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
-  IC_HttpTransformArgs args;
-  ic_api.from_wire(args);
-  const __uint128_t status = args.response.status;
-  const dns::Answer answer = dkim::txt_answer(
-      status > 999 ? 0 : static_cast<uint64_t>(status), args.response.body);
-  IC_HttpOutcallResponse out;
-  out.status = answer.status;
-  out.body.assign(answer.text.begin(), answer.text.end());
-  ic_api.to_wire(out);
+  dns::transform(ic_api, [](const std::string &, uint64_t status,
+                            const std::vector<uint8_t> &body) {
+    return dkim::txt_answer(status, body);
+  });
 }
 
 void ingest_upgrade_file() {

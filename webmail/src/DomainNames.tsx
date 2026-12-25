@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { errorText, type Backend, type Names, type NameState } from './api'
 import { Spinner } from './Busy'
-import { IconButton } from './Buttons'
+import { CopyButton, IconButton } from './Buttons'
 import { deployment } from './settings'
 
 type DnsRecord = { name: string; type: string; value: string }
@@ -49,12 +49,6 @@ const stateOf = (state: string) =>
   STATES[state] ?? 'No answer yet: it is asked again'
 
 function Records({ records }: { records: DnsRecord[] }) {
-  const [copied, setCopied] = useState('')
-  const copy = (value: string) =>
-    navigator.clipboard.writeText(value).then(
-      () => setCopied(value),
-      () => setCopied('')
-    )
   return (
     <table>
       <thead>
@@ -74,11 +68,7 @@ function Records({ records }: { records: DnsRecord[] }) {
             <td data-label="Value">
               <span className="row tight">
                 <code>{value}</code>
-                <IconButton
-                  label={copied === value ? 'Copied' : `Copy ${value}`}
-                  icon={copied === value ? 'check' : 'copy'}
-                  onClick={() => copy(value)}
-                />
+                <CopyButton text={value} name={value} />
               </span>
             </td>
           </tr>
@@ -143,7 +133,7 @@ export function DomainNames({
         if (shown.current) setFound(names)
         break
       } catch (e) {
-        if (tried === TRIES || !errorText(e).startsWith('busy:')) {
+        if (tried === TRIES || !errorText(e).startsWith('checking:')) {
           setError(errorText(e))
           break
         }
@@ -170,16 +160,12 @@ export function DomainNames({
 
   if (!found) return null
   const [checked] = found.checked_ns
-  const ready =
-    found.mx_ready &&
-    !found.problem &&
-    found.names.every(({ state }) => state === 'ready')
   return (
     <section aria-label="Domain" data-testid="domain-names">
       <h3>Domain</h3>
       <div className="row">
         <p className="hint" role="status">
-          {ready
+          {found.ready
             ? 'Every address works, and mail arrives here.'
             : 'Add the records below where the domain’s DNS is managed, usually the company that you bought it from. This page then shows what is still missing. New records can take an hour to be seen.'}
         </p>

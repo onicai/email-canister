@@ -209,6 +209,7 @@ type Names = record {
     mx_wanted : opt vec text;
     mx_found : opt vec text;
     mx_ready : bool;
+    ready : bool; // everything works
     problem : text; // why the webmail's addresses are not in names, or empty
     checked_ns : opt nat64; // null before the first check
 };
@@ -360,7 +361,8 @@ service : () -> {
     // custom-domain service once the name's DNS records are right.
     "admin_names" : () -> (opt Names) query;
     // Checks now, which takes some seconds; within 15 seconds of the last
-    // check it replies what that found
+    // check it replies what that found, and while another runs it refuses
+    // with "checking:"
     "admin_names_check" : () -> (Names);
     "admin_create_mailbox" : (NewMailbox) -> ();
     // The third argument, the mailbox's uidvalidity as listed, refuses the

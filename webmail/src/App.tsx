@@ -34,7 +34,7 @@ import {
   useChange,
   useSteady,
 } from './Busy'
-import { IconButton } from './Buttons'
+import { CopyButton, IconButton } from './Buttons'
 import { claimLink, linkWaits, type LinkResult } from './claim'
 import { formatBytes } from './format'
 import { Icon, type IconName } from './Icon'
@@ -443,11 +443,6 @@ function LinkRefused({ onContinue }: { onContinue: () => void }) {
 
 function NotActivated({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const principal = me.principal.toText()
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    await navigator.clipboard.writeText(principal)
-    setCopied(true)
-  }
   return (
     <main className="centered">
       <div className="card">
@@ -460,12 +455,7 @@ function NotActivated({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           {principal}
         </code>
         <div className="row">
-          <IconButton
-            variant="primary"
-            label={copied ? 'Copied' : 'Copy ID'}
-            icon={copied ? 'check' : 'copy'}
-            onClick={copy}
-          />
+          <CopyButton variant="primary" label="Copy ID" text={principal} />
           <IconButton label="Sign out" icon="signOut" onClick={onSignOut} />
         </div>
       </div>

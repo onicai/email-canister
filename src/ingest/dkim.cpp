@@ -725,8 +725,6 @@ Result verify(std::string_view message, const std::string &from_domain,
 }
 
 std::string txt_query(const KeyName &name) {
-  if (!dns::valid_name(name.domain) || !dns::valid_name(name.selector))
-    return "";
   const std::string full = name.selector + "._domainkey." + name.domain;
   return dns::valid_name(full) ? dns::query(full, dns::k_txt) : "";
 }

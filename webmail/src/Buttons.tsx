@@ -2,6 +2,7 @@
 
 import {
   useContext,
+  useState,
   type ButtonHTMLAttributes,
   type MouseEvent,
   type Ref,
@@ -55,6 +56,37 @@ export function IconButton({
     >
       {shown ? <Spinner /> : <Icon name={icon} />}
     </button>
+  )
+}
+
+// Copies the text. One that cannot, as without the browser's leave, still
+// offers to: the text is there to be selected.
+export function CopyButton({
+  text,
+  label = 'Copy',
+  name,
+  variant,
+}: {
+  text: string
+  label?: string
+  name?: string
+  variant?: 'primary'
+}) {
+  const [copied, setCopied] = useState('')
+  const done = copied === text
+  return (
+    <IconButton
+      variant={variant}
+      label={done ? 'Copied' : label}
+      name={name}
+      icon={done ? 'check' : 'copy'}
+      onClick={() =>
+        navigator.clipboard.writeText(text).then(
+          () => setCopied(text),
+          () => setCopied('')
+        )
+      }
+    />
   )
 }
 

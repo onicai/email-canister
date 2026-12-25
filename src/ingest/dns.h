@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,10 +43,19 @@ uint16_t records(uint64_t http_status, const std::vector<uint8_t> &message,
 // it ("10 mx.example.com"), sorted and one to a line
 Answer mx_answer(uint64_t http_status, const std::vector<uint8_t> &message);
 
-// The answer that every resolver gives alike, or none when one fails or they
-// differ. `transform` is the query method that makes it of a response, and
-// gets the context.
-IC_Task<std::optional<Answer>> ask(std::string query, std::string transform,
-                                   std::string context);
+// What every node agrees on of the response to a GET, or 502 without one.
+// `transform` is the query method that reads it, and gets the context.
+IC_Task<Answer> fetch(std::string url, std::vector<IC_HeaderField> headers,
+                      std::string transform, std::string context);
+
+// The answer that every resolver gives alike, or 502 when one fails or they
+// differ
+IC_Task<Answer> ask(std::string query, std::string transform,
+                    std::string context);
+
+// The body of such a query method: replies what `read` makes of the response
+using Reader = std::function<Answer(const std::string &context, uint64_t status,
+                                    const std::vector<uint8_t> &body)>;
+void transform(IC_API &ic_api, const Reader &read);
 
 } // namespace dns

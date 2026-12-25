@@ -6,6 +6,10 @@
 import { errorText, type Backend, type Me } from './api'
 
 const PREFIX = '#claim='
+const MAX = 200 // characters of a code: the backend takes a few more
+// How the backend's refusal of a link begins (k_claim_refused in
+// src/store/allowlist.h)
+const REFUSED = 'this link does not work'
 
 function take(): string | null {
   const { hash, pathname, search } = window.location
@@ -46,7 +50,8 @@ export async function claimLink(
     // It may have worked, with the answer lost on the way
     const now = await api.mail_me()
     if (!now.is_admin) {
-      if (!/does not work|too large/.test(errorText(error))) throw error
+      if (code.length <= MAX && !errorText(error).startsWith(REFUSED))
+        throw error
       code = null
       return { me: now, result: 'refused' }
     }

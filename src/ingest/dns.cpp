@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "ic_api.h"
+#include "lines.h"
 
 namespace dns {
 
@@ -19,7 +20,8 @@ const size_t k_max_hosts = 20; // read, of one name
 // neither alone decides what a domain's records are
 const std::array<const char *, 2> k_resolvers = {
     "https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query"};
-// Of a response: a DKIM key of 4096 bits is about 800 bytes of TXT
+// Of a response, its headers included: a DKIM key of 4096 bits is about 800
+// bytes of TXT
 const uint64_t k_max_bytes = 8192;
 
 // Past a name in a message (RFC 1035 4.1.4), or false
@@ -155,37 +157,57 @@ Answer mx_answer(uint64_t http_status, const std::vector<uint8_t> &message) {
       });
   if (out.status != 200) return out;
   std::sort(hosts.begin(), hosts.end());
-  for (const std::string &host : hosts)
-    out.text += (out.text.empty() ? "" : "\n") + host;
+  out.text = join_lines(hosts);
   if (hosts.empty()) out.status = 404;
   return out;
 }
 
-IC_Task<std::optional<Answer>> ask(std::string query, std::string transform,
-                                   std::string context) {
-  std::optional<Answer> first;
-  for (const char *resolver : k_resolvers) {
-    IC_HttpOutcallRequest request;
-    request.url = std::string(resolver) + "?dns=" + query;
-    request.headers = {{"Accept", "application/dns-message"}};
-    request.max_response_bytes = k_max_bytes;
-    request.transform_method = transform;
-    request.transform_context.assign(context.begin(), context.end());
-    request.pricing_version = 2;
-    IC_CallResult<IC_HttpOutcallResponse> result =
-        co_await IC_Management::http_request(std::move(request));
-    Answer answer;
-    if (result) {
-      answer.status = result->status == 200 ? 200 : 404;
-      answer.text.assign(result->body.begin(), result->body.end());
-      if (result->status != 200 && result->status != 404) answer.status = 502;
-    }
-    if (!first) first = answer;
-    if (answer.status == 502 || answer.status != first->status ||
-        answer.text != first->text)
-      co_return std::nullopt;
+IC_Task<Answer> fetch(std::string url, std::vector<IC_HeaderField> headers,
+                      std::string transform, std::string context) {
+  IC_HttpOutcallRequest request;
+  request.url = std::move(url);
+  request.headers = std::move(headers);
+  request.max_response_bytes = k_max_bytes;
+  request.transform_method = std::move(transform);
+  request.transform_context.assign(context.begin(), context.end());
+  request.pricing_version = 2;
+  IC_CallResult<IC_HttpOutcallResponse> result =
+      co_await IC_Management::http_request(std::move(request));
+  Answer answer;
+  if (result) {
+    answer.status = static_cast<uint16_t>(result->status);
+    answer.text.assign(result->body.begin(), result->body.end());
+  }
+  co_return answer;
+}
+
+IC_Task<Answer> ask(std::string query, std::string transform,
+                    std::string context) {
+  Answer first;
+  for (size_t i = 0; i < k_resolvers.size(); ++i) {
+    std::vector<IC_HeaderField> headers = {
+        {"Accept", "application/dns-message"}};
+    const Answer answer =
+        co_await fetch(std::string(k_resolvers[i]) + "?dns=" + query,
+                       std::move(headers), transform, context);
+    if (i == 0) first = answer;
+    if (answer.status != first.status || answer.text != first.text)
+      co_return Answer{};
   }
   co_return first;
+}
+
+void transform(IC_API &ic_api, const Reader &read) {
+  IC_HttpTransformArgs args;
+  ic_api.from_wire(args);
+  const __uint128_t status = args.response.status;
+  const Answer answer = read(
+      std::string(args.context.begin(), args.context.end()),
+      status > 999 ? 0 : static_cast<uint64_t>(status), args.response.body);
+  IC_HttpOutcallResponse out;
+  out.status = answer.status;
+  out.body.assign(answer.text.begin(), answer.text.end());
+  ic_api.to_wire(out);
 }
 
 } // namespace dns

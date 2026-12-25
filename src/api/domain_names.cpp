@@ -16,6 +16,7 @@
 #include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
+#include "lines.h"
 #include "owner.h"
 
 namespace {
@@ -81,19 +82,11 @@ Found g_found;
 uint64_t g_running_since = 0; // 0: none runs
 // When each name was last given to the service, for one that keeps failing
 std::map<std::string, uint64_t> g_registered_ns;
+// The gateway's mail hosts, and when they were read
+std::vector<std::string> g_gateway;
+uint64_t g_gateway_ns = 0;
 
 std::string webmail() { return db::setting("webmail"); }
-
-std::vector<std::string> lines(const std::string &text) {
-  std::vector<std::string> out;
-  size_t at = 0;
-  while (at < text.size()) {
-    const size_t end = std::min(text.find('\n', at), text.size());
-    out.push_back(text.substr(at, end - at));
-    at = end + 1;
-  }
-  return out;
-}
 
 // The text of a field in the service's JSON, wherever it is, printable and
 // cut short; empty without one. Its fields' names do not come twice, and a
@@ -146,7 +139,7 @@ dns::Answer file_answer(uint64_t status, std::string_view text) {
 }
 
 // By the context of the request: what every node agrees on
-dns::Answer answer_of(std::string_view context, uint64_t status,
+dns::Answer answer_of(const std::string &context, uint64_t status,
                       const std::vector<uint8_t> &body) {
   if (context == "mx") return dns::mx_answer(status, body);
   const std::string_view text(reinterpret_cast<const char *>(body.data()),
@@ -166,7 +159,7 @@ std::map<std::string, Canned> g_canned;
 std::vector<std::string> g_asked;
 bool g_real = false;
 
-dns::Answer canned(const std::string &asked, std::string_view context) {
+dns::Answer canned(const std::string &asked, const std::string &context) {
   g_asked.push_back(asked);
   const auto found = g_canned.find(asked);
   return found == g_canned.end()
@@ -179,37 +172,41 @@ IC_Task<dns::Answer> get(std::string url, std::string context) {
 #ifdef EMAIL_CANISTER_TEST_HOOKS
   if (!g_real) co_return canned("GET " + url, context);
 #endif
-  IC_HttpOutcallRequest request;
-  request.url = std::move(url);
-  request.max_response_bytes = k_max_bytes;
-  request.transform_method = "names_transform";
-  request.transform_context.assign(context.begin(), context.end());
-  request.pricing_version = 2;
-  IC_CallResult<IC_HttpOutcallResponse> result =
-      co_await IC_Management::http_request(std::move(request));
-  dns::Answer answer;
-  if (result) {
-    answer.status = static_cast<uint16_t>(result->status);
-    answer.text.assign(result->body.begin(), result->body.end());
-  }
-  co_return answer;
+  co_return co_await dns::fetch(std::move(url), {}, "names_transform",
+                                std::move(context));
+}
+
+IC_Task<dns::Answer> ask_mx(std::string name) {
+#ifdef EMAIL_CANISTER_TEST_HOOKS
+  if (!g_real) co_return canned("MX " + name, "mx");
+#endif
+  co_return co_await dns::ask(dns::query(name, dns::k_mx), "names_transform",
+                              "mx");
 }
 
 // The mail hosts of the name; none when they cannot be had
 IC_Task<std::optional<std::vector<std::string>>> hosts_of(std::string name) {
-  std::optional<dns::Answer> answer;
-#ifdef EMAIL_CANISTER_TEST_HOOKS
-  if (!g_real) {
-    answer = canned("MX " + name, "mx");
-    if (answer->status == 502) co_return std::nullopt;
-    co_return lines(answer->text);
+  if (!dns::valid_name(name)) co_return std::nullopt;
+  const dns::Answer answer = co_await ask_mx(name);
+  if (answer.status == 502) co_return std::nullopt;
+  co_return split_lines(answer.text);
+}
+
+// The gateway's, which rarely change: read once a day, and when the domain's
+// are others
+IC_Task<std::optional<std::vector<std::string>>>
+gateway_hosts(std::optional<std::vector<std::string>> found) {
+  if (g_gateway.empty() || found != g_gateway ||
+      IC_API::time() - g_gateway_ns >= k_day_ns) {
+    const std::optional<std::vector<std::string>> now =
+        co_await hosts_of(k_gateway_name);
+    if (now && !now->empty()) {
+      g_gateway = *now;
+      g_gateway_ns = IC_API::time();
+    }
   }
-#endif
-  if (dns::valid_name(name))
-    answer =
-        co_await dns::ask(dns::query(name, dns::k_mx), "names_transform", "mx");
-  if (!answer) co_return std::nullopt;
-  co_return lines(answer->text);
+  if (g_gateway.empty()) co_return std::nullopt;
+  co_return g_gateway;
 }
 
 // Asks the service to register the name, or to move it to the canister that
@@ -242,70 +239,78 @@ std::string plain(const std::string &error) {
              : error.substr(colon + 2);
 }
 
+// What the service says of a name. status: 200, 404 for a name it does not
+// know, 422 for one whose records are wrong, or 502 for no answer.
+struct Said {
+  uint16_t status;
+  std::string state, canister, error;
+};
+
+IC_Task<Said> ask_service(std::string path) {
+  const dns::Answer answer = co_await get(k_service + path, "service");
+  std::vector<std::string> lines = split_lines(answer.text);
+  lines.resize(3);
+  co_return Said{answer.status, lines[0], lines[1], plain(lines[2])};
+}
+
+// The mail domain, when its website is not on a canister of the deployment:
+// it registers its name itself, and must name this mail server
+IC_Task<Name> look_at_website(std::string host) {
+  Name out;
+  out.name = host;
+  const Said known = co_await ask_service(host);
+  if (known.status != 200 && known.status != 404) co_return out;
+  if (known.status == 404 || known.state != "registered") {
+    out.state = k_website;
+    out.problem = "The name is not registered with the Internet Computer's "
+                  "custom-domain service.";
+    co_return out;
+  }
+  const std::string url =
+      "https://" + host + "/.well-known/ic-smtp-canister-id";
+  const dns::Answer file = co_await get(url, "file");
+  if (file.status == 200 && file.text == g_self) {
+    out.state = k_ready;
+  } else if (file.status == 200) {
+    out.state = k_website;
+    out.problem = url + " names another mail server: " + file.text;
+  } else if (file.status == 404) {
+    out.state = k_website;
+    out.problem = url + " does not answer with a canister's id.";
+  }
+  co_return out;
+}
+
+// A name that a canister of the deployment answers on
 IC_Task<Name> look(std::string host, std::string canister) {
   Name out;
   out.name = host;
   out.canister = canister;
-  const dns::Answer known = co_await get(k_service + host, "service");
+  const Said known = co_await ask_service(host);
   if (known.status != 200 && known.status != 404) co_return out;
-  std::vector<std::string> said = lines(known.text);
-  said.resize(3);
-  const bool registered = known.status == 200;
-
-  // The website of the domain is elsewhere: it registers its name itself
-  if (canister.empty()) {
-    if (!registered || said[0] != "registered") {
-      out.state = k_website;
-      out.problem = "The name is not registered with the Internet Computer's "
-                    "custom-domain service.";
-      co_return out;
-    }
-    const dns::Answer file = co_await get(
-        "https://" + host + "/.well-known/ic-smtp-canister-id", "file");
-    if (file.status != 200 && file.status != 404) co_return out;
-    if (file.text == g_self) {
-      out.state = k_ready;
-    } else {
-      out.state = k_website;
-      out.problem =
-          file.status == 404
-              ? "https://" + host +
-                    "/.well-known/ic-smtp-canister-id does not answer with a "
-                    "canister's id."
-              : "https://" + host +
-                    "/.well-known/ic-smtp-canister-id names another mail "
-                    "server: " +
-                    file.text;
-    }
-    co_return out;
-  }
-
-  const bool ours = registered && said[1] == canister;
-  if (ours && said[0] == "registered") {
+  const bool ours = known.canister == canister;
+  if (ours && known.state == "registered") {
     out.state = k_ready;
     co_return out;
   }
-  if (ours && said[0] == "registering") {
+  if (ours && known.state == "registering") {
     out.state = k_registering;
     co_return out;
   }
-  const dns::Answer valid =
-      co_await get(k_service + host + "/validate", "service");
-  std::vector<std::string> checked = lines(valid.text);
-  checked.resize(3);
+  const Said valid = co_await ask_service(host + "/validate");
   if (valid.status == 422) {
     out.state = k_records;
-    out.problem = plain(checked[2]);
-  } else if (valid.status == 200 && checked[1] != canister) {
+    out.problem = valid.error;
+  } else if (valid.status == 200 && valid.canister != canister) {
     out.state = k_records;
     out.problem = "The TXT record _canister-id." + host +
-                  " names another canister: " + checked[1];
+                  " names another canister: " + valid.canister;
   } else if (valid.status == 200) {
     out.state = k_registering;
     const auto last = g_registered_ns.find(host);
     if (last == g_registered_ns.end() ||
         IC_API::time() - last->second >= k_retry_ns)
-      co_await enter(host, !ours && said[0] == "registered");
+      co_await enter(host, !ours && known.state == "registered");
   }
   co_return out;
 }
@@ -328,17 +333,20 @@ IC_Task<void> check() {
   g_running_since = began;
   Found found;
   const std::string domain = store::domain();
-  if (!domain.empty())
-    found.names.push_back(
-        co_await look(domain, db::setting("domain_canister")));
+  if (!domain.empty()) {
+    const std::string canister = db::setting("domain_canister");
+    if (canister.empty())
+      found.names.push_back(co_await look_at_website(domain));
+    else found.names.push_back(co_await look(domain, canister));
+  }
   const std::optional<std::vector<std::string>> own = co_await addresses();
   if (!own) found.problem = "The webmail did not say which addresses it has.";
   for (const std::string &host : own.value_or(std::vector<std::string>{})) {
     if (host == domain || !dns::valid_name(host)) continue;
     found.names.push_back(co_await look(host, webmail()));
   }
-  found.mx_wanted = co_await hosts_of(k_gateway_name);
   if (!domain.empty()) found.mx_found = co_await hosts_of(domain);
+  found.mx_wanted = co_await gateway_hosts(found.mx_found);
   found.checked_ns = IC_API::time();
   // Another began meanwhile, as this one took very long
   if (g_running_since != began) co_return;
@@ -406,6 +414,7 @@ CandidTypeRecord record() {
   r.append("mx_wanted", hosts(g_found.mx_wanted));
   r.append("mx_found", hosts(g_found.mx_found));
   r.append("mx_ready", CandidTypeBool{g_found.mx_ready()});
+  r.append("ready", CandidTypeBool{g_found.ready()});
   r.append("problem", CandidTypeText{g_found.problem});
   r.append("checked_ns", CandidTypeOptNat64{checked});
   return r;
@@ -415,8 +424,8 @@ IC_Async admin_names_check_async() {
   IC_API ic_api(CanisterUpdate{"admin_names_check"}, false);
   require_admin(ic_api);
   if (webmail().empty()) IC_API::trap(k_not_told);
-  // The page asks again by itself after "busy:"
-  if (running()) IC_API::trap("busy: a check is running");
+  // Not "busy:", which the webmail tries again only for some seconds
+  if (running()) IC_API::trap("checking: a check is running");
   if (IC_API::time() - g_found.checked_ns >= k_apart_ns) co_await check();
   ic_api.to_wire(record());
 }
@@ -454,16 +463,7 @@ void admin_names_check() { admin_names_check_async(); }
 
 void names_transform() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
-  IC_HttpTransformArgs args;
-  ic_api.from_wire(args);
-  const __uint128_t status = args.response.status;
-  const dns::Answer answer = answer_of(
-      std::string(args.context.begin(), args.context.end()),
-      status > 999 ? 0 : static_cast<uint64_t>(status), args.response.body);
-  IC_HttpOutcallResponse out;
-  out.status = answer.status;
-  out.body.assign(answer.text.begin(), answer.text.end());
-  ic_api.to_wire(out);
+  dns::transform(ic_api, answer_of);
 }
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
@@ -479,6 +479,7 @@ void dev_names_answer() {
   args.append(CandidTypeVecNat8{&answer.body});
   ic_api.from_wire(args);
   g_canned[asked] = std::move(answer);
+  g_gateway.clear(); // read again at the next check
   ic_api.to_wire();
 }
 

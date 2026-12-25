@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "candid_deserialize.h"
+#include "candid_serialize.h"
 #include "ic_api.h"
 
 namespace settings {
@@ -511,12 +512,23 @@ void keep_domains(const VecBytes &argument) { keep(k_domains, argument); }
 void keep_look(const VecBytes &argument) { keep(k_look, argument); }
 
 void keep_upgrade(const VecBytes &argument) {
-  // One argument, of type vec text
-  const std::vector<uint8_t> list = {'D', 'I', 'D', 'L', 1, 0x6d, 0x71, 1, 0};
-  const std::vector<uint8_t> &given = argument.vec_uint8_t();
-  if (given.size() > list.size() &&
-      std::equal(list.begin(), list.end(), given.begin()))
-    keep_domains(argument);
+  // An upgrade without an argument sends no bytes, or an empty Candid message
+  const std::vector<uint8_t> &bytes = argument.vec_uint8_t();
+  if (bytes.empty() || bytes == std::vector<uint8_t>{'D', 'I', 'D', 'L', 0, 0})
+    return;
+  std::vector<std::string> domains;
+  bool given = false;
+  CandidTypeRecord r;
+  r.append(
+      "replace_domains",
+      CandidTypeOptOf(
+          [&]() -> CandidType { return CandidTypeVecText{&domains}; }, &given));
+  decode(argument, r);
+  if (!given) return;
+  // As set_domains gets it
+  CandidArgs args;
+  args.append(CandidTypeVecText{domains});
+  keep_domains(CandidSerialize(args).get_B());
 }
 
 Settings read(const std::string &self) {

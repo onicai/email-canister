@@ -51,6 +51,10 @@ export const stub = (method: string, arg = '()') =>
 const candid = (s: string) =>
   `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '\\r').replace(/\n/g, '\\n')}"`
 
+// The bytes, as the text of a Candid blob
+export const candidBlob = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => `\\${b.toString(16).padStart(2, '0')}`).join('')
+
 let serial = 0
 
 export type Mail = {
@@ -82,10 +86,7 @@ export function deliver(mail: Mail): void {
     )
     .join('; ')
   const body = Buffer.from(mail.body)
-  const blob = Array.from(
-    body,
-    (b) => `\\${b.toString(16).padStart(2, '0')}`
-  ).join('')
+  const blob = candidBlob(body)
   const argument =
     `(record { message_id = opt "gw"; gateway_flags = null; envelope = opt record { ` +
     `from = record { user = ${candid(mail.envelopeUser ?? 'sender')}; domain = ${candid(mail.envelopeDomain ?? 'sender.example')} }; ` +

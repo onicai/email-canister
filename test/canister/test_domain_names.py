@@ -23,8 +23,15 @@ import dns.rcode
 import dns.rrset
 import pytest
 
-from .support import CANISTER_NAME, call, candid_blob, canister_id, icp, number
-from .support import transformed_with
+from .support import (
+    CANISTER_NAME,
+    call,
+    candid_blob,
+    canister_id,
+    icp,
+    number,
+    transformed,
+)
 from .test_mailbox import USER_A, USER_B, principal_of
 from .test_storage import upgrade
 from .test_webmail_canister import WEBMAIL, settings
@@ -108,7 +115,7 @@ class Deployment:
         self.still = "true" in call("dev_names_tick")
         for _ in range(60):
             told = call("admin_names_check")
-            if "busy:" not in told:
+            if "checking:" not in told:
                 return told
             time.sleep(1)
         raise AssertionError(told)
@@ -174,13 +181,17 @@ def test__everything_works(deployment: Deployment) -> None:
     told = deployment.check()
     assert state_of(told, DOMAIN) == "ready: "
     assert state_of(told, MAIL) == "ready: "
-    assert "mx_ready = true" in told and number(told, "checked_ns") > 0
+    assert "mx_ready = true" in told and " ready = true" in told
+    assert number(told, "checked_ns") > 0
     assert all(host in told for host in WANTED)
     assert DOMAIN_CANISTER in told and deployment.webmail in told
     assert " ".join(call("admin_names").split()).count("ready") >= 2
     # The service names no missing record of a name that works, and none is
     # registered again
     assert not [each for each in asked() if "validate" in each or "POST" in each]
+    # The gateway's hosts are known by now
+    deployment.check()
+    assert GATEWAY not in asked()
 
 
 def test__a_name_is_registered_once_its_records_are_right(
@@ -330,18 +341,18 @@ def test__only_admins_see_and_start_them(deployment: Deployment) -> None:
 
 def test__what_the_nodes_agree_on() -> None:
     said = b'{"status":"error","errors":"not_found: a \\"b\\" \\u00e9\\n","x":1}'
-    status, text = transformed_with("names_transform", 404, said, "service")
+    status, text = transformed("names_transform", 404, said, "service")
     assert (status, text.splitlines()[:2]) == (404, ["", ""])
     assert text.splitlines()[2].startswith('not_found: a "b" ')
     long = b'{"status":"error","errors":"' + b"x" * 5000
-    assert len(transformed_with("names_transform", 422, long, "service")[1]) < 400
+    assert len(transformed("names_transform", 422, long, "service")[1]) < 400
     for status, body in ((500, said), (200, b"<html>"), (302, said), (200, b"")):
-        assert transformed_with("names_transform", status, body, "service")[0] == 502
+        assert transformed("names_transform", status, body, "service")[0] == 502
     for body in (b"<html>", b"", b"a" * 64, b"two words"):
-        assert transformed_with("names_transform", 200, body, "file") == (404, "")
+        assert transformed("names_transform", 200, body, "file") == (404, "")
 
     def mx(response: bytes, status: int = 200) -> object:
-        return transformed_with("names_transform", status, response, "mx")
+        return transformed("names_transform", status, response, "mx")
 
     # In one order and in lower case, whatever the resolver's
     mixed = ["20 B.example.", "10 a.example.", "10 C.a.example."]
@@ -363,7 +374,7 @@ def test__a_host_name_that_points_at_itself_ends() -> None:
     at = len(wire) - len(b"\x01a\x07example\x00")
     # The name's place in the message, as its own first two bytes
     wire[at : at + 2] = bytes([0xC0 | at >> 8, at & 0xFF])
-    assert transformed_with("names_transform", 200, bytes(wire), "mx") == (404, "")
+    assert transformed("names_transform", 200, bytes(wire), "mx") == (404, "")
 
 
 def test__the_real_service_and_resolvers_answer(deployment: Deployment) -> None:

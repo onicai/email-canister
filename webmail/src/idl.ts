@@ -204,6 +204,7 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     mx_wanted: IDL.Opt(IDL.Vec(IDL.Text)),
     mx_found: IDL.Opt(IDL.Vec(IDL.Text)),
     mx_ready: IDL.Bool,
+    ready: IDL.Bool,
     problem: IDL.Text,
     checked_ns: IDL.Opt(IDL.Nat64),
   })

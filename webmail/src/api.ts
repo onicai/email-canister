@@ -182,6 +182,7 @@ export type Names = {
   mx_wanted: [] | [string[]]
   mx_found: [] | [string[]]
   mx_ready: boolean
+  ready: boolean // everything works
   problem: string
   checked_ns: [] | [bigint]
 }

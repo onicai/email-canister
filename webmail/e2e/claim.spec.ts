@@ -6,9 +6,11 @@ import { expect, type Browser, type Page, test } from '@playwright/test'
 import { env, icp } from './local'
 import {
   backend,
+  candidBlob,
   DOMAIN,
   freshBackend,
   principalOf,
+  signInAgain,
   USER_A,
   USER_B,
   USER_C,
@@ -20,10 +22,7 @@ test.describe.configure({ mode: 'serial' })
 
 function installed(more = '') {
   const hash = createHash('sha256').update(CODE).digest()
-  const blob = Array.from(
-    hash,
-    (b) => `\\${b.toString(16).padStart(2, '0')}`
-  ).join('')
+  const blob = candidBlob(hash)
   freshBackend({
     onboard: false,
     settings: [
@@ -69,13 +68,7 @@ test('the link makes who signs in the administrator, once', async ({
   )
   // Not in the address, where a history or a screenshot would keep it
   expect(page.url()).not.toContain(CODE)
-  await page.evaluate(
-    (seed) => window.sessionStorage.setItem('e2e-seed', seed),
-    USER_A
-  )
-  await page
-    .getByRole('button', { name: 'Sign in with Internet Identity' })
-    .click()
+  await signInAgain(page, USER_A)
   await expect(page.getByTestId('welcome')).toBeVisible()
   expect(backend('admin_people')).toContain(principalOf(USER_A))
   // The role is there without the link, and the welcome is not
@@ -126,10 +119,7 @@ test('the new administrator sees which DNS records are missing', async ({
   )
   const service = `GET https://icp0.io/custom-domains/v1/${DOMAIN}`
   const answer = (asked: string, status: number, body: Buffer) => {
-    const bytes = Array.from(
-      body,
-      (b) => `\\${b.toString(16).padStart(2, '0')}`
-    ).join('')
+    const bytes = candidBlob(body)
     backend(
       'dev_names_answer',
       `("${asked}", ${status} : nat64, blob "${bytes}")`
