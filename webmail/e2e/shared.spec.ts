@@ -102,6 +102,9 @@ test('an opened message shows the flags another member set meanwhile', async ({
   await search('Quiet egret')
   await page.locator('button.message', { hasText: 'Quiet egret' }).click()
   await expect(unread).toHaveCount(0)
+  // The list shows it read at once, but this line only after the canister's
+  // reply: a read mark still under way would undo the other member's change
+  await expect(page.getByText('Seen by 1')).toBeVisible()
   // Unread when the list loads, then read again by the other member
   await other.mail_set_flags('team', [uid], 0n, FLAG_SEEN)
   await search('egret')
