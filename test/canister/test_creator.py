@@ -340,7 +340,9 @@ def test__what_is_no_order(group: Group, creator: str) -> None:
 def test__a_reinstalled_creator_uses_no_number_again(
     group: Group, creator: str
 ) -> None:
-    # The manager still knows the numbers of all the orders above
+    called(group, CREATOR, "order", wanted(new_code()), USER_A)
+    assert order_ended(group) == "done"
+    # The manager still knows the numbers of that order and the earlier ones
     install(group, "reinstall")
     allow(group, USER_A, 1)
     called(group, CREATOR, "order", wanted(new_code()), USER_A)
