@@ -65,7 +65,8 @@ function LookForm({ backend, look }: { backend: Backend; look: Look }) {
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const file = useRef<HTMLInputElement>(null)
-  // What the fields are compared with: the look as last read or saved here
+  // What the fields are compared with: what they showed when the page opened or
+  // last saved. Never what somebody else changed since, which they do not show.
   const known = useRef(look)
   const dark = useDark()
 
@@ -98,15 +99,17 @@ function LookForm({ backend, look }: { backend: Backend; look: Look }) {
       if (!now) throw new Error('The look cannot be changed here any more.')
       const other = (value: string, before: string) =>
         value.trim() === before ? undefined : value.trim()
-      const next = changed(decodeLook(now), {
+      const changes: Changes = {
         name: other(name, known.current.name),
         label: other(label, known.current.label),
         tagline: other(tagline, known.current.tagline),
         colour: other(colour, mainColourOf(known.current)),
         logo,
-      })
-      await backend.admin_set_look(encodeLook(next))
-      known.current = next
+      }
+      await backend.admin_set_look(
+        encodeLook(changed(decodeLook(now), changes))
+      )
+      known.current = changed(known.current, changes)
     } catch (e) {
       setError(errorText(e))
       return

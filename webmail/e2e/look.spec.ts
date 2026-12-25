@@ -2,6 +2,7 @@
 // is the e2e build, whose own look stays; the change shows at the wasm's
 // address.
 
+import { writeFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { changed, contrast, mainColourOf, type Look } from '../src/look'
 import { env, icp } from './local'
@@ -99,7 +100,7 @@ test('an admin changes the names, the main colour and the logo', async ({
 test('a change can be taken back without loading the page again', async ({
   browser,
   request,
-}) => {
+}, testInfo) => {
   backend('admin_add_admin', `(principal "${principalOf(USER_A)}")`)
   const { context, page } = await signedIn(browser, USER_A)
   // A message being written, for which the page asks before it loads again
@@ -114,21 +115,26 @@ test('a change can be taken back without loading the page again', async ({
   await expect(name).not.toHaveValue('', { timeout: 30_000 })
   const before = await name.inputValue()
   const asked = answer(page, false, false)
+  const brand = async () =>
+    (await (await request.get(`${env.wasm_url}/settings.json`)).json()).brand
+  const { tagline } = await brand()
+  expect(tagline).not.toBe('')
   for (const value of ['Another', before]) {
     await name.fill(value)
     // Not the button, which the message's window can cover
     await name.press('Enter')
     await expect
-      .poll(
-        async () => {
-          const served = await request.get(`${env.wasm_url}/settings.json`)
-          return (await served.json()).brand.label
-        },
-        { timeout: 30_000 }
-      )
+      .poll(async () => (await brand()).label, { timeout: 30_000 })
       .toBe(value)
     await expect(look.getByRole('status')).toContainText('Saved')
+    if (value === before) break
+    // Meanwhile a controller changes something that this page still shows
+    const told = icp('canister', 'call', 'webmail-wasm', 'look', '()')
+    const file = testInfo.outputPath('look.did')
+    writeFileSync(file, told.replace(tagline, 'From a controller'))
+    icp('canister', 'call', 'webmail-wasm', 'set_look', '--args-file', file)
   }
+  expect((await brand()).tagline).toBe('From a controller')
   expect(asked).toHaveLength(2)
   await context.close()
 })
