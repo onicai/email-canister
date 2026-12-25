@@ -187,21 +187,23 @@ rules::Settings load(int64_t id) {
   return s;
 }
 
-// Whether the canister is part of another deployment than this one. A webmail
-// can go to another backend once its own deployment ended, but a backend names
-// its deployment until it is handed back.
-bool taken(const std::string &canister, const std::string &deployment) {
-  return number("SELECT count(*) FROM parts p JOIN deployments d ON "
-                "d.canister = p.deployment WHERE p.canister = ? AND "
-                "d.canister != ? AND (d.ended_ns = 0 OR p.part = 0)",
-                canister, deployment) != 0;
-}
-
 // Whether a job of it is open still, which looks at the parts it had then
 bool in_hand(const std::string &deployment) {
   return number("SELECT count(*) FROM jobs WHERE canister = ? AND "
                 "ended_ns = 0",
                 deployment) != 0;
+}
+
+// Whether the canister is part of another deployment than this one. A webmail
+// can go to another backend once its own deployment ended and no job of that
+// can touch it any more, but a backend names its deployment until it is handed
+// back.
+bool taken(const std::string &canister, const std::string &deployment) {
+  Query row("SELECT d.canister, d.ended_ns = 0 OR p.part = 0 FROM parts p "
+            "JOIN deployments d ON d.canister = p.deployment "
+            "WHERE p.canister = ? AND d.canister != ?",
+            canister, deployment);
+  return row.next() && (row.integer(1) != 0 || in_hand(row.text(0)));
 }
 
 // Adds the deployment, or begins anew with one that had ended. Replies false
@@ -223,8 +225,10 @@ bool add_deployment(const rules::Deployment &added) {
   if (run("INSERT INTO deployments(canister, added_ns) VALUES(?, ?) "
           "ON CONFLICT(canister) DO UPDATE SET added_ns = excluded.added_ns, "
           "ended_ns = 0, passed = '', again = 0 WHERE ended_ns != 0",
-          added.backend, now()) == 0)
-    return true; // it has it already
+          added.backend, now()) == 0) {
+    log("", added.backend + " is not added: the manager has it already");
+    return false;
+  }
   // One that is no part any more is kept until it has its own reserve again
   run("UPDATE parts SET deployment = '' WHERE deployment = ? AND "
       "canister NOT IN (?, ?, ?)",

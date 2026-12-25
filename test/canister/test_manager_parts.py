@@ -19,6 +19,7 @@ from .fake_backend import module, webmail_module, webmail_settings
 from .manager_group import (
     DOMAIN_OF,
     FAR,
+    MAILS,
     MANAGER,
     NEAR,
     PARTS,
@@ -32,7 +33,7 @@ from .manager_group import (
     put_old,
     sha,
 )
-from .support import ROOT, text, wait_until
+from .support import ROOT, records, text, wait_until
 from .test_manager import deployment, new_id
 from .test_webmail_canister import look
 
@@ -421,12 +422,11 @@ def test__a_part_that_is_not_the_deployments_stops_it(
     assert not group.snapshots(FAR)
 
 
-def hand_back(group: Group) -> None:
+def hand_back(group: Group, backend_of: str = FAR) -> None:
     group.settle(
-        f'hand_back = record {{ canister = principal "{group.ids[FAR]}"; '
+        f'hand_back = record {{ canister = principal "{group.ids[backend_of]}"; '
         f'controllers = vec {{ principal "{group.me}" }} }}'
     )
-    group.went("done")
 
 
 def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
@@ -480,25 +480,36 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     # One refusal does not leave a part out of a hand-back
     group.fail(f"status {group.ids[WEB]}", "refuse", grace=5)
     hand_back(group)
+    group.went("done")
     assert group.ids[MANAGER] not in group.runs(WEB)
     group.change(keep=3600)
     group.add(FAR)
 
 
+@pytest.mark.parametrize("step", ["start", "install"])
 def test__a_webmail_lost_with_the_new_version_keeps_the_backend_new(
-    group: Group,
+    group: Group, step: str
 ) -> None:
     put_old(group, FAR)
     old = hashes(group)
-    group.fail(f"start {group.ids[WEB]}", "vanish", grace=60)
+    controllers = ("canister", "settings", "update", WEB)
+    if step == "start":
+        group.fail(f"start {group.ids[WEB]}", "vanish", grace=60)
+    else:
+        # Only its public status says that the install took effect
+        group.run(*controllers, "--status-visibility", "public", "-f")
+        group.fail(f"install {group.ids[WEB]}", "trap", grace=60, run=60)
     wanted = release(group)
 
-    def starts() -> bool:
+    def there() -> bool:
         job = group.job()
-        return text(job, "step") == "start" and text(job, "part") == "webmail"
+        return text(job, "step") == step and text(job, "part") == "webmail"
 
-    wait_until(starts, "the webmail's start", 240)
-    controllers = ("canister", "settings", "update", WEB)
+    wait_until(there, f"the webmail's {step}", 240)
+    if step == "install":
+        wait_until(
+            lambda: wanted[WEB] in group.run("canister", "status", WEB), "the new wasm"
+        )
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
     group.change(look_again=20)
     group.fail("", "", grace=5)
@@ -510,6 +521,7 @@ def test__a_webmail_lost_with_the_new_version_keeps_the_backend_new(
     group.change(look_again=1)
     group.run("canister", "start", WEB)
     assert hashes(group) == {**wanted, DOMAIN: old[DOMAIN]}
+    group.run(*controllers, "--status-visibility", "controllers", "-f")
     job = f"job {group.newest()}, upgrade of {group.ids[FAR]}"
     assert f"{job}: finish" in group.events() and group.ended_at(FAR)
     group.withdraw()
@@ -547,12 +559,58 @@ def test__one_that_is_added_again_has_passed_nothing(group: Group) -> None:
     assert not group.ended_at(NEAR) and "passed = null" in group.listed(NEAR)
 
 
+def test__a_webmail_goes_to_another_backend(group: Group) -> None:
+    put_old(group, FAR)
+    controllers = ("canister", "settings", "update")
+    group.run(*controllers, FAR, "--remove-controller", group.ids[MANAGER], "-f")
+    group.fail("", "", grace=5)
+    release(group)
+    group.went("failed")
+    assert group.ended_at(FAR)
+    group.withdraw()
+    group.settle("resume")
+    for part in (FAR, SLEEPER):
+        group.run(*controllers, part, "--add-controller", group.ids[MANAGER], "-f")
+    group.settle(deployment(group.ids[SLEEPER], group.ids[WEB]))
+    [has] = [
+        each for each in records(group.ask("deployments")) if group.ids[SLEEPER] in each
+    ]
+    assert group.ids[WEB] in has
+
+    # The rest of the old deployment is handed back, without that webmail. Until
+    # that is over, nothing else of it can go elsewhere
+    group.fail("hand_back", "vanish", grace=60)
+    hand_back(group)
+    wait_until(lambda: group.at("hand_back"), "the hand-back")
+    ids = (group.ids[MAILS], group.ids[DOMAIN])
+    said = group.call(MANAGER, "propose", f"(variant {{ {deployment(*ids)} }})")
+    assert f"{group.ids[DOMAIN]} is part of another deployment" in said
+    group.fail("", "", grace=5)
+    group.went("done")
+    for part in (FAR, DOMAIN):
+        assert group.ids[MANAGER] not in group.runs(part)
+    assert group.ids[MANAGER] in group.runs(WEB)
+    hand_back(group, SLEEPER)
+    group.went("done")
+    group.add(FAR)
+
+
 def test__a_restore_leaves_out_what_is_no_part_any_more(group: Group) -> None:
     put_old(group, FAR)
     old = hashes(group)
-    wanted = release(group)
+    release(group)
     group.went("done")
     undone = group.newest()
+    # Another release that only the domain canister does not have yet: it takes
+    # the place of that one's first snapshot
+    version = f"2.0.{group.releases + 1}"
+    wasm, webmail = backend(version), webmail_module(version)
+    group.upgrade_by_hand(wasm, FAR)
+    group.upgrade_by_hand(webmail, WEB)
+    first = group.snapshots(DOMAIN)
+    wanted = release(group, backend=wasm, webmail=webmail)
+    group.went("done")
+    assert len(first) == 1 and first != group.snapshots(DOMAIN)
     # The manager loses the domain canister, and it is added again without it
     controllers = ("canister", "settings", "update", DOMAIN)
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
@@ -568,6 +626,7 @@ def test__a_restore_leaves_out_what_is_no_part_any_more(group: Group) -> None:
     assert hashes(group) == {**old, DOMAIN: wanted[DOMAIN]}
     group.settle("resume")
     hand_back(group)
+    group.went("done")
     group.add(FAR)
 
 

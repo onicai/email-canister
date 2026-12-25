@@ -1309,13 +1309,16 @@ IC_Task<bool> step(uint64_t run) {
         rollout::leave(job.canister,
                        "the manager is no controller of " + subject(job));
       // The parts before it do as this one did: they stay when it has the new
-      // version, and else go back. Without the answer to an install or a load
-      // that is not known, and going back is the safer guess.
+      // version, and else go back. A public status tells which it has. Else,
+      // without the answer to an install or a load, that is not known, and
+      // going back is the safer guess.
       const int64_t before =
           jobs::part_before(job, job.part, jobs::Among::Kept);
-      const bool changed = job.step == "start" || job.step == "check" ||
-                           job.step == "undo_stop" ||
-                           (job.step == "undo_load" && job.asked_ns <= 1);
+      const bool changed =
+          status ? runs(*status) == job.wanted()
+                 : job.step == "start" || job.step == "check" ||
+                       job.step == "undo_stop" ||
+                       (job.step == "undo_load" && job.asked_ns <= 1);
       job.unseen = 0;
       if (job.kind != jobs::k_upgrade || untouched || before < 0)
         jobs::end(job, "failed");

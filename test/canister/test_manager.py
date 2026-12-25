@@ -473,6 +473,15 @@ def test__adding_a_deployment_takes_two(identity: str) -> None:
     assert domain in listed and fake_principal(11) not in listed
     assert "is not added" in events()
     assert state(first) == "done" and state(second) == "void"
+    # Nor does a deployment change its webmail that way
+    first, second = (
+        propose(deployment(fake_principal(12), fake_principal(seed)))
+        for seed in (13, 14)
+    )
+    for each in (first, second):
+        approve(each, USER_A, USER_B)
+    assert fake_principal(14) not in ask("deployments")
+    assert state(first) == "done" and state(second) == "void"
 
 
 def test__new_settings_replace_the_approvers(

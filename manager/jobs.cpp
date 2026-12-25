@@ -189,9 +189,10 @@ std::string restorable(int64_t upgrade) {
              "snapshot != ''",
              upgrade) == 0)
     IC_API::trap("the upgrade has no snapshot of the backend");
-  if (number("SELECT count(*) FROM job_parts WHERE job = ? AND deleted != 0 "
-             "AND undone = 0",
-             upgrade) != 0)
+  if (number("SELECT count(*) FROM job_parts p JOIN parts s ON "
+             "s.canister = p.target AND s.part = p.part WHERE p.job = ? AND "
+             "s.deployment = ? AND p.deleted != 0 AND p.undone = 0",
+             upgrade, job->canister) != 0)
     IC_API::trap("the upgrade has no snapshot of all its parts any more");
   return job->canister;
 }
