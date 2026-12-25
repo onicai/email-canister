@@ -117,8 +117,11 @@ This keeps the list off the manager's own pages. It is no secrecy: the canisters
 A new deployment gets one address for its webmail, and the manager has no method that changes it. When it has to change, take the deployment out for a moment. Do so at once when a customer gives up a domain: whoever buys it could show a page at the old address that people still sign in to, and act as them.
 
 1. Approve a `hand_back` to a controller of your own, and wait until its job is done.
-2. As that controller, set the webmail's new address with `set_domains` ([webmail-canister.md](webmail-canister.md)). With a new mail domain, also give that to the backend with `admin_set_domain`, and reinstall the domain canister with the new domain and website: it holds no mail, and nothing else changes its website. Without a new one, stop the domain canister and leave it out in step 3. Everyone keeps their identity and their mailbox, as these come from the webmail's own id.
-3. Make the manager a controller of all parts again, approve `add_deployment`, and then remove your own controller.
+2. As that controller, change what has to change. Everyone keeps their identity and their mailbox, as these come from the webmail's own id.
+   - **The mail domain stays**: give the webmail its new address with `set_domains` ([webmail-canister.md](webmail-canister.md)). Leave the backend and the domain canister as they are.
+   - **A new mail domain**: do the same, give the backend the domain with `admin_set_domain`, and reinstall the domain canister with the new domain and website. It holds no mail, and nothing else changes its website.
+   - **The domain is given up, and no new one follows**: empty the webmail's list with `set_domains '(vec {})'`, stop the domain canister, and leave it out in step 3.
+3. Make the manager a controller of all parts again, approve `add_deployment` with the same parts, and then remove your own controller.
 4. Do not `restore` an upgrade from before: that brings the old address back.
 
 ## Setting it up
