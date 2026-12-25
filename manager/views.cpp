@@ -34,6 +34,9 @@ CandidTypeOptNat64 opt_time(int64_t ns) {
   return CandidTypeOptNat64{value};
 }
 
+// A piece of a character that is not ASCII
+bool is_wide(char c) { return static_cast<unsigned char>(c) > 127; }
+
 bool is_letter(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
@@ -67,7 +70,8 @@ bool like_domain(const std::string &word) {
   return word.find('@') != std::string::npos ||
          (dot != std::string::npos && word.size() - dot > 2 &&
           std::any_of(word.begin() + static_cast<std::ptrdiff_t>(dot),
-                      word.end(), is_letter));
+                      word.end(),
+                      [](char c) { return is_letter(c) || is_wide(c); }));
 }
 
 // Who reads, and so what they see of a text
@@ -102,7 +106,18 @@ std::string Reader::hidden(const std::string &text) const {
   };
   std::string out;
   for (size_t at = 0; at < text.size();) {
+    // A domain can also have letters that are not ASCII
     size_t end = at;
+    while (end < text.size() && (in_word(text[end]) || is_wide(text[end])))
+      ++end;
+    while (end > at && (text[end - 1] == '.' || text[end - 1] == '-'))
+      --end;
+    if (like_domain(text.substr(at, end - at))) {
+      out += "(hidden)";
+      at = end;
+      continue;
+    }
+    end = at;
     while (end < text.size() && in_word(text[end]))
       ++end;
     if (end == at) {

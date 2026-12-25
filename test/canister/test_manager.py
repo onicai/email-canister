@@ -320,7 +320,7 @@ def test__others_see_no_deployment(four: Dict[str, str]) -> None:
     others = propose(deployment(second))
     snapshot, wasm = "00000000000000070000000000d000010101", "ab" * 32
     going_on = "ask jan@example.com about mail.example.com, not aaaaa-aa"
-    going_on += f", {snapshot}, {wasm}"
+    going_on += f", {snapshot}, {wasm}, beispiel.中国. Größe.de"
     ask("pause", f'("{going_on}, {first}. Then wait")', USER_A)
     resumes = propose("resume")
 
@@ -332,10 +332,10 @@ def test__others_see_no_deployment(four: Dict[str, str]) -> None:
         )
 
     mine, theirs = seen(USER_A), seen("anonymous")
-    for secret in (first, webmail, second, "example.com", "jan@", snapshot):
+    for secret in (first, webmail, second, "example.com", "jan@", snapshot, "beispiel"):
         assert secret in mine and secret not in theirs, secret
     said = "ask (hidden) about (hidden), not aaaaa-aa, (hidden), "
-    said += f"{wasm}, (hidden). Then wait"
+    said += f"{wasm}, (hidden). (hidden), (hidden). Then wait"
     assert f'paused = opt "{said}"' in theirs
     assert f"paused: {said}" in theirs
     # Who acted is public

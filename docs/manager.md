@@ -95,13 +95,13 @@ The settings can name a **creator**: a canister that makes empty canisters, for 
 
 1. **Vet**, for each part, before anything is sent. The IC keeps the history of a canister, and the manager wants exactly one entry in it: that the creator made it, with the manager as its only controller. So nobody can have left anything in it, and a canister that ever held mail cannot get here. It has no program and no environment variables, only its controllers can read its snapshots, its status and its log, it has no limits of its own on memory or calls, its freezing threshold is from 90 to 360 days, and it has half a trillion cycles or more. Give each 3 trillion: the setup itself uses some, and an upgrade needs more than a trillion in each, or the deployment is skipped until a top-up.
 2. **Send** the wasm, vet the canister once more, and install it with its settings (`found`). Then see whether it answers well (`try`). First the backend, then the others.
-3. The deployment is on the list, in group 3. The normal last look follows, as `passed` shows. While a newer release is on its way, that look comes with the newer one.
+3. The deployment is on the list, in group 3. The normal last look follows, as `passed` shows. While a newer release is on its way, that look comes with the newer one, and when people withdrew that one, with the next release.
 
 - It gets the newest release that people confirmed for group 3, also while a newer one is on its way to groups 1 and 2. Without one, `set_up` is refused. A setup that still waits when its release is withdrawn takes the one before.
 - `set_up` replies how far it is, and the creator asks again with the same number and the same content to look again: that never makes a second deployment.
 - A setup that fails stops there, and pauses nothing. The manager does not try the same canisters again, and refuses them in another request. `upgrades` says what went wrong. The canisters stay under the manager, with cycles in them.
 - What comes next is worked out anew each time: a `restore` or `hand_back`, then an urgent release, then new deployments in the order they came, then other releases. A pause holds up all but the first.
-- When a call fails before anything is installed, the setup goes back to wait, from a minute up to an hour, and holds nobody up. After a day of that it gives up. Once its backend is installed, it goes on to its end like an upgrade, and gives up after `hold_seconds` without an answer.
+- When a call fails before anything is installed, the setup goes back to wait, from a minute up to an hour, and holds nobody up. After a day of that it gives up, and at once when the program itself refuses to be installed. Once its backend is installed, it goes on to its end like an upgrade, and gives up after `hold_seconds` without an answer.
 - The new webmail has a plain look, with the mail domain as its name.
 - An approver can still add a deployment that the creator did not make, with `add_deployment`.
 
