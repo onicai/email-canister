@@ -178,7 +178,10 @@ IC_Async stub_create_async() {
   settings.controllers = std::vector<std::string>{controller};
   if (wrong == "shared" || wrong == "touched")
     settings.controllers->push_back(self);
-  settings.freezing_threshold = (wrong == "30_days" ? 30 : 90) * 86'400;
+  settings.freezing_threshold = (wrong == "30_days"     ? 30
+                                 : wrong == "3000_days" ? 3000
+                                                        : 90) *
+                                86'400;
   if (wrong == "public_status") settings.status_visibility = open;
   if (wrong == "public_snapshots") settings.snapshot_visibility = open;
   if (wrong == "public_log") settings.log_visibility = open;

@@ -46,7 +46,7 @@ service : () -> {
     // Makes an empty canister with only this controller, or replies the error.
     // Then one thing is as it should not be: shared, touched, public_status,
     // public_snapshots, public_log, variable, small,
-    // costly_calls, 30_days, poor, or nothing.
+    // costly_calls, 30_days, 3000_days, poor, or nothing.
     "stub_create" : (principal, text) -> (text);
     // Calls set_up of the canister that stub_set_manager named, with this very
     // argument, and replies its answer or its error

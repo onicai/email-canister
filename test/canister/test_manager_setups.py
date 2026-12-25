@@ -210,7 +210,8 @@ WRONG = {
     "variable": "environment variables",
     "small": "limits of its own",
     "costly_calls": "limits of its own",
-    "30_days": "below 90 days",
+    "30_days": "from 90 to 360 days",
+    "3000_days": "from 90 to 360 days",
     "poor": "too few cycles",
 }
 
@@ -269,6 +270,23 @@ def test__a_step_that_fails_is_done_again(
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "done", job_of(group, parts[0])
     passed(group, parts[0], real("backend", FIRST))
+
+
+def test__one_in_trouble_lets_the_others_go_first(group: Group, creator: str) -> None:
+    stuck, other = (made(group), made(group)), (made(group), made(group))
+    group.fail(f"send {stuck[0]}", " ".join(["refuse"] * 8))
+    assert asked(group, next(NUMBERS), stuck) == "queued"
+
+    def aside() -> bool:
+        group.ask("wake")
+        return "aside = true" in job_of(group, stuck[0])
+
+    wait_until(aside, "the first refusal")
+    assert asked(group, next(NUMBERS), other) == "queued"
+    assert ended(group, other[0]) == "done"
+    assert "ended_ns = null" in job_of(group, stuck[0])
+    group.fail("", "", grace=5)
+    assert ended(group, stuck[0]) == "done"
 
 
 def test__a_program_that_refuses_its_settings(group: Group, creator: str) -> None:
@@ -366,11 +384,10 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
 ) -> None:
     group.groups()
     group.approve(real("backend", THIRD), THIRD, real("webmail", THIRD))
-    # Before the others get it
-    group.ask("pause", '("it is a bad one")')
     for reached in (1, 2):
         assert group.group_reached() == reached
         group.confirm(THIRD, reached)
+    group.ask("pause", '("it is a bad one")')
     parts = made(group), made(group)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert f'version = "{THIRD}"' in job_of(group, parts[0])

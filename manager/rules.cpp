@@ -320,7 +320,10 @@ void carry_out(int64_t id) {
   run("UPDATE proposals SET needed = ? WHERE id = ?",
       rules::level_of(rules::present(), kind).approvals, id);
   if (kind == "deployment") {
-    if (!add_deployment({row.text(1), row.text(5), row.text(6)})) {
+    const rules::Deployment added = {row.text(1), row.text(5), row.text(6)};
+    // First, as the other open ones for this deployment end with it
+    end(id, "done");
+    if (!add_deployment(added)) {
       end(id, "void");
       return;
     }

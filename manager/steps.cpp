@@ -344,6 +344,13 @@ bool enough_cycles(const IC_CanisterStatus &status) {
   return status.cycles >= 2 * frozen + k_trillion;
 }
 
+// Whether it has less than its reserve, so that the IC refuses every call to it
+bool frozen(const IC_CanisterStatus &status) {
+  return status.cycles + status.reserved_cycles <=
+         status.idle_cycles_burned_per_day *
+             status.settings.freezing_threshold / 86'400;
+}
+
 // Not upgraded now, which stops nobody else: it is looked at again in a day,
 // as people may have changed that
 void skip(Job &job, const std::string &why) {
@@ -377,13 +384,20 @@ void answered(Job &job, const std::optional<IC_CallError> &error) {
   jobs::save(job);
 }
 
+// Tries again later. Nobody uses a new deployment yet, so its setup lets the
+// others go first meanwhile.
+void later(Job &job, int64_t seconds) {
+  if (job.kind == jobs::k_setup) job.aside = 1;
+  jobs::again(job, soon(seconds));
+}
+
 // A step that changed nothing yet failed: tries again, a few times
 void retry(Job &job, const IC_CallError &error) {
   job.note = plain(job.step + ": " + error.to_string());
   const int64_t most =
       job.kind == jobs::k_setup ? k_max_first_tries : k_max_tries;
   if (++job.tries >= most) jobs::end(job, "failed");
-  else jobs::again(job, soon(30));
+  else later(job, 30);
 }
 
 // Why the version that runs is not touched any further, or empty: what
@@ -591,6 +605,11 @@ IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   if (job.part != jobs::k_backend) {
+    // It would give no answer, which is no fault of the release
+    if (frozen(status)) {
+      skip(job, subject(job) + " has too few cycles");
+      co_return true;
+    }
     // Before it asks once more: an answer that traps never gets further
     bool none = job.tries >= k_max_tries;
     std::optional<Info> info;
@@ -1303,8 +1322,9 @@ std::string not_new(const Job &job, const setups::Setup &setup,
     return "others can read its snapshots, its status or its log";
   if (!status.settings.environment_variables.empty())
     return "it has environment variables";
-  if (status.settings.freezing_threshold < k_first_reserve)
-    return "its freezing threshold is below 90 days";
+  if (status.settings.freezing_threshold < k_first_reserve ||
+      status.settings.freezing_threshold > 4 * k_first_reserve)
+    return "its freezing threshold is not from 90 to 360 days";
   // Too tight a limit could let this pass and make a later release fail there,
   // which would pause the releases of all others
   if (status.settings.compute_allocation != 0 ||
@@ -1335,7 +1355,7 @@ IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
   if (gone(run)) co_return false;
   if (!info) {
     job.note = plain("its history: " + info.error().to_string());
-    jobs::again(job, soon(60));
+    later(job, 60);
     co_return false;
   }
   if (const std::string why = not_new(job, setup, *info, status);
@@ -1368,7 +1388,7 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   if (next_of(job) == Next::Wait) {
-    jobs::again(job, 20);
+    later(job, 20);
     co_return false;
   }
   if (!approved(job)) co_return called_off(job);
@@ -1389,15 +1409,14 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
   if (installed.error().kind == IC_CallError::Kind::CallRejected &&
       installed.error().reject_code == IC_RejectCode::CanisterError)
     co_return given_up(job, job.note);
-  jobs::again(job, soon(60));
+  later(job, 60);
   co_return false;
 }
 
 IC_Task<bool> try_it(Job job, uint64_t run) {
-  const bool first = job.asked_ns == 0;
-  if (first) job.asked_ns = now(); // since when it asks
-  if (job.tries >= k_max_tries || (!first && now() - job.asked_ns >= hold_ns()))
+  if (job.tries >= k_max_tries)
     co_return given_up(job, "it gives no answer: " + job.note);
+  if (job.asked_ns == 0) job.asked_ns = now(); // since when it asks
   bool answers = false;
   if (job.part == jobs::k_backend) {
     const std::optional<Health> health = co_await ask_health(job, run);
@@ -1411,7 +1430,9 @@ IC_Task<bool> try_it(Job job, uint64_t run) {
     answers = info.has_value();
   }
   if (!answers) {
-    jobs::again(job, soon(10));
+    if (now() - job.asked_ns >= hold_ns())
+      co_return given_up(job, "it gives no answer: " + job.note);
+    later(job, 10);
     co_return false;
   }
   if (!job.note.empty()) co_return given_up(job, job.note);
@@ -1500,7 +1521,7 @@ IC_Task<bool> step(uint64_t run) {
     if (dismissed ? job.unseen >= k_max_tries
                   : now() - job.trouble_ns >= hold_ns())
       co_return given_up(job, job.note);
-    jobs::again(job, soon(30));
+    later(job, 30);
     co_return false;
   }
   if (!status || dismissed) {

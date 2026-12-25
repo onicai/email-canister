@@ -546,6 +546,7 @@ def test__adding_a_deployment_takes_two(identity: str) -> None:
     assert canister not in ask("deployments")
     approve(wanted, USER_B)
     assert canister in ask("deployments")
+    assert "are void" not in events(), "there was no other proposal"
     again = f"(variant {{ {deployment(canister)} }})"
     assert "has this deployment already" in ask("propose", again, USER_A)
     this = canister_id(MANAGER, identity)

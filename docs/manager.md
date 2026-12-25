@@ -74,7 +74,7 @@ The manager upgrades one deployment at a time, and writes each step down before 
 5. **Install** the release as an upgrade, with the argument that makes the backend refuse mail for a while (`hold_seconds`): senders try again later, so no mail is lost.
 6. **Start** it, and **check** it with `upgrade_health`: the version, whether mail is still refused, the databases, and whether every mailbox file is converted.
 7. **The other parts**: the same for the webmail, then for the domain canister. Their check is `info`: the version, and the backend they belong to. Whether the page works in a browser is for the people who check a group by hand.
-8. **Finish**: mail comes in. A last look at all parts follows after `look_again_seconds`. The snapshots are deleted after `keep_seconds`, and then each part gets its own freezing threshold back. The manager tries that each hour until it works, also when the deployment has too few cycles for it and so refuses mail until a top-up; `deployments` shows it meanwhile.
+8. **Finish**: mail comes in. A last look at all parts follows after `look_again_seconds`. The snapshots are deleted after `keep_seconds`, or later while a `restore` of them is proposed (an operator's proposal counts once somebody approved it), and then each part gets its own freezing threshold back. The manager tries that each hour until it works, also when the deployment has too few cycles for it and so refuses mail until a top-up; `deployments` shows it meanwhile.
 
 What happens when something goes wrong:
 
@@ -93,14 +93,14 @@ A release can only be installed this way when it knows the hold and `upgrade_hea
 
 The settings can name a **creator**: a canister that makes empty canisters, for example for customers who sign up, and asks the manager to set a deployment up in them with `set_up`. It gives the mail domain, the addresses of the webmail, and the hash of the first admin's one-time link. Nobody approves that, as the creator can only cause new, empty deployments, and at most `new_per_day` of them in 24 hours.
 
-1. **Vet**, for each part, before anything is sent. The IC keeps the history of a canister, and the manager wants exactly one entry in it: that the creator made it, with the manager as its only controller. So nobody can have left anything in it, and a canister that ever held mail cannot get here. It has no program and no environment variables, only its controllers can read its snapshots, its status and its log, it has no limits of its own on memory or calls, its freezing threshold is 90 days or more, and it has a trillion cycles or more.
+1. **Vet**, for each part, before anything is sent. The IC keeps the history of a canister, and the manager wants exactly one entry in it: that the creator made it, with the manager as its only controller. So nobody can have left anything in it, and a canister that ever held mail cannot get here. It has no program and no environment variables, only its controllers can read its snapshots, its status and its log, it has no limits of its own on memory or calls, its freezing threshold is from 90 to 360 days, and it has a trillion cycles or more.
 2. **Send** the wasm, vet the canister once more, and install it with its settings (`found`). Then see whether it answers well (`try`). First the backend, then the others.
 3. The deployment is on the list, in group 3. The normal last look follows, as `passed` shows. While a newer release is on its way, that look comes with the newer one.
 
 - It gets the newest release that people confirmed for group 3, also while a newer one is on its way to groups 1 and 2. Without one, `set_up` is refused. A setup that still waits when its release is withdrawn takes the one before.
 - `set_up` replies how far it is, and the creator asks again with the same number and the same content to look again: that never makes a second deployment.
 - A setup that fails stops there, and pauses nothing. The manager does not try the same canisters again, and refuses them in another request. `upgrades` says what went wrong. The canisters stay under the manager, with cycles in them.
-- A pause holds up the setups that have not begun.
+- A pause holds up the setups that have not begun. One in trouble lets the other deployments go first while it waits to try again, and gives up in the end, at the latest after `hold_seconds` without an answer.
 - The new webmail has a plain look, with the mail domain as its name.
 - An approver can still add a deployment that the creator did not make, with `add_deployment`.
 

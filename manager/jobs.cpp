@@ -61,7 +61,8 @@ std::optional<jobs::Job> one(const std::string &where, const Args &...args) {
 }
 
 // The snapshots to delete some day, but not one that a proposal asks to go back
-// to, nor a later one, as a part may go back to that: add()
+// to (an operator's only once somebody approved it), nor a later one, as a part
+// may go back to that: add()
 template <class T>
 std::vector<jobs::Snapshot> snapshots_with(const std::string &condition,
                                            const T &value) {
@@ -71,7 +72,9 @@ std::vector<jobs::Snapshot> snapshots_with(const std::string &condition,
       condition +
       " AND NOT EXISTS (SELECT 1 FROM proposals o WHERE o.state = 'open' AND "
       "o.kind = 'restore' AND o.canister = jobs.canister AND "
-      "o.upgrade <= jobs.id) AND NOT EXISTS (SELECT 1 FROM jobs r WHERE "
+      "o.upgrade <= jobs.id AND (EXISTS (SELECT 1 FROM approvals a WHERE "
+      "a.proposal = o.id) OR o.proposed_by NOT IN (SELECT principal FROM "
+      "operators WHERE settings = o.present))) AND NOT EXISTS (SELECT 1 FROM jobs r WHERE "
       "r.kind = 'restore' AND r.canister = jobs.canister AND "
       "r.of <= jobs.id AND r.ended_ns = 0) "
       "ORDER BY delete_ns";

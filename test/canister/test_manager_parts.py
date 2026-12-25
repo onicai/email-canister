@@ -348,6 +348,24 @@ def test__a_restore_also_undoes_the_second_half(group: Group, approved: str) -> 
     assert hashes(group) == old
 
 
+def test__a_webmail_without_cycles_pauses_nobody(group: Group) -> None:
+    """It gives no answer then, which is no fault of the release"""
+    put_old(group, FAR)
+    old = hashes(group)
+    memory = ("canister", "settings", "update", WEB, "--memory-allocation")
+    group.run(*memory, "20gib", "-f")
+    group.set_reserve(WEB, 90)  # 48 T for that memory, and it has 20
+    try:
+        release(group)
+        group.went("skipped")
+        assert "its webmail has too few cycles" in group.note()
+        assert hashes(group) == old and not group.paused()
+        group.withdraw()
+    finally:
+        group.run(*memory, "0", "-f")
+        group.set_reserve(WEB, 30)
+
+
 def test__one_part_without_cycles_leaves_all_as_they_are(group: Group) -> None:
     put_old(group, FAR)
     old = hashes(group)
