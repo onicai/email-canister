@@ -562,7 +562,7 @@ export function lookArgument({ brand, style, outputs }) {
 // The first installation's argument of the webmail wasm: the type Settings of
 // webmail.did. The canister checks it. It has no origin, as that is always
 // the canister's own address, https://<webmail id>.icp0.io. With a mail domain,
-// the backend may change the look, and the addresses under that domain.
+// the backend may change the look, and says if people can sign in under that domain.
 export function settingsArgument(
   loaded,
   { backend, network = 'ic', customDomains = [], mailDomain }
