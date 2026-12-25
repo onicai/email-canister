@@ -21,6 +21,7 @@ from .manager_group import (
     MANAGER,
     WEBSITE,
     Group,
+    as_long,
     called,
     given_to_me,
     going_on,
@@ -32,7 +33,7 @@ from .manager_group import (
 from .support import ROOT, candid_blob, records, request, text, wait_until
 from .test_mailbox import MAILBOX_CALLS, NOBODY, USER_A, USER_B, principal_of
 
-RELEASE = "3.1.1"
+RELEASE = as_long("3.1.1")
 WASM = ROOT / "build" / "creator-test.wasm"
 CODES = count(1)
 PAGE = "(record { before = null; limit = 100 : nat64 })"

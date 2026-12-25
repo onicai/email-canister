@@ -52,7 +52,7 @@ mv vendor/email-canister_vX.Y.Z vendor/email-canister
 sha256sum vendor/email-canister/build/email-canister.wasm
 ```
 
-The last command prints the sha256 that the release's title names. If it prints another, download the zip again. Then set it as the backend's `sha256` in `icp.yaml`: this is the pin.
+The last command prints the sha256 that the release's title names. If it prints another, download the zip again. Then set it as the backend's `sha256` in `icp.yaml`: this is the pin. When your webmail is [the webmail as one wasm](webmail-canister.md), set its `sha256` too, to what `sha256sum vendor/email-canister/build/webmail.wasm` prints: the upgrade notes name it.
 
 ## 4. Upgrade the backend
 
@@ -79,6 +79,18 @@ icp canister status email-canister --environment ic
 ```
 
 If it is another, check the vendored wasm and the pin, and run the commands again from `icp build`. That makes a second snapshot: the first is the one to go back to, and step 8 deletes both.
+
+### Tell the backend its webmail
+
+Only for [the webmail as one wasm](webmail-canister.md), and only once: later upgrades keep it. The backend then checks the deployment's names and DNS records, which the Admin page shows, and admins can change the look if the webmail was installed with `--mail-domain`. Give the ids with an upgrade, in place of the install command above:
+
+```bash
+icp canister install email-canister --mode upgrade --environment ic --args '(record { hold_seconds = 0 : nat64; webmail = opt principal "<webmail id>"; domain_canister = opt principal "<domain canister id>" })'
+```
+
+- Leave out `domain_canister` when the bare domain is not on a canister of this deployment. A `webmail` without it means that there is none, also when an earlier upgrade named one.
+- **Check both ids.** The check registers a name whose DNS records are right for the canister you name here, or moves it there. It runs when an admin presses "Check again", and by itself when one first opens the Admin page after an upgrade.
+- When you [move the webmail over](webmail-canister.md#move-from-an-asset-canister) from an asset canister, do that right after this upgrade.
 
 ## 5. Deploy the webmail
 

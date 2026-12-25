@@ -22,6 +22,7 @@ import pytest
 from . import support
 from .fake_backend import module
 from .manager_group import (
+    as_long,
     as_version,
     FAR,
     MAILS,
@@ -634,7 +635,8 @@ def test__real_mail_backends_keep_their_mail(
     build = (ROOT / "build/email-canister-test.wasm").read_bytes()
 
     # From the past release to this build, and from that to a later one
-    for version, subject in (("3.0.1", "Second"), ("3.0.2", "Third")):
+    first, second, third, other = (as_long(f"3.0.{n}") for n in range(1, 5))
+    for version, subject in ((first, "Second"), (second, "Third")):
         new = as_version(build, version)
         group.approve(new, version)
         group.start(version, mails)
@@ -649,10 +651,10 @@ def test__real_mail_backends_keep_their_mail(
 
     # A release that says it is another one: back to the mail from before, and
     # the restored version goes on by itself
-    group.approve(as_version(build, "3.0.4"), "3.0.3")
-    group.start("3.0.3", mails)
-    assert group.ended() == "restored" and "3.0.4" in group.note()
-    assert 'version = "3.0.2"' in support.call("upgrade_health")
+    group.approve(as_version(build, other), third)
+    group.start(third, mails)
+    assert group.ended() == "restored" and other in group.note()
+    assert f'version = "{second}"' in support.call("upgrade_health")
     assert found("lapwing") == 3
     assert "Ok" in deliver("Fourth lapwing", "<fourth@sender.example>")
     wait_until_drained()
