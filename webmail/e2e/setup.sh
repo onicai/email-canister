@@ -24,7 +24,7 @@ webmail=$(icp canister status webmail --id-only "${env_args[@]}")
 node webmail/brand/brand.mjs --dist build/webmail-real-dist --out build/webmail-real --backend "$backend" --network local
 icp deploy webmail-real --mode reinstall --yes "${env_args[@]}"
 real=$(icp canister status webmail-real --id-only "${env_args[@]}")
-node webmail/brand/brand.mjs --canister-settings build/webmail-settings.did --backend "$backend" --network local
+node webmail/brand/brand.mjs --canister-settings build/webmail-settings.did --backend "$backend" --network local --mail-domain mail.example
 icp deploy webmail-wasm --mode reinstall --yes --args-file build/webmail-settings.did "${env_args[@]}"
 wasm=$(icp canister status webmail-wasm --id-only "${env_args[@]}")
 

@@ -1,0 +1,210 @@
+// Where an admin changes the webmail's names, main colour and logo. The
+// webmail keeps its look itself, as one wasm; the backend passes a change on
+// to it. A deployment whose webmail is not one shows nothing here.
+
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import { errorText, type Backend } from './api'
+import { ChangeForm } from './Busy'
+import { IconButton } from './Buttons'
+import {
+  changed,
+  decodeLook,
+  encodeLook,
+  LOGO_ACCEPT,
+  logoProblem,
+  mainColourOf,
+  type Changes,
+  type Look,
+} from './look'
+import { deployment } from './settings'
+import { useDark } from './theme'
+import { reload } from './Update'
+
+export function LookEditor({ backend }: { backend: Backend }) {
+  const [look, setLook] = useState<Look | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let shown = true
+    backend.admin_look().then(
+      ([bytes]) => {
+        if (shown && bytes) setLook(decodeLook(bytes))
+      },
+      (e) => {
+        if (shown) setError(errorText(e))
+      }
+    )
+    return () => {
+      shown = false
+    }
+  }, [backend])
+
+  if (!look && !error) return null
+  return (
+    <section aria-label="Look">
+      <h3>Look</h3>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {look && <LookForm backend={backend} look={look} />}
+    </section>
+  )
+}
+
+function LookForm({ backend, look }: { backend: Backend; look: Look }) {
+  const [label, setLabel] = useState(look.label)
+  const [name, setName] = useState(look.name)
+  const [tagline, setTagline] = useState(look.tagline)
+  const [colour, setColour] = useState(mainColourOf(look))
+  // Undefined while the logo stays as it is, null to have none
+  const [logo, setLogo] = useState<Changes['logo']>()
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
+  const dark = useDark()
+
+  // The picture chosen, until another one is or the page goes
+  const chosen = useMemo(
+    () =>
+      logo
+        ? URL.createObjectURL(
+            new Blob([new Uint8Array(logo.content)], { type: logo.type })
+          )
+        : null,
+    [logo]
+  )
+  useEffect(
+    () => () => {
+      if (chosen) URL.revokeObjectURL(chosen)
+    },
+    [chosen]
+  )
+  const present = deployment().brand.logo
+  const shown =
+    logo === undefined
+      ? look.logo.length > 0 && present && (dark ? present.dark : present.light)
+      : chosen
+
+  const choose = async (picked: File | undefined) => {
+    if (!picked) return
+    const problem = logoProblem(picked)
+    setError(problem)
+    if (problem) return
+    try {
+      const content = new Uint8Array(await picked.arrayBuffer())
+      setLogo({ type: picked.type, content })
+    } catch {
+      setError('This file could not be read.')
+    }
+  }
+
+  const save = async () => {
+    setError('')
+    try {
+      const next = changed(look, {
+        name: name.trim(),
+        label: label.trim(),
+        tagline: tagline.trim(),
+        // Else the colours a controller chose for each theme would go
+        ...(colour === mainColourOf(look) ? {} : { colour }),
+        logo,
+      })
+      await backend.admin_set_look(encodeLook(next))
+    } catch (e) {
+      setError(errorText(e))
+      return
+    }
+    // The page has its look from when it loaded
+    if (!reload()) setSaved(true)
+  }
+
+  return (
+    <ChangeForm onSubmit={save}>
+      <p className="hint">What everyone sees who opens this webmail.</p>
+      <label className="row">
+        Name
+        <input
+          required
+          maxLength={100}
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+      </label>
+      <label className="row">
+        Line below it, before signing in
+        <input
+          maxLength={100}
+          value={tagline}
+          onChange={(e) => setTagline(e.target.value)}
+        />
+      </label>
+      <label className="row">
+        Name of the browser tab
+        <input
+          required
+          maxLength={100}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label className="row">
+        Main colour
+        <input
+          type="color"
+          value={colour}
+          onChange={(e) => setColour(e.target.value)}
+        />
+      </label>
+      <div className="row">
+        <span>Logo</span>
+        {shown ? (
+          <img className="logo" src={shown} alt="The logo" />
+        ) : (
+          <span className="hint">None</span>
+        )}
+        <IconButton
+          label="Choose a logo"
+          icon="image"
+          onClick={() => file.current?.click()}
+        />
+        {shown && (
+          <IconButton
+            label="Remove the logo"
+            icon="trash"
+            onClick={() => setLogo(null)}
+          />
+        )}
+        <input
+          ref={file}
+          type="file"
+          aria-label="Logo"
+          accept={LOGO_ACCEPT}
+          hidden
+          onChange={(e) => {
+            choose(e.target.files?.[0])
+            e.target.value = ''
+          }}
+        />
+        <IconButton
+          type="submit"
+          label="Save the look"
+          icon="check"
+          variant="primary"
+        />
+      </div>
+      {saved && (
+        <p className="hint" role="status">
+          Saved. It shows once this page is loaded again.
+        </p>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </ChangeForm>
+  )
+}

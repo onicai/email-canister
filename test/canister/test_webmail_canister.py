@@ -436,6 +436,37 @@ def test__a_right_look_with_every_kind_of_value(fresh: None, identity: str) -> N
     assert "font-weight: 400 700;\n  font-style: italic;" in style
 
 
+def test__the_look_it_tells_is_the_look_it_takes(
+    fresh: None, identity: str, argument: Path
+) -> None:
+    picture = '{ light = "a.svg"; dark = "a.svg"; '
+    changed = look(
+        f"{A_FONT}; {A_PICTURE}; {file('a.png')}",
+        name='"\\"A\\" & é"',
+        dark="true",
+        roles=ROLE.format("#abc"),
+        families=FAMILY.format("Inter, serif"),
+        fonts=FONT.format("Inter", "a.woff2", "400", "italic"),
+        logo=f'opt record {picture} alt = "A" }}',
+        background=f'opt record {picture} fit = "cover" }}',
+        icons=ICON.format("a.svg", "any"),
+        apple_touch='opt "a.png"',
+    )
+    browser = Browser(identity)
+    paths = ["/settings.json", "/brand.css", "/brand/a.svg", "/apple-touch-icon.png"]
+    for each in (changed, look()):
+        assert ask("set_look", f"({each})", identity) == "()"
+        before = [browser.get(path) for path in paths]
+        # For everyone, as the pages show all of it
+        told = ask("look", "()", USER_A)
+        assert ask("set_look", told, identity) == "()"
+        assert [browser.get(path)[2] for path in paths] == [b[2] for b in before]
+        assert ask("look") == told
+    argument.write_text(settings(shows=website("https://www.example.com")))
+    install(identity, argument)
+    assert "a bare domain has no look" in ask("look")
+
+
 @pytest.mark.parametrize(
     "why, domains",
     [

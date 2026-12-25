@@ -510,6 +510,68 @@ void keep_first(const VecBytes &argument) { keep(k_first, argument); }
 void keep_domains(const VecBytes &argument) { keep(k_domains, argument); }
 void keep_look(const VecBytes &argument) { keep(k_look, argument); }
 
+CandidTypeRecord to_candid(const Look &look) {
+  using Fields = std::vector<std::pair<const char *, std::string>>;
+  const auto texts = [](const Fields &fields) {
+    CandidTypeRecord r;
+    for (const auto &[name, value] : fields)
+      r.append(name, CandidTypeText{value});
+    return r;
+  };
+  // The first is only for its type, which an empty list has too
+  const auto list = [](const auto &items, const auto &type) {
+    std::vector<CandidType> values;
+    for (const auto &item : items)
+      values.push_back(type(item));
+    return CandidTypeVecOf(type({}), values);
+  };
+  const auto optional = [](const auto &item, const auto &type) {
+    return item ? CandidTypeOptOf(type({}), type(*item))
+                : CandidTypeOptOf(type({}));
+  };
+
+  CandidTypeRecord r;
+  r.append("name", CandidTypeText{look.name});
+  r.append("label", CandidTypeText{look.label});
+  r.append("tagline", CandidTypeText{look.tagline});
+  r.append("dark", CandidTypeBool{look.dark});
+  r.append("roles", list(look.roles, [&](const Role &role) {
+             return texts({{"name", role.name},
+                           {"light", role.light},
+                           {"dark", role.dark}});
+           }));
+  r.append("families", list(look.families, [&](const Family &family) {
+             return texts({{"name", family.name}, {"fonts", family.fonts}});
+           }));
+  r.append("fonts", list(look.fonts, [&](const Font &font) {
+             return texts({{"family", font.family},
+                           {"file", font.file},
+                           {"weight", font.weight},
+                           {"style", font.style}});
+           }));
+  r.append("logo", optional(look.logo, [&](const Logo &logo) {
+             return texts({{"light", logo.light},
+                           {"dark", logo.dark},
+                           {"alt", logo.alt}});
+           }));
+  r.append("background",
+           optional(look.background, [&](const Background &background) {
+             return texts({{"light", background.light},
+                           {"dark", background.dark},
+                           {"fit", background.fit}});
+           }));
+  r.append("icons", list(look.icons, [&](const Icon &icon) {
+             return texts({{"file", icon.file}, {"sizes", icon.sizes}});
+           }));
+  r.append("apple_touch", CandidTypeOptText{look.apple_touch});
+  r.append("files", list(look.files, [&](const File &file) {
+             CandidTypeRecord item = texts({{"name", file.name}});
+             item.append("content", CandidTypeVecNat8{file.content});
+             return item;
+           }));
+  return r;
+}
+
 Settings read(const std::string &self) {
   const std::optional<VecBytes> first = kept(k_first);
   if (!first) fail("no settings: install it with them, do not upgrade to it");

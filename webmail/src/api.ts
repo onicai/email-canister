@@ -399,6 +399,9 @@ export type Backend = Named<Mailbox> & {
   admin_set_domain(domain: string): Promise<void>
   admin_set_bridge(bridge: Principal): Promise<void>
   admin_settings(): Promise<Settings>
+  // The webmail's look, encoded (look.ts); none when the backend cannot change it
+  admin_look(): Promise<[] | [Uint8Array | number[]]>
+  admin_set_look(look: Uint8Array): Promise<void>
   // None when the deployment checks no names
   admin_names(): Promise<[] | [Names]>
   admin_names_check(): Promise<Names>

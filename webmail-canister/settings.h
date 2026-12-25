@@ -70,6 +70,9 @@ void keep_first(const VecBytes &argument);
 void keep_domains(const VecBytes &argument);
 void keep_look(const VecBytes &argument);
 
+// A look as set_look takes it
+CandidTypeRecord to_candid(const Look &look);
+
 // The settings in force. Fails when one is missing or wrong, so that the
 // installation, change or upgrade that asks for it fails.
 Settings read(const std::string &self);

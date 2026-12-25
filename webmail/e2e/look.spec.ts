@@ -1,0 +1,155 @@
+// An admin changes the look of the webmail as one wasm. The page they do it on
+// is the e2e build, whose own look stays; the change shows at the wasm's
+// address.
+
+import { expect, test } from '@playwright/test'
+import { changed, contrast, mainColourOf, type Look } from '../src/look'
+import { env, icp } from './local'
+import { ADMIN, DOMAIN, freshBackend, PIXEL, signedIn } from './support'
+
+test.describe.configure({ mode: 'serial' })
+
+const fresh = () =>
+  icp(
+    ...['deploy', 'webmail-wasm', '--mode', 'reinstall', '--yes'],
+    ...['--args-file', 'build/webmail-settings.did']
+  )
+
+test.beforeAll(() => {
+  fresh()
+  const id = icp('canister', 'status', 'webmail-wasm', '--id-only').trim()
+  freshBackend({
+    settings: [
+      '--args',
+      `(record { domain = "${DOMAIN}"; webmail = opt principal "${id}" })`,
+    ],
+  })
+})
+// The other tests expect the look that the setup gave it
+test.afterAll(fresh)
+
+test('an admin changes the names, the main colour and the logo', async ({
+  browser,
+  request,
+}) => {
+  const served = async (path: string) => {
+    const answer = await request.get(`${env.wasm_url}/${path}`)
+    expect(answer.status(), path).toBe(200)
+    return answer
+  }
+  const brand = async () => (await (await served('settings.json')).json()).brand
+  const before = await brand()
+
+  const { context, page } = await signedIn(browser, ADMIN)
+  const look = page.getByRole('region', { name: 'Look' })
+  const save = look.getByRole('button', { name: 'Save the look' })
+  const name = look.getByLabel('Name', { exact: true })
+  await expect(name).toHaveValue(before.label, { timeout: 30_000 })
+  await name.fill('Post')
+  await look.getByLabel('Main colour').fill('#0055aa')
+
+  const logo = look.getByLabel('Logo', { exact: true })
+  const text = { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.of(1) }
+  await logo.setInputFiles(text)
+  await expect(look.getByRole('alert')).toContainText('SVG, PNG, JPEG or WebP')
+  const buffer = Buffer.from(PIXEL, 'base64')
+  await logo.setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer })
+  await expect(look.getByRole('alert')).toHaveCount(0)
+  await save.click()
+
+  await expect
+    .poll(async () => (await brand()).label, { timeout: 30_000 })
+    .toBe('Post')
+  const after = await brand()
+  expect(after.logo.light).toContain('/brand/logo.png')
+  const file = await served(after.logo.light.slice(1))
+  expect((await file.body()).equals(buffer)).toBe(true)
+  expect(await (await served('brand.css')).text()).toContain(
+    '--action: #0055aa;'
+  )
+  // The rest is as it was
+  expect({ ...after, label: before.label, logo: before.logo }).toEqual(before)
+
+  // The page has loaded again, and has what is saved now
+  await expect(name).toHaveValue('Post', { timeout: 30_000 })
+  await look.getByRole('button', { name: 'Remove the logo' }).click()
+  await save.click()
+  await expect
+    .poll(async () => (await brand()).logo, { timeout: 30_000 })
+    .toBeNull()
+  await context.close()
+})
+
+const plain: Look = {
+  name: 'Mail',
+  label: 'Mail',
+  tagline: '',
+  dark: true,
+  roles: [
+    { name: 'surface', light: '#ffffff', dark: '#161616' },
+    { name: 'surface-raised', light: '#ffffff', dark: '#262626' },
+    { name: 'selected', light: '#e6e6e6', dark: '#333333' },
+    { name: 'action', light: '#262626', dark: '#e6e6e6' },
+  ],
+  families: [],
+  fonts: [],
+  logo: [],
+  background: [],
+  icons: [],
+  apple_touch: [],
+  files: [],
+}
+const names = { name: 'Mail', label: 'Mail', tagline: '' }
+
+test('text stays readable with any main colour', () => {
+  for (const colour of [
+    ...['#000000', '#ffffff', '#ffff00', '#0000ff', '#ff0000'],
+    ...['#777777', '#767676', '#00aa55', '#123456', '#fedcba'],
+  ]) {
+    const look = changed(plain, { ...names, colour })
+    expect(mainColourOf(look)).toBe(colour)
+    const role = (name: string) => {
+      const found = look.roles.filter((r) => r.name === name)
+      expect(found, name).toHaveLength(1)
+      return found[0]
+    }
+    for (const theme of ['light', 'dark'] as const)
+      for (const [text, behind] of [
+        ['on-action', 'action'],
+        ['on-action', 'action-hover'],
+        ['action-text', 'surface'],
+        ['action-text', 'surface-raised'],
+        ['action-text', 'selected'],
+      ])
+        expect(
+          contrast(role(text)[theme], role(behind)[theme]),
+          `${colour}: ${text} on ${behind}, ${theme}`
+        ).toBeGreaterThanOrEqual(4.5)
+  }
+  // Without a new colour, those of each theme stay
+  expect(changed(plain, names).roles).toEqual(plain.roles)
+})
+
+test('a new logo leaves the files that something else shows', () => {
+  const content = new Uint8Array([1])
+  const look: Look = {
+    ...plain,
+    logo: [{ light: 'logo.png', dark: 'dark.png', alt: 'Old' }],
+    icons: [{ file: 'logo.png', sizes: '' }],
+    files: [
+      { name: 'logo.png', content },
+      { name: 'dark.png', content },
+    ],
+  }
+  const type = 'image/png'
+  const next = changed(look, { ...names, logo: { type, content } })
+  expect(next.logo).toEqual([
+    { light: 'logo-2.png', dark: 'logo-2.png', alt: '' },
+  ])
+  expect(next.files.map((file) => file.name)).toEqual([
+    'logo.png',
+    'logo-2.png',
+  ])
+  expect(changed(look, { ...names, logo: null }).files).toHaveLength(1)
+  expect(changed(look, names).files).toBe(look.files)
+})

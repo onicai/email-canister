@@ -363,6 +363,12 @@ service : () -> {
     // It registers a name with the IC's custom-domain service once the name's
     // DNS records are right.
     "admin_names" : () -> (opt Names) query;
+    // The look of the webmail as one wasm, encoded as the Look of its own
+    // interface (webmail-canister/webmail.did): null when this deployment was
+    // not told the id of its webmail. The second one takes the place of all of
+    // it; the webmail checks it.
+    "admin_look" : () -> (opt blob);
+    "admin_set_look" : (blob) -> ();
     // Checks now, which takes some seconds; within 15 seconds of the last
     // check it replies what that found, and while another runs it refuses
     // with "checking:"

@@ -18,6 +18,7 @@ import {
 import { BusyNote, ChangeForm, showOnPage } from './Busy'
 import { IconButton } from './Buttons'
 import { DomainNames } from './DomainNames'
+import { LookEditor } from './LookEditor'
 import { formatBytes as size, memberName, shortId } from './format'
 import { RoomEditor } from './MeetingRooms'
 import {
@@ -815,6 +816,8 @@ export function AdminPanel({
             </tbody>
           </table>
         )}
+
+        <LookEditor backend={backend} />
 
         <h3>Meeting rooms</h3>
         <p className="hint">

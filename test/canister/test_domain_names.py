@@ -16,7 +16,7 @@ import hashlib
 import json
 import re
 import time
-from typing import Iterator, List
+from typing import Iterator, List, Optional
 
 import dns.message
 import dns.rcode
@@ -59,7 +59,9 @@ class Deployment:
         icp(
             *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
             settings(
-                backend=f'principal "{self.backend}"', domains=f'vec {{ "{MAIL}" }}'
+                backend=f'principal "{self.backend}"',
+                domains=f'vec {{ "{MAIL}" }}',
+                mail_domain=f'opt "{DOMAIN}"',
             ),
             identity=self.identity,
         )
@@ -369,6 +371,8 @@ def test__a_deployment_that_was_told_nothing_checks_nothing(built: Deployment) -
     built.install(told=False, domain_canister=False)
     assert "(null)" in call("admin_names")
     assert "was not told" in call("admin_names_check")
+    assert "(null)" in call("admin_look")
+    assert "was not told" in call("admin_set_look", '(blob "x")')
     assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
     assert "false" in call("dev_names_tick")
     assert not asked()
@@ -392,6 +396,32 @@ def test__only_admins_see_and_start_them(deployment: Deployment) -> None:
     asked()
     call("admin_names_check")
     assert not asked()
+
+
+def test__an_admin_changes_the_look(deployment: Deployment) -> None:
+    # pylint: disable=unused-argument
+    def look(user: Optional[str] = None) -> str:
+        told = call("admin_look", "()", user)
+        found = re.search(r'blob "([^"]*)"', told)
+        assert found, told
+        return found[1]
+
+    assert "admins only" in call("admin_look", "()", USER_B)
+    before = look()
+    assert "Example" in before
+    changed = before.replace("Example", "Changed")
+    admin = f'(principal "{principal_of(USER_A)}")'
+    assert call("admin_add_admin", admin) == "()"
+    refused = call("admin_set_look", f'(blob "{changed}")', USER_B)
+    assert "admins only" in refused and look() == before
+    # What the webmail says of a wrong one reaches the admin
+    wrong = changed.replace("#ffffff", "#fffff;")
+    assert wrong != changed
+    assert "webmail: role " in call("admin_set_look", f'(blob "{wrong}")', USER_A)
+    assert look() == before
+    assert call("admin_set_look", f'(blob "{changed}")', USER_A) == "()"
+    assert look(USER_A) == changed
+    assert MAIL in call("info", canister=WEBMAIL)
 
 
 def test__what_the_nodes_agree_on() -> None:
