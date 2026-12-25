@@ -54,7 +54,7 @@ def said(output: str) -> str:
 def creator(group: Group) -> str:
     """The creator, with a release on its way that no group has yet"""
     group.run("canister", "create", CREATOR, "--subnet", group.apps[1])
-    group.run("canister", "top-up", "--amount", "200t", CREATOR)
+    group.run("canister", "top-up", "--amount", "500t", CREATOR)
     told = group.run("canister", "status", CREATOR, "--id-only")
     group.ids[CREATOR] = told.strip().splitlines()[-1]
     stub = (ROOT / "test/relay_stub/build/relay_stub.wasm").read_bytes()
