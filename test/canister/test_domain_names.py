@@ -129,10 +129,18 @@ class Deployment:
         assert found
         return re.findall(r'"([^"]*)"', found.group(1))
 
-    def watch(self, sign_in: List[str]) -> None:
+    def watch(self, sign_in: List[str], later: bool = False) -> None:
         """The hourly look, until people can sign in at just these"""
-        assert call("dev_names_watch") == "()"
+        assert call("dev_names_watch", f"({str(later).lower()})") == "()"
         wait_until(lambda: self.info("sign_in") == sign_in, f"sign-in at {sign_in}")
+
+    def looked(self, sign_in: List[str], later: bool = False) -> None:
+        """The hourly look, which changes nothing"""
+        asked()
+        self.watch(sign_in, later)
+        wait_until(lambda: f"GET {SERVICE}{MAIL}" in asked(), "the look")
+        time.sleep(4)
+        assert self.info("sign_in") == sign_in
 
     def all_ready(self) -> None:
         self.registered(DOMAIN, DOMAIN_CANISTER)
@@ -405,11 +413,7 @@ def test__sign_in_ends_once_an_address_leads_elsewhere(
     assert not theirs.still and theirs.info("sign_in") == [MAIL]
     # No answer is no reason
     theirs.answer(f"CNAME {MAIL}", 500, b"")
-    asked()
-    assert call("dev_names_watch") == "()"
-    wait_until(lambda: f"CNAME {MAIL}" in asked(), "the look at the address")
-    time.sleep(2)
-    assert theirs.info("sign_in") == [MAIL]
+    theirs.looked([MAIL], later=True)
     theirs.leads(MAIL)
 
     # The checks have ended, as all worked, but this look goes on
@@ -423,7 +427,18 @@ def test__sign_in_ends_once_an_address_leads_elsewhere(
         theirs.service(f"{MAIL}/validate", 422, errors="unprocessable_entity: missing")
     else:  # another canister has it, though the records name this one again
         theirs.registered(MAIL, OTHER)
-    theirs.watch([])
+    # Once is not enough, as a record can be wrong for a moment: the checks
+    # begin again, which show an admin what is wrong and look once more
+    theirs.looked([MAIL])
+    assert not state_of(theirs.check(), MAIL).startswith("ready")
+    assert theirs.still and theirs.info("sign_in") == [MAIL]
+    # Right in between, it begins anew
+    if wrong == "cname":
+        theirs.leads(MAIL)
+        theirs.looked([MAIL])
+        theirs.leads(MAIL, "elsewhere.example")
+        theirs.looked([MAIL], later=True)
+    theirs.watch([], later=True)
     # It still answers there, and people can sign in again once all is right
     assert theirs.info("domains") == [MAIL]
     theirs.works(MAIL)
@@ -496,7 +511,8 @@ def test__an_address_that_a_controller_adds_is_told_too(theirs: Deployment) -> N
     # The backend leaves it alone, whatever its records say
     theirs.registered("mail.example.org", OTHER)
     theirs.leads(MAIL, "elsewhere.example")
-    theirs.watch(["mail.example.org"])
+    theirs.looked([MAIL, "mail.example.org"])
+    theirs.watch(["mail.example.org"], later=True)
 
 
 def test__an_upgrade_can_take_the_domain_canister_away(

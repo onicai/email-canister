@@ -37,6 +37,9 @@ const uint64_t k_stuck_ns = 15 * 60 * k_second_ns;
 const uint64_t k_retry_ns = k_hour_ns;
 // How often it looks whether the addresses still lead to the webmail, for good
 const uint64_t k_watch_ns = k_hour_ns;
+// Sign-in ends at an address when a second look, so much later, still finds that
+// it leads elsewhere: a record that is being changed can be wrong for a moment
+const uint64_t k_sure_ns = k_hour_ns / 6;
 const size_t k_max_addresses = 10; // Internet Identity reads no more of them
 // Where an address leads, as <address>.icp1.io
 const char *const k_edge = ".icp1.io";
@@ -107,6 +110,9 @@ uint64_t g_began_ns = 0;      // the last one
 uint64_t g_check = 0;         // its number; one that is not the last is void
 uint64_t g_timer = 0;
 uint64_t g_changing_until = 0; // an admin's change of the addresses runs
+// Since when an address where people sign in leads elsewhere, for one that did
+// not lead here again since
+std::map<std::string, uint64_t> g_wrong_ns;
 // When each name was last given to the service, for one that keeps failing
 std::map<std::string, uint64_t> g_registered_ns;
 // The gateway's mail hosts, and when they were read
@@ -387,6 +393,8 @@ IC_Task<Name> look(std::string host, std::string canister, bool signs_in) {
   co_return out;
 }
 
+void run_from_now();
+
 // What the webmail says of itself
 struct Webmail {
   std::vector<std::string> domains; // the addresses that it answers on
@@ -443,22 +451,32 @@ IC_Task<void> check_addresses(std::string domain, Found *found) {
   }
   note(*own, "");
   found->mail_domain = own->mail_domain;
-  std::map<std::string, bool> allowed; // no answer changes nothing
+  std::map<std::string, bool> right; // no answer changes nothing
   for (const std::string &host : own->domains) {
     if (host == domain || !dns::valid_name(host)) continue;
     const bool ours = own->ours(host);
     const Name name = co_await look(host, webmail(), ours);
     found->names.push_back(name);
-    if (ours && name.state != k_unknown) allowed[host] = name.state == k_ready;
+    if (ours && name.state != k_unknown) right[host] = name.state == k_ready;
   }
   // The lists may have changed meanwhile
   const std::optional<Webmail> now = co_await ask_webmail();
   std::vector<std::string> sign_in;
   for (const std::string &host :
        now ? now->domains : std::vector<std::string>{}) {
-    const auto now_so = allowed.find(host);
-    if (now_so != allowed.end() ? now_so->second : in(now->sign_in, host))
-      sign_in.push_back(host);
+    const auto seen = right.find(host);
+    const bool before = in(now->sign_in, host);
+    bool allowed = before;
+    if (seen != right.end() && (seen->second || !before)) {
+      allowed = seen->second;
+      g_wrong_ns.erase(host);
+    } else if (seen != right.end()) {
+      const auto [since, first] = g_wrong_ns.emplace(host, IC_API::time());
+      allowed = IC_API::time() - since->second < k_sure_ns;
+      // The checks tell the admins what is wrong, and are the second look
+      if (first) run_from_now();
+    }
+    if (allowed) sign_in.push_back(host);
   }
   if (!now || (sign_in != now->sign_in &&
                !(co_await tell_webmail("set_sign_in", sign_in)).empty()))
@@ -520,6 +538,13 @@ void arm() {
   if (began == 0) return;
   if (const uint64_t wait = pause(IC_API::time() - began))
     g_timer = IC_API::set_timer(wait, [] { tick(); });
+}
+
+// From now on the checks run by themselves, the first one in 10 minutes
+void run_from_now() {
+  if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())))
+    IC_API::trap("could not begin the checks of the domain's records");
+  arm();
 }
 
 // The addresses alone, also when all works, and when the checks above ended or
@@ -638,10 +663,7 @@ void begin() {
   g_found = Found{};
   g_running_since = 0;
   ++g_check;
-  if (webmail().empty()) return;
-  if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())))
-    IC_API::trap("could not begin the checks of the domain's records");
-  arm();
+  if (!webmail().empty()) run_from_now();
 }
 
 } // namespace names
@@ -713,10 +735,15 @@ void dev_names_tick() {
   ic_api.to_wire(CandidTypeBool{since() != 0});
 }
 
-// The hourly look at the addresses, now
+// The hourly look at the addresses, now, or as if it were 10 minutes later
 void dev_names_watch() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
+  bool later = false;
+  ic_api.from_wire(CandidTypeBool{&later});
+  if (later)
+    for (auto &[host, since] : g_wrong_ns)
+      since -= k_sure_ns;
   watch();
   ic_api.to_wire();
 }

@@ -383,7 +383,8 @@ service : () -> {
     // Adds or removes a web address of the webmail, under its mail domain,
     // 10 at most. Replies why not, or "" when it is done. People can sign in
     // at a new one once its DNS records lead to the webmail, which is looked
-    // at every hour for good: when they lead elsewhere, the sign-in ends.
+    // at every hour for good: when they lead elsewhere, and still do 10
+    // minutes later, the sign-in ends.
     "admin_add_address" : (text) -> (text);
     "admin_remove_address" : (text) -> (text);
     "admin_create_mailbox" : (NewMailbox) -> ();
