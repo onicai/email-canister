@@ -34,13 +34,6 @@ const uint64_t k_apart_ns = 15 * k_second_ns;
 const uint64_t k_stuck_ns = 15 * 60 * k_second_ns;
 // Before a registration that failed is asked for again
 const uint64_t k_retry_ns = k_hour_ns;
-// How often it looks whether the addresses still lead to the webmail, for good
-const uint64_t k_watch_ns = k_hour_ns;
-// Sign-in ends at an address when a second look, so much later, still finds that
-// it leads elsewhere: a record that is being changed can be wrong for a moment
-const uint64_t k_sure_ns = k_hour_ns / 6;
-// Where an address leads, as <address>.icp1.io
-const char *const k_edge = ".icp1.io";
 
 // The IC's custom-domain service, which knows no login: a name's DNS records
 // say whose it is
@@ -106,9 +99,6 @@ uint64_t g_running_since = 0; // 0: none runs
 uint64_t g_began_ns = 0;      // the last one
 uint64_t g_check = 0;         // its number; one that is not the last is void
 uint64_t g_timer = 0;
-// Since when an address where people sign in leads elsewhere, for one that did
-// not lead here again since
-std::map<std::string, uint64_t> g_wrong_ns;
 // When each name was last given to the service, for one that keeps failing
 std::map<std::string, uint64_t> g_registered_ns;
 // The gateway's mail hosts, and when they were read
@@ -171,7 +161,6 @@ dns::Answer file_answer(uint64_t status, std::string_view text) {
 dns::Answer answer_of(const std::string &context, uint64_t status,
                       const std::vector<uint8_t> &body) {
   if (context == "mx") return dns::mx_answer(status, body);
-  if (context == "cname") return dns::cname_answer(status, body);
   const std::string_view text(reinterpret_cast<const char *>(body.data()),
                               body.size());
   return context == "file" ? file_answer(status, text)
@@ -179,8 +168,8 @@ dns::Answer answer_of(const std::string &context, uint64_t status,
 }
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
-// The answers a test gave, by "GET <url>", "MX <name>" or "CNAME <name>", and
-// what was asked. The test build asks nobody else, unless a test says so.
+// The answers a test gave, by "GET <url>" or "MX <name>", and what was asked.
+// The test build asks nobody else, unless a test says so.
 struct Canned {
   uint64_t status;
   std::vector<uint8_t> body;
@@ -206,21 +195,18 @@ IC_Task<dns::Answer> get(std::string url, std::string context) {
                                 std::move(context));
 }
 
-// The name's CNAME or MX records
-IC_Task<dns::Answer> ask_dns(std::string name, uint16_t type) {
-  const std::string context = type == dns::k_mx ? "mx" : "cname";
+IC_Task<dns::Answer> ask_mx(std::string name) {
 #ifdef EMAIL_CANISTER_TEST_HOOKS
-  if (!g_real)
-    co_return canned((type == dns::k_mx ? "MX " : "CNAME ") + name, context);
+  if (!g_real) co_return canned("MX " + name, "mx");
 #endif
-  co_return co_await dns::ask(dns::query(name, type), "names_transform",
-                              context);
+  co_return co_await dns::ask(dns::query(name, dns::k_mx), "names_transform",
+                              "mx");
 }
 
 // The mail hosts of the name; none when they cannot be had
 IC_Task<std::optional<std::vector<std::string>>> hosts_of(std::string name) {
   if (!dns::valid_name(name)) co_return std::nullopt;
-  const dns::Answer answer = co_await ask_dns(name, dns::k_mx);
+  const dns::Answer answer = co_await ask_mx(name);
   if (answer.status == 502) co_return std::nullopt;
   co_return split_lines(answer.text);
 }
@@ -315,14 +301,23 @@ IC_Task<Name> look_at_website(std::string host) {
   co_return out;
 }
 
-// Whether the name's records lead to the canister now: ready, records or
-// unknown. For an address where people sign in, also its CNAME record, which
-// the service does not read: whoever answers there acts as those who sign in.
-IC_Task<Name> records_of(std::string host, std::string canister,
-                         bool signs_in) {
+// A name that a canister of the deployment answers on
+IC_Task<Name> look(std::string host, std::string canister) {
   Name out;
   out.name = host;
   out.canister = canister;
+  const Said known = co_await ask_service(host);
+  if (known.status != 200 && known.status != 404) co_return out;
+  const bool ours = known.canister == canister;
+  if (ours && known.state == "registered") {
+    g_registered_ns.erase(host);
+    out.state = k_ready;
+    co_return out;
+  }
+  if (ours && known.state == "registering") {
+    out.state = k_registering;
+    co_return out;
+  }
   const Said valid = co_await ask_service(host + "/validate");
   if (valid.status == 422) {
     out.state = k_records;
@@ -332,41 +327,6 @@ IC_Task<Name> records_of(std::string host, std::string canister,
     out.problem = "The TXT record _canister-id." + host +
                   " names another canister: " + valid.canister;
   } else if (valid.status == 200) {
-    out.state = k_ready;
-  }
-  if (!signs_in || out.state != k_ready) co_return out;
-  const dns::Answer cname = co_await ask_dns(host, dns::k_cname);
-  if (cname.status == 502) {
-    out.state = k_unknown;
-  } else if (cname.text != host + k_edge) {
-    out.state = k_records;
-    out.problem = "The CNAME record of " + host + " does not lead to " + host +
-                  k_edge + ", so nobody can sign in there. A proxy in front " +
-                  "of it hides the record too.";
-  }
-  co_return out;
-}
-
-// A name that a canister of the deployment answers on
-IC_Task<Name> look(std::string host, std::string canister, bool signs_in) {
-  Name out;
-  out.name = host;
-  out.canister = canister;
-  const Said known = co_await ask_service(host);
-  if (known.status != 200 && known.status != 404) co_return out;
-  const bool ours = known.canister == canister;
-  if (ours && known.state == "registered") {
-    g_registered_ns.erase(host);
-    if (signs_in) co_return co_await records_of(host, canister, true);
-    out.state = k_ready;
-    co_return out;
-  }
-  if (ours && known.state == "registering") {
-    out.state = k_registering;
-    co_return out;
-  }
-  out = co_await records_of(host, canister, signs_in);
-  if (out.state == k_ready) {
     out.state = k_registering;
     const auto last = g_registered_ns.find(host);
     if (ours) {
@@ -384,81 +344,16 @@ IC_Task<Name> look(std::string host, std::string canister, bool signs_in) {
   co_return out;
 }
 
-void run_from_now();
-
-// What the webmail says of itself
-struct Webmail {
-  std::vector<std::string> domains; // the addresses that it answers on
-  std::vector<std::string> sign_in; // those of them where people can sign in
-  std::optional<std::string> mail_domain;
-
-  // The backend says whether people can sign in there
-  [[nodiscard]] bool ours(const std::string &host) const {
-    return mail_domain && host.ends_with("." + *mail_domain);
-  }
-};
-
-bool in(const std::vector<std::string> &all, const std::string &one) {
-  return std::find(all.begin(), all.end(), one) != all.end();
-}
-
-IC_Task<std::optional<Webmail>> ask_webmail() {
+// The webmail's addresses, as it lists them itself
+IC_Task<std::optional<std::vector<std::string>>> addresses() {
   IC_CallResult<IC_CallReply> reply =
       co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail()}, "info");
   if (!reply) co_return std::nullopt;
-  Webmail out;
+  std::vector<std::string> domains;
   CandidTypeRecord r;
-  r.append("domains", CandidTypeVecText{&out.domains});
-  r.append("sign_in", CandidTypeVecText{&out.sign_in});
-  r.append("mail_domain", CandidTypeOptText{&out.mail_domain});
+  r.append("domains", CandidTypeVecText{&domains});
   reply->decode(r);
-  co_return out;
-}
-
-// Whether people can sign in at an address, where they could or could not until
-// now, once a look found that its records lead here or not
-bool allowed_now(const std::string &host, bool before, bool right) {
-  if (right || !before) {
-    g_wrong_ns.erase(host);
-    return right;
-  }
-  const auto [since, first] = g_wrong_ns.emplace(host, IC_API::time());
-  // The checks tell the admins what is wrong, and are the second look
-  if (first) run_from_now();
-  return IC_API::time() - since->second < k_sure_ns;
-}
-
-// Looks at the webmail's addresses under the mail domain, and has it allow or
-// end the sign-in there. With `all` also at the others, but for the mail domain,
-// which check() looks at itself. Adds what it finds to `found`, which the caller
-// keeps until this is done.
-IC_Task<void> check_addresses(std::string domain, bool all, Found *found) {
-  const std::optional<Webmail> own = co_await ask_webmail();
-  if (!own) {
-    found->problem = "The webmail did not say which addresses it has.";
-    co_return;
-  }
-  for (const std::string &host : own->domains) {
-    const bool ours = own->ours(host);
-    // One of ours is never left out: an admin can make it the mail domain too
-    if (!dns::valid_name(host) || !(ours || (all && host != domain))) continue;
-    const Name name = co_await look(host, webmail(), ours);
-    std::erase_if(found->names, [&](const Name &n) { return n.name == host; });
-    found->names.push_back(name);
-    if (!ours || name.state == k_unknown) continue; // no answer changes nothing
-    const bool before = in(own->sign_in, host);
-    const bool now = allowed_now(host, before, name.state == k_ready);
-    if (now == before) continue;
-    CandidArgs args;
-    args.append(CandidTypeText{host});
-    args.append(CandidTypeBool{now});
-    if (!co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail()},
-                                        "set_sign_in")
-             .with_args(args))
-      found->problem =
-          "The webmail did not take whether people can sign in at " + host +
-          ". It is told again.";
-  }
+  co_return domains;
 }
 
 // One check of everything. Only one runs at a time, but for one that is void, as
@@ -472,9 +367,14 @@ IC_Task<void> check() {
     const std::string canister = db::setting("domain_canister");
     if (canister.empty())
       found.names.push_back(co_await look_at_website(domain));
-    else found.names.push_back(co_await look(domain, canister, false));
+    else found.names.push_back(co_await look(domain, canister));
   }
-  co_await check_addresses(domain, true, &found);
+  const std::optional<std::vector<std::string>> own = co_await addresses();
+  if (!own) found.problem = "The webmail did not say which addresses it has.";
+  for (const std::string &host : own.value_or(std::vector<std::string>{})) {
+    if (host == domain || !dns::valid_name(host)) continue;
+    found.names.push_back(co_await look(host, webmail()));
+  }
   found.mx_found = co_await hosts_of(domain);
   found.mx_wanted = co_await gateway_hosts(found.mx_found);
   found.checked_ns = IC_API::time();
@@ -516,28 +416,6 @@ void arm() {
   if (began == 0) return;
   if (const uint64_t wait = pause(IC_API::time() - began))
     g_timer = IC_API::set_timer(wait, [] { tick(); });
-}
-
-// From now on the checks run by themselves, the first one in 10 minutes
-void run_from_now() {
-  if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())))
-    IC_API::trap("could not begin the checks of the domain's records");
-  arm();
-}
-
-// The addresses alone, also when all works, and when the checks above ended or
-// are begun again and again: an address whose records lead elsewhere since
-// gives no sign-in any more, and one that is right again does.
-IC_Async watch() {
-  if (webmail().empty() || hold::active()) co_return;
-  Found found;
-  co_await check_addresses(store::domain(), false, &found);
-}
-
-// The checks above look at them too
-void watch_by_timer() {
-  if (!running() && IC_API::time() - g_found.checked_ns >= k_watch_ns / 2)
-    watch();
 }
 
 CandidTypeRecord record() {
@@ -594,9 +472,6 @@ void start(const std::string &self) {
   g_self = self;
   if (since() != 0)
     g_timer = IC_API::set_timer(60 * k_second_ns, [] { tick(); });
-  if (webmail().empty()) return;
-  IC_API::set_timer(90 * k_second_ns, watch_by_timer);
-  IC_API::set_timer_recurring(k_watch_ns, watch_by_timer);
 }
 
 void begin() {
@@ -604,7 +479,10 @@ void begin() {
   g_found = Found{};
   g_running_since = 0;
   ++g_check;
-  if (!webmail().empty()) run_from_now();
+  if (webmail().empty()) return;
+  if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())))
+    IC_API::trap("could not begin the checks of the domain's records");
+  arm();
 }
 
 } // namespace names
@@ -628,7 +506,7 @@ void names_transform() {
 }
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
-// The answer to "GET <url>", "MX <name>" or "CNAME <name>", from now on
+// The answer to "GET <url>" or "MX <name>", from now on
 void dev_names_answer() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
@@ -667,19 +545,6 @@ void dev_names_tick() {
   g_began_ns = g_found.checked_ns = 0;
   tick();
   ic_api.to_wire(CandidTypeBool{since() != 0});
-}
-
-// The hourly look at the addresses, now, or as if it were 10 minutes later
-void dev_names_watch() {
-  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  require_controller(ic_api);
-  bool later = false;
-  ic_api.from_wire(CandidTypeBool{&later});
-  if (later)
-    for (auto &[host, since] : g_wrong_ns)
-      since -= k_sure_ns;
-  watch();
-  ic_api.to_wire();
 }
 
 // How long the timer waits once the checks have gone on for so long

@@ -7,7 +7,6 @@
 
 #include <memory>
 #include <string>
-#include <vector>
 
 #include "certified_assets.h"
 #include "ic_api.h"
@@ -26,8 +25,6 @@ void start(IC_API &ic_api) {
   g_assets = pages::make(g_settings, self);
   g_assets->certify(ic_api);
   g_settings.look.reset();
-  // One that was removed begins anew when it comes back
-  settings::keep_sign_in(g_settings.sign_in);
 }
 
 bool is_controller(IC_API &ic_api) {
@@ -65,29 +62,7 @@ void canister_inspect_message() {
 void set_domains() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   if (!is_controller(ic_api)) settings::fail("controllers only");
-  std::vector<std::string> domains;
-  ic_api.from_wire(CandidTypeVecText{&domains});
-  settings::keep_domains(domains);
-  start(ic_api);
-  ic_api.to_wire();
-}
-
-void set_sign_in() {
-  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  std::string domain;
-  bool allowed = false;
-  CandidArgs args;
-  args.append(CandidTypeText{&domain});
-  args.append(CandidTypeBool{&allowed});
-  ic_api.from_wire(args);
-  require_controller_or_backend(ic_api);
-  if (!is_controller(ic_api) && !settings::is_backends(g_settings, domain))
-    settings::fail("the backend may only name domains under " +
-                   g_settings.mail_domain.value_or(""));
-  std::vector<std::string> domains = g_settings.sign_in;
-  std::erase(domains, domain);
-  if (allowed) domains.push_back(domain);
-  settings::keep_sign_in(domains);
+  settings::keep_domains(ic_api.get_B_in());
   start(ic_api);
   ic_api.to_wire();
 }
@@ -107,7 +82,6 @@ void info() {
   r.append("backend", CandidTypePrincipal{g_settings.backend});
   r.append("network", CandidTypeText{g_settings.network});
   r.append("domains", CandidTypeVecText{g_settings.domains});
-  r.append("sign_in", CandidTypeVecText{g_settings.sign_in});
   r.append("mail_domain", CandidTypeOptText{g_settings.mail_domain});
   r.append("website", CandidTypeOptText{g_settings.website});
   ic_api.to_wire(r);

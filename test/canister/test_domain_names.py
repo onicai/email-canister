@@ -30,11 +30,10 @@ from .support import (
     canister_id,
     icp,
     transformed,
-    wait_until,
 )
 from .test_mailbox import USER_A, USER_B, principal_of
 from .test_storage import upgrade
-from .test_webmail_canister import WEBMAIL, ask, settings
+from .test_webmail_canister import WEBMAIL, settings
 
 SERVICE = "https://icp0.io/custom-domains/v1/"
 GATEWAY = "MX boundary.dfinity.network"
@@ -45,7 +44,6 @@ MAIL = "mail.example.com"
 OTHER = "ryjl3-tyaaa-aaaaa-aaaba-cai"
 DOMAIN_CANISTER = "rrkah-fqaaa-aaaaa-aaaaq-cai"
 CODE = "0123456789abcdef0123456789abcdef"
-EDGE = ".icp1.io"
 FILE = f"https://{DOMAIN}/.well-known/ic-smtp-canister-id"
 
 
@@ -57,16 +55,11 @@ class Deployment:
         self.backend = canister_id(CANISTER_NAME, identity)
         self.webmail = canister_id(WEBMAIL, identity)
 
-    def install(
-        self, domain_canister: bool = True, told: bool = True, own: bool = False
-    ) -> None:
-        """own: the webmail has the mail domain, as in a new deployment"""
+    def install(self, domain_canister: bool = True, told: bool = True) -> None:
         icp(
             *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
             settings(
-                backend=f'principal "{self.backend}"',
-                domains=f'vec {{ "{MAIL}" }}',
-                mail_domain=f'opt "{DOMAIN}"' if own else "null",
+                backend=f'principal "{self.backend}"', domains=f'vec {{ "{MAIL}" }}'
             ),
             identity=self.identity,
         )
@@ -109,33 +102,6 @@ class Deployment:
 
     def hosts(self, asked: str, hosts: List[str]) -> None:
         self.answer(asked, 200, mx_response(hosts))
-
-    def leads(self, name: str, to: str = "") -> None:
-        """The name's CNAME record: by default the right one"""
-        self.answer(f"CNAME {name}", 200, cname_response(f"{to or name + EDGE}."))
-
-    def works(self, name: str) -> None:
-        """An address with all that it needs"""
-        self.registered(name, self.webmail)
-        self.valid(name, self.webmail)
-        self.leads(name)
-
-    def info(self, field: str) -> List[str]:
-        """One of the webmail's lists of addresses"""
-        return listed(ask("info"), field)
-
-    def watch(self, sign_in: List[str], later: bool = False) -> None:
-        """The hourly look, until people can sign in at just these"""
-        assert call("dev_names_watch", f"({str(later).lower()})") == "()"
-        wait_until(lambda: self.info("sign_in") == sign_in, f"sign-in at {sign_in}")
-
-    def looked(self, sign_in: List[str], later: bool = False) -> None:
-        """The hourly look, which changes nothing"""
-        asked()
-        self.watch(sign_in, later)
-        wait_until(lambda: f"GET {SERVICE}{MAIL}" in asked(), "the look")
-        time.sleep(4)
-        assert self.info("sign_in") == sign_in
 
     def all_ready(self) -> None:
         self.registered(DOMAIN, DOMAIN_CANISTER)
@@ -190,17 +156,6 @@ def mx_response(hosts: List[str], rcode: dns.rcode.Rcode = dns.rcode.NOERROR) ->
     if hosts:
         response.answer.append(
             dns.rrset.from_text(f"{DOMAIN}.", 300, "IN", "MX", *hosts)
-        )
-    return response.to_wire()
-
-
-def cname_response(*targets: str) -> bytes:
-    query = dns.message.make_query(f"{MAIL}.", "CNAME")
-    query.id = 0
-    response = dns.message.make_response(query)
-    for target in targets:
-        response.answer.append(
-            dns.rrset.from_text(f"{MAIL}.", 300, "IN", "CNAME", target)
         )
     return response.to_wire()
 
@@ -364,100 +319,6 @@ def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
     assert state_of(told, "example.org") == "registering: "
 
 
-@pytest.fixture
-def own(built: Deployment) -> Iterator[Deployment]:
-    """One that says whether people can sign in at the webmail's address"""
-    built.install(own=True)
-    built.all_ready()
-    yield built
-
-
-def test__people_sign_in_only_where_the_records_lead_here(own: Deployment) -> None:
-    assert own.info("domains") == [MAIL] and own.info("sign_in") == []
-    # The service does not look at this record, and says that all is well
-    own.valid(MAIL, own.webmail)
-    own.leads(MAIL, "elsewhere.example")
-    told = state_of(own.check(), MAIL)
-    assert told.startswith("records: The CNAME record of mail.example.com does not")
-    assert own.info("sign_in") == []
-    # Registered is not enough either, and nor are records without that
-    own.leads(MAIL)
-    own.unknown(MAIL)
-    assert state_of(own.check(), MAIL) == "registering: "
-    assert own.info("sign_in") == []
-    own.works(MAIL)
-    assert state_of(own.check(), MAIL) == "ready: "
-    assert own.info("sign_in") == [MAIL]
-
-
-@pytest.mark.parametrize("wrong", ["cname", "no cname", "txt", "missing", "moved"])
-def test__sign_in_ends_once_an_address_leads_elsewhere(
-    own: Deployment, wrong: str
-) -> None:
-    own.works(MAIL)
-    own.check()
-    assert not own.still and own.info("sign_in") == [MAIL]
-    # No answer is no reason
-    own.answer(f"CNAME {MAIL}", 500, b"")
-    own.looked([MAIL], later=True)
-    own.leads(MAIL)
-
-    # The checks have ended, as all worked, but this look goes on
-    if wrong == "cname":
-        own.leads(MAIL, "elsewhere.example")
-    elif wrong == "no cname":
-        own.answer(f"CNAME {MAIL}", 200, cname_response())
-    elif wrong == "txt":
-        own.valid(MAIL, OTHER)
-    elif wrong == "missing":
-        own.service(f"{MAIL}/validate", 422, errors="unprocessable_entity: missing")
-    else:  # another canister has it, though the records name this one again
-        own.registered(MAIL, OTHER)
-    # Once is not enough, as a record can be wrong for a moment: the checks
-    # begin again, which show an admin what is wrong and look once more
-    own.looked([MAIL])
-    assert not state_of(own.check(), MAIL).startswith("ready")
-    assert own.still and own.info("sign_in") == [MAIL]
-    # Right in between, it begins anew
-    if wrong == "cname":
-        own.leads(MAIL)
-        own.looked([MAIL])
-        own.leads(MAIL, "elsewhere.example")
-        own.looked([MAIL], later=True)
-    own.watch([], later=True)
-    # It still answers there, and people can sign in again once all is right
-    assert own.info("domains") == [MAIL]
-    own.works(MAIL)
-    own.watch([MAIL])
-
-
-def test__an_address_is_looked_at_as_the_mail_domain_too(own: Deployment) -> None:
-    own.works(MAIL)
-    own.check()
-    assert own.info("sign_in") == [MAIL]
-    assert call("admin_set_domain", f'("{MAIL}")') == "()"
-    own.leads(MAIL, "elsewhere.example")
-    told = own.check()
-    assert told.count(f'name = "{MAIL}"') == 1
-    assert state_of(told, MAIL).startswith("records: The CNAME record")
-    own.watch([], later=True)
-
-
-def test__an_address_outside_the_mail_domain_is_the_controllers(
-    own: Deployment,
-) -> None:
-    own.works(MAIL)
-    own.check()
-    more = f'(vec {{ "{MAIL}"; "mail.example.org" }})'
-    assert ask("set_domains", more, own.identity) == "()"
-    own.watch([MAIL, "mail.example.org"])
-    # The backend leaves its sign-in alone, whatever its records say
-    own.registered("mail.example.org", OTHER)
-    own.leads(MAIL, "elsewhere.example")
-    own.looked([MAIL, "mail.example.org"])
-    own.watch(["mail.example.org"], later=True)
-
-
 def test__an_upgrade_can_take_the_domain_canister_away(
     deployment: Deployment,
 ) -> None:
@@ -568,24 +429,6 @@ def test__what_the_nodes_agree_on() -> None:
     whole = mx_response(HOSTS)
     for end in range(0, len(whole), 7):
         assert mx(whole[:end]) == (502, ""), end
-
-
-def test__what_the_nodes_agree_on_of_a_cname_record() -> None:
-    def cname(response: bytes, status: int = 200) -> object:
-        return transformed("names_transform", status, response, "cname")
-
-    right = f"{MAIL}{EDGE}"
-    assert cname(cname_response(f"{right.upper()}.")) == (200, right)
-    assert cname(cname_response()) == (404, "")
-    # Two of them, or one that leads nowhere, are none
-    assert cname(cname_response(f"{right}.", "b.example.")) == (404, "")
-    assert cname(cname_response(".")) == (404, "")
-    # Records of another type do not count
-    assert cname(mx_response(HOSTS)) == (404, "")
-    assert cname(cname_response(f"{right}."), 500) == (502, "")
-    whole = cname_response(f"{right}.")
-    for end in range(0, len(whole), 5):
-        assert cname(whole[:end]) == (502, ""), end
 
 
 def test__a_host_name_that_points_at_itself_ends() -> None:

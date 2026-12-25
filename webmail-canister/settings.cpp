@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "candid_deserialize.h"
-#include "candid_serialize.h"
 #include "ic_api.h"
 
 namespace settings {
@@ -19,7 +18,6 @@ namespace {
 // In stable memory, so that they are still there after an upgrade
 const char *const k_first = "settings";
 const char *const k_domains = "domains";
-const char *const k_sign_in = "sign_in";
 const char *const k_look = "look";
 
 const size_t k_max_domains = 10; // Internet Identity reads no more of them
@@ -189,13 +187,6 @@ void decode(const VecBytes &argument, const CandidType &type) {
   CandidArgs args;
   args.append(type);
   CandidDeserialize::decode(argument, args);
-}
-
-// A list, as it is kept
-VecBytes encoded(const std::vector<std::string> &names) {
-  CandidArgs args;
-  args.append(CandidTypeVecText{names});
-  return CandidSerialize(args).get_B();
 }
 
 // ---------------------------------------------------------------------------
@@ -516,12 +507,7 @@ std::string content_type(const std::string &file) {
 }
 
 void keep_first(const VecBytes &argument) { keep(k_first, argument); }
-void keep_domains(const std::vector<std::string> &domains) {
-  keep(k_domains, encoded(domains));
-}
-void keep_sign_in(const std::vector<std::string> &domains) {
-  keep(k_sign_in, encoded(domains));
-}
+void keep_domains(const VecBytes &argument) { keep(k_domains, argument); }
 void keep_look(const VecBytes &argument) { keep(k_look, argument); }
 
 Settings read(const std::string &self) {
@@ -547,14 +533,6 @@ Settings read(const std::string &self) {
     s.domains.clear();
     decode(*domains, CandidTypeVecText{&s.domains});
   }
-  std::vector<std::string> allowed;
-  if (const std::optional<VecBytes> names = kept(k_sign_in))
-    decode(*names, CandidTypeVecText{&allowed});
-  for (const std::string &host : s.domains) {
-    if (!is_backends(s, host) ||
-        std::find(allowed.begin(), allowed.end(), host) != allowed.end())
-      s.sign_in.push_back(host);
-  }
   if (const std::optional<VecBytes> own = kept(k_look)) {
     if (s.website) fail("a bare domain has no look");
     LookReader reader;
@@ -576,10 +554,6 @@ Settings read(const std::string &self) {
     if (s.mail_domain) fail("only controllers change a bare domain");
   }
   return s;
-}
-
-bool is_backends(const Settings &s, const std::string &host) {
-  return s.mail_domain && host.ends_with("." + *s.mail_domain);
 }
 
 } // namespace settings

@@ -152,7 +152,6 @@ void dev_names_answer()
 void dev_names_asked() WASM_SYMBOL_EXPORTED("canister_update dev_names_asked");
 void dev_names_real() WASM_SYMBOL_EXPORTED("canister_update dev_names_real");
 void dev_names_tick() WASM_SYMBOL_EXPORTED("canister_update dev_names_tick");
-void dev_names_watch() WASM_SYMBOL_EXPORTED("canister_update dev_names_watch");
 void dev_names_pause() WASM_SYMBOL_EXPORTED("canister_query dev_names_pause");
 void dev_pause() WASM_SYMBOL_EXPORTED("canister_update dev_pause");
 void dev_set_backlog_cap()

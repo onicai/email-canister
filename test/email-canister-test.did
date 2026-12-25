@@ -568,11 +568,10 @@ service : () -> {
     "dev_inspect" : (principal, vec text, blob) -> (record { refusals : vec text; instructions : nat64 }) query;
     "dev_seed_registry" : (principal, nat64) -> (); // disabled mailboxes without a file, the principal a member of each
     "dev_release_fetch" : (text) -> (text); // the version at the url, "" for none
-    "dev_names_answer" : (text, nat64, blob) -> (); // to "GET <url>", "MX <name>" or "CNAME <name>": the status and the body
+    "dev_names_answer" : (text, nat64, blob) -> (); // to "GET <url>" or "MX <name>": the status and the body
     "dev_names_asked" : () -> (vec text); // since the last call
     "dev_names_real" : (bool) -> (); // ask the internet instead
     "dev_names_tick" : () -> (bool); // the timer's check, now; replies whether they still run
-    "dev_names_watch" : (bool) -> (); // the hourly look at the addresses, now; true as if 10 minutes later
     "dev_names_pause" : (nat64) -> (nat64) query; // the timer's wait after so long
     "dev_release_set" : (text) -> (); // the newest release known, "" for none
 }

@@ -14,7 +14,6 @@
 
 namespace dns {
 
-const uint16_t k_cname = 5;
 const uint16_t k_mx = 15;
 const uint16_t k_txt = 16;
 
@@ -43,9 +42,6 @@ uint16_t records(uint64_t http_status, const std::vector<uint8_t> &message,
 // The mail hosts of a response, in lower case, each with its priority before
 // it ("10 mx.example.com"), sorted and one to a line
 Answer mx_answer(uint64_t http_status, const std::vector<uint8_t> &message);
-
-// The name that a response's one CNAME record leads to, or 404 without one
-Answer cname_answer(uint64_t http_status, const std::vector<uint8_t> &message);
 
 // What every node agrees on of the response to a GET, or 502 without one.
 // `transform` is the query method that reads it, and gets the context.

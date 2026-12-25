@@ -22,9 +22,7 @@
 // principals; repeat it for more than one. Internet Identity reads the list
 // from the --origin host, so --origin must be this webmail's own address,
 // https://<webmail id>.icp0.io (or .ic0.app).
-// --mail-domain lets the backend change the wasm's look. People can sign in at
-// an address under that domain only once the backend, or a controller, allows
-// it with set_sign_in.
+// --mail-domain lets the backend change the wasm's look.
 
 import { createHash } from 'node:crypto'
 import {
@@ -562,7 +560,7 @@ export function lookArgument({ brand, style, outputs }) {
 // The first installation's argument of the webmail wasm: the type Settings of
 // webmail.did. The canister checks it. It has no origin, as that is always
 // the canister's own address, https://<webmail id>.icp0.io. With a mail domain,
-// the backend may change the look, and says if people can sign in under that domain.
+// the backend may change the look.
 export function settingsArgument(
   loaded,
   { backend, network = 'ic', customDomains = [], mailDomain }

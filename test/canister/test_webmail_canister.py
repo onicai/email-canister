@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 from functools import partial
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, Tuple
 
 import pytest
 
@@ -171,8 +171,6 @@ def test__the_same_wasm_is_each_deployments_webmail(
             *("--mail-domain", "example.com"),
         )
         install(identity, argument)
-        # The one under the mail domain gives no sign-in by itself
-        assert ask("set_sign_in", '("mail.example.com", true)', identity) == "()"
         browser = Browser(identity)
         origin = f"https://{canister_id(WEBMAIL, identity)}.icp0.io"
         out = tmp_path / f"out{number}"
@@ -268,7 +266,7 @@ def test__only_a_controller_changes_a_setting(fresh: None, identity: str) -> Non
     assert '"mail.example.com"' in ask("info", "()", USER_A)
 
 
-def test__the_backend_changes_the_look_and_the_sign_in_under_its_own(
+def test__the_backend_changes_the_look_but_no_domain(
     network: str, identity: str, argument: Path
 ) -> None:
     # The local network's proxy canister makes the calls, as the backend
@@ -279,6 +277,9 @@ def test__the_backend_changes_the_look_and_the_sign_in_under_its_own(
             *("canister", "call", WEBMAIL, method, value, "--proxy", proxy),
             identity=identity,
         )
+
+    def listed(*domains: str) -> str:
+        return f"(vec {{ {'; '.join(json.dumps(d) for d in domains)} }})"
 
     mail_domain = 'opt "example.com"'
     new_look = look(name='"Changed"')
@@ -292,7 +293,7 @@ def test__the_backend_changes_the_look_and_the_sign_in_under_its_own(
         install(identity, argument)
         before = ask("info")
         assert why in by_proxy("set_look", changed)
-        assert why in by_proxy("set_sign_in", '("mail.example.com", true)')
+        assert CONTROLLERS_ONLY in by_proxy("set_domains", listed("mail.example.com"))
         assert ask("info") == before
 
     argument.write_text(
@@ -302,18 +303,16 @@ def test__the_backend_changes_the_look_and_the_sign_in_under_its_own(
     browser = Browser(identity)
     by_proxy("set_look", changed)
     assert json.loads(browser.page("/settings.json"))["brand"]["name"] == "Changed"
-    by_proxy("set_sign_in", '("mail.example.com", true)')
-    assert re.search(r'sign_in = vec \{\s*"mail.example.com"', ask("info"))
-    refused = "only name domains under example.com"
-    for domain in (
-        *("example.com", "mail.example.org", "mailexample.com"),
-        "example.com.example.org",
-    ):
-        assert refused in by_proxy("set_sign_in", f'("{domain}", true)'), domain
-    assert CONTROLLERS_ONLY in by_proxy("set_domains", "(vec {})")
     # The same checks as for a controller
     wrong = look(roles=ROLE.format("url(//example.com/x)"))
     assert "role surface" in by_proxy("set_look", f"({wrong})")
+    # The addresses are the controllers' alone
+    assert ask("set_domains", listed("mail.example.com"), identity) == "()"
+    for domains in ((), ("mail.example.com", "a.example.com")):
+        assert CONTROLLERS_ONLY in by_proxy("set_domains", listed(*domains))
+    eleven = listed(*(f"mail{n}.example.com" for n in range(11)))
+    assert "at most 10 domains" in ask("set_domains", eleven, identity)
+    assert browser.page("/.well-known/ic-domains") == "mail.example.com\n"
 
 
 def test__an_upgrade_keeps_what_was_set(fresh: None, identity: str) -> None:
@@ -340,58 +339,6 @@ def test__an_upgrade_keeps_what_was_set(fresh: None, identity: str) -> None:
     assert ask("set_look", f"({look()})", identity) == "()"
     for path in paths[3:]:
         assert browser.get(path)[0] == 404, path
-
-
-ORIGINS = "/.well-known/ii-alternative-origins"
-
-
-def test__people_sign_in_only_where_the_backend_says(
-    network: str, identity: str, argument: Path
-) -> None:
-    def signs_in_at() -> List[str]:
-        status, _, body = browser.get(ORIGINS)
-        if status == 404:
-            return []
-        listed: List[str] = json.loads(body)["alternativeOrigins"]
-        told = re.search(r"\bsign_in = vec \{(.*?)\}", ask("info"), re.S)
-        assert told
-        assert re.findall(r'"([^"]+)"', told[1]) == [each[8:] for each in listed]
-        return [each.removeprefix("https://") for each in listed]
-
-    def put(method: str, *domains: str) -> None:
-        names = "; ".join(f'"{domain}"' for domain in domains)
-        assert ask(method, f"(vec {{ {names} }})", identity) == "()"
-
-    def sign_in(domain: str, allowed: bool = True) -> None:
-        argument = f'("{domain}", {str(allowed).lower()})'
-        assert ask("set_sign_in", argument, identity) == "()"
-
-    mail, other, theirs = "mail.example.com", "b.example.com", "mail.example.org"
-    argument.write_text(
-        settings(
-            mail_domain='opt "example.com"', domains=f'vec {{ "{mail}"; "{theirs}" }}'
-        )
-    )
-    install(identity, argument)
-    browser = Browser(identity)
-    # It answers there, so that the name can be registered
-    assert browser.page("/.well-known/ic-domains") == f"{mail}\n{theirs}\n"
-    assert signs_in_at() == [theirs]
-    # One that is not on the list is left out, also when it comes later
-    sign_in(mail)
-    sign_in(other)
-    sign_in(theirs, False)
-    assert signs_in_at() == [mail, theirs]
-    put("set_domains", mail, theirs, other)
-    assert signs_in_at() == [mail, theirs]
-    # One that comes back begins anew
-    put("set_domains", theirs)
-    put("set_domains", mail, theirs)
-    assert signs_in_at() == [theirs]
-    sign_in(mail)
-    sign_in(mail, False)
-    assert signs_in_at() == [theirs]
-    assert CONTROLLERS_ONLY in ask("set_sign_in", f'("{mail}", true)', USER_A)
 
 
 ROLE = 'vec {{ record {{ name = "surface"; light = "{0}"; dark = "#000" }} }}'

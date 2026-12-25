@@ -257,11 +257,11 @@ void add_webmail(CertifiedAssets &assets, const Settings &s,
   assets.set_fallback({404,
                        headers(k_webmail_policy, "text/plain; charset=utf-8"),
                        "Not found\n"});
-  if (s.sign_in.empty()) return;
+  if (s.domains.empty()) return;
   // Internet Identity gives a page on these domains the principals of the
   // address above, where it reads this list
   std::string origins;
-  for (const std::string &domain : s.sign_in)
+  for (const std::string &domain : s.domains)
     origins += (origins.empty() ? "" : ",") + quoted("https://" + domain);
   set_well_known(assets, k_webmail_policy, "ii-alternative-origins",
                  "application/json",
