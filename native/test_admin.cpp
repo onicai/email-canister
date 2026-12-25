@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "address_store.h"
 #include "api.h"
 #include "support.h"
 
@@ -381,5 +382,35 @@ void test_admin(MockIC &mock_ic) {
     CALL(test, admin_set_name, "(" + d + ", \"\")", CONTROLLER);
     expect_not(test, CALL(test, admin_people, "()", CONTROLLER), USER_D);
     CALL(test, admin_add_member, "(\"dora\", " + d + ", null)", CONTROLLER);
+  }
+  {
+    // Two admins change the webmail's addresses at once, each with the list of
+    // before the other's change: neither undoes what the other's says
+    const std::string test = "the news of two changes at once";
+    const int64_t now = 100 * store::k_news_ns;
+    const auto told = [&] {
+      std::string all;
+      for (const store::AddressNews &n : store::address_news(now))
+        all += n.address + (n.removed ? " gone " : " by " + n.added_by + " ");
+      return all;
+    };
+    const auto is = [&](bool stored, const std::string &wanted) {
+      check(test, stored && told() == wanted, told());
+    };
+    is(store::see_addresses({"a.example"}, now), "");
+    is(store::address_added("b.example", "x", now) &&
+           store::address_added("c.example", "y", now),
+       "c.example by y b.example by x ");
+    is(store::address_removed("a.example", now) &&
+           store::address_removed("b.example", now),
+       "c.example by y b.example gone ");
+    // One that a look saw first
+    is(store::see_addresses({"c.example", "d.example"}, now) &&
+           store::address_added("d.example", "x", now),
+       "d.example by x c.example by y b.example gone ");
+    // None is told for ever, once it is gone
+    is(store::see_addresses({}, now) &&
+           store::see_addresses({}, now + 2 * store::k_news_ns),
+       "");
   }
 }

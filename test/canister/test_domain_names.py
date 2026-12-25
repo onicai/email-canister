@@ -493,6 +493,22 @@ def test__an_admin_adds_and_removes_addresses(theirs: Deployment) -> None:
     assert news(USER_A) == {more: "Ann (gone)"}
 
 
+def test__a_removal_leaves_the_second_look_at_another_address(
+    theirs: Deployment,
+) -> None:
+    more = "webmail.example.com"
+    for name in (MAIL, more):
+        theirs.works(name)
+    assert call("admin_add_address", f'("{more}")') == "()"
+    theirs.check()
+    assert not theirs.still and theirs.info("sign_in") == [MAIL, more]
+    theirs.leads(MAIL, "elsewhere.example")
+    theirs.looked([MAIL, more])
+    assert call("admin_remove_address", f'("{more}")') == "()"
+    theirs.check()
+    assert theirs.still
+
+
 def test__only_addresses_under_the_mail_domain(built: Deployment) -> None:
     built.install(theirs=True)
     outside = "under example.com"

@@ -427,8 +427,8 @@ IC_Task<std::string> tell_webmail(std::string method, CandidArgs args) {
   co_return reply ? "" : reply.error().to_string();
 }
 
-void note(const Webmail &present, const std::string &by) {
-  if (!store::see_addresses(present.domains, by,
+void note(const Webmail &present) {
+  if (!store::see_addresses(present.domains,
                             static_cast<int64_t>(IC_API::time())))
     IC_API::trap("could not store the webmail's addresses");
 }
@@ -456,7 +456,7 @@ IC_Task<void> check_addresses(std::string domain, bool all, Found *found) {
     found->problem = "The webmail did not say which addresses it has.";
     co_return;
   }
-  note(*own, "");
+  note(*own);
   found->mail_domain = own->mail_domain;
   for (const std::string &host : own->domains) {
     const bool ours = own->ours(host);
@@ -562,7 +562,9 @@ void forget(const std::string &name) {
   ++g_check;
   g_running_since = 0;
   std::erase_if(g_found.names, [&](const Name &n) { return n.name == name; });
-  if (g_found.checked_ns != 0 && g_found.ready())
+  g_wrong_ns.erase(name);
+  // Unless they are the second look at another one, which g_found does not know
+  if (g_found.checked_ns != 0 && g_found.ready() && g_wrong_ns.empty())
     db::set_setting("names_since_ns", "");
 }
 
@@ -582,20 +584,21 @@ IC_Async admin_address_async(std::string method, bool add) {
     IC_API::trap("only controllers change this webmail's addresses");
   if (!present->ours(address))
     IC_API::trap("give an address under " + *present->mail_domain);
-  std::vector<std::string> &all = present->domains;
+  const std::vector<std::string> &all = present->domains;
   if (add && in(all, address))
     IC_API::trap("the webmail has this address already");
   if (add && all.size() >= k_max_addresses)
     IC_API::trap("at most " + std::to_string(k_max_addresses) + " addresses");
-  note(*present, "");
+  note(*present);
   CandidArgs args;
   args.append(CandidTypeText{address});
   const std::string refused =
       co_await tell_webmail(add ? "add_domain" : "remove_domain", args);
   if (!refused.empty()) IC_API::trap("the webmail did not take it: " + refused);
-  if (add) all.push_back(address);
-  else std::erase(all, address);
-  note(*present, caller);
+  const auto now = static_cast<int64_t>(IC_API::time());
+  if (!(add ? store::address_added(address, caller, now)
+            : store::address_removed(address, now)))
+    IC_API::trap("could not store the webmail's addresses");
   if (add) names::begin();
   else forget(address);
   ic_api.to_wire();

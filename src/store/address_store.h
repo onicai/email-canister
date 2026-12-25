@@ -20,8 +20,13 @@ struct AddressNews {
 
 // Compares the webmail's list with the one of before, and notes what came and
 // went. The first list of all is no news. False when it could not be stored.
-bool see_addresses(const std::vector<std::string> &addresses,
-                   const std::string &by, int64_t now_ns);
+bool see_addresses(const std::vector<std::string> &addresses, int64_t now_ns);
+
+// Notes that an admin added or removed this one alone: others may have changed
+// since the list was read. False when it could not be stored.
+bool address_added(const std::string &address, const std::string &by,
+                   int64_t now_ns);
+bool address_removed(const std::string &address, int64_t now_ns);
 
 // Those of the last 30 days, 20 at most: the present ones first, so that others
 // that came and went hide none, and of each kind the last one first

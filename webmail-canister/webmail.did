@@ -89,7 +89,9 @@ service : (Settings) -> {
     // Whether people can sign in at a domain under the mail domain. The backend
     // allows it once the DNS records lead here, and no longer when they lead
     // elsewhere: whatever answers there could act as everyone who signs in.
-    // Changes nothing for a domain that the webmail does not have.
+    // Changes nothing for a domain that the webmail does not have. The backend
+    // looks every hour, also at what a controller said: to end the sign-in at a
+    // domain for good, remove it.
     "set_sign_in" : (text, bool) -> ();
     "set_look" : (Look) -> (); // takes the place of all of it
 

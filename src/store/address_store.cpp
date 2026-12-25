@@ -10,10 +10,31 @@ namespace {
 
 const char *const k_seen = "addresses_seen"; // a setting: the first list came
 
+bool insert(const std::string &address, const std::string &by,
+            int64_t added_ns) {
+  db::Stmt add(db::control(), "INSERT INTO addresses(address, added_ns, "
+                              "added_by) VALUES(?, ?, ?)");
+  return add && add.text(1, address).integer(2, added_ns).text(3, by).done();
+}
+
 } // namespace
 
-bool see_addresses(const std::vector<std::string> &addresses,
-                   const std::string &by, int64_t now_ns) {
+bool address_added(const std::string &address, const std::string &by,
+                   int64_t now_ns) {
+  // A look can have seen it already, and does not know who added it
+  db::Stmt seen(db::control(), "UPDATE addresses SET added_by = ? WHERE "
+                               "address = ? AND removed_ns = 0");
+  if (!seen || !seen.text(1, by).text(2, address).done()) return false;
+  return db::changes(db::control()) != 0 || insert(address, by, now_ns);
+}
+
+bool address_removed(const std::string &address, int64_t now_ns) {
+  db::Stmt gone(db::control(), "UPDATE addresses SET removed_ns = ? WHERE "
+                               "address = ? AND removed_ns = 0");
+  return gone && gone.integer(1, now_ns).text(2, address).done();
+}
+
+bool see_addresses(const std::vector<std::string> &addresses, int64_t now_ns) {
   const bool first = db::setting(k_seen).empty();
   std::vector<std::string> before;
   db::Stmt present(db::control(),
@@ -28,17 +49,11 @@ bool see_addresses(const std::vector<std::string> &addresses,
   };
   for (const std::string &address : before) {
     if (in(addresses, address)) continue;
-    db::Stmt gone(db::control(), "UPDATE addresses SET removed_ns = ? WHERE "
-                                 "address = ? AND removed_ns = 0");
-    if (!gone || !gone.integer(1, now_ns).text(2, address).done()) return false;
+    if (!address_removed(address, now_ns)) return false;
   }
   for (const std::string &address : addresses) {
     if (in(before, address)) continue;
-    db::Stmt add(db::control(), "INSERT INTO addresses(address, added_ns, "
-                                "added_by) VALUES(?, ?, ?)");
-    if (!add ||
-        !add.text(1, address).integer(2, first ? 0 : now_ns).text(3, by).done())
-      return false;
+    if (!insert(address, "", first ? 0 : now_ns)) return false;
   }
   // Those that nobody is told about any more
   db::Stmt old(db::control(), "DELETE FROM addresses WHERE removed_ns != 0 AND "
