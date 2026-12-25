@@ -1343,7 +1343,7 @@ IC_Task<bool> vet(Job job, IC_CanisterStatus status, uint64_t run) {
 
 // The first installation. Only the manager controls the canister, so what runs
 // there by now is what it installed.
-IC_Task<bool> found(Job job, IC_CanisterStatus status, uint64_t run) {
+IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
   if (const std::string present = runs(status); !present.empty()) {
     if (present != job.wanted())
       co_return given_up(job, "it runs another wasm");
@@ -1546,7 +1546,7 @@ IC_Task<bool> step(uint64_t run) {
     co_return true;
   }
   if (job.step == "vet") co_return co_await vet(job, *status, run);
-  if (job.step == "found") co_return co_await found(job, *status, run);
+  if (job.step == "found") co_return co_await first_install(job, *status, run);
   if (job.step == "try") co_return co_await try_it(job, run);
   if (job.step == "look") co_return co_await look(job, *status, run);
   if (job.step == "reserve") co_return co_await reserve(job, *status, run);
