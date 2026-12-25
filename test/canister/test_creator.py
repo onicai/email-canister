@@ -173,8 +173,9 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
 
     # The person who ordered opens the link
     called(group, backend, "claim_admin", f'("{code}")', USER_A)
+    principal_of(USER_B)  # makes the identity
     refused = group.call(backend, "claim_admin", f'("{code}")', USER_B)
-    assert "Failed call" in refused
+    assert "this link does not work" in refused
     reader = f'opt principal "{principal_of(USER_A)}"'
     called(
         group,
