@@ -606,9 +606,11 @@ void halt(const std::string &why) {
 }
 
 void drop_proposals(const std::string &canister) {
-  run("UPDATE proposals SET state = 'void', ended_ns = ? "
-      "WHERE state = 'open' AND canister = ?",
-      now(), canister);
+  if (run("UPDATE proposals SET state = 'void', ended_ns = ? "
+          "WHERE state = 'open' AND canister = ?",
+          now(), canister) != 0)
+    log("", "the open proposals for " + canister +
+                " are void: the deployment changed");
 }
 
 std::string paused() { return state("paused"); }

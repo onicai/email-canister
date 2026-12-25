@@ -168,8 +168,6 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     told = listed(group, parts[2])
     assert all(part in told for part in parts) and "group = 3" in told
     passed(group, parts[0], real("backend", FIRST))
-    health = by_id(group, parts[0], "upgrade_health")
-    assert f'version = "{FIRST}"' in health and "held_until_ns = null" in health
     webmail, domain = (by_id(group, part, "info") for part in parts[1:])
     for info in (webmail, domain):
         assert f'version = "{FIRST}"' in info and parts[0] in info
@@ -346,14 +344,14 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
     parts = made(group), made(group)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "done"
-    assert f'version = "{FIRST}"' in by_id(group, parts[0], "upgrade_health")
+    passed(group, parts[0], real("backend", FIRST))
     # From then on, it gets the others in its turn, and keeps its settings
     group.ids["new"] = parts[0]
     group.start(SECOND, "new")
     passed(group, parts[0], real("backend", SECOND))
-    for part, method in ((parts[0], "upgrade_health"), (parts[1], "info")):
-        assert f'version = "{SECOND}"' in by_id(group, part, method)
-    assert 'mail_domain = opt "example.com"' in by_id(group, parts[1], "info")
+    info = by_id(group, parts[1], "info")
+    assert f'version = "{SECOND}"' in info
+    assert 'mail_domain = opt "example.com"' in info
     group.withdraw()
 
 

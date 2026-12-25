@@ -239,11 +239,16 @@ def wait_for(wanted: int, ended: str = "done", seconds: float = 30) -> None:
     wait_until(there, f"proposal {wanted} {ended}", seconds)
 
 
+def refused_to_others(method: str) -> str:
+    """What a stranger is told. A query is not looked at before it runs."""
+    return APPROVERS_ONLY if method == "backup" else MEMBERS_ONLY
+
+
 def test__only_approvers_may_use_it(identity: str) -> None:
     principal_of(NOBODY)  # makes sure that this identity exists
     for method, argument in {**MEMBER_CALLS, **APPROVER_CALLS}.items():
         for who in (NOBODY, "anonymous"):
-            assert MEMBERS_ONLY in ask(method, argument, who), method
+            assert refused_to_others(method) in ask(method, argument, who), method
     assert MEMBERS_ONLY in ask("__icpp_timer", "()", NOBODY)
     # Another canister's call is not inspected: each method checks it itself
     icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
@@ -573,8 +578,9 @@ def test__adding_a_deployment_takes_two(identity: str) -> None:
         propose(deployment(fake_principal(12), fake_principal(seed)))
         for seed in (13, 14)
     )
-    for each in (first, second):
-        approve(each, USER_A, USER_B)
+    approve(second, USER_A)
+    approve(first, USER_A, USER_B)
+    assert f"open proposals for {fake_principal(12)} are void" in events()
     assert fake_principal(14) not in ask("deployments")
     assert state(first) == "done" and state(second) == "void"
 
@@ -604,7 +610,7 @@ def test__new_settings_replace_the_approvers(
 
     assert lost not in ask("status")
     for method, argument in {**MEMBER_CALLS, **APPROVER_CALLS}.items():
-        assert MEMBERS_ONLY in ask(method, argument, USER_C), method
+        assert refused_to_others(method) in ask(method, argument, USER_C), method
     assert state(stale) == "void", "it would bring back who was removed"
     # One approval is left, so the wait is off until there are two again
     assert "due_ns = null" in proposal(pending) and lost not in proposal(pending)
