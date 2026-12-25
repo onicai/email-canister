@@ -4,7 +4,14 @@
 
 import { writeFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { changed, contrast, mainColourOf, type Look } from '../src/look'
+import {
+  changed,
+  contrast,
+  decodeLook,
+  encodeLook,
+  mainColourOf,
+  type Look,
+} from '../src/look'
 import { env, icp } from './local'
 import {
   ADMIN,
@@ -74,6 +81,7 @@ test('an admin changes the names, the main colour and the logo', async ({
   await expect
     .poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBe(1)
+  const loaded = page.waitForEvent('load')
   await save.click()
 
   await expect
@@ -90,6 +98,7 @@ test('an admin changes the names, the main colour and the logo', async ({
   expect({ ...after, label: before.label, logo: before.logo }).toEqual(before)
 
   // The page has loaded again, and has what is saved now
+  await loaded
   await expect(name).toHaveValue('Post', { timeout: 30_000 })
   await look.getByRole('button', { name: 'Remove the logo' }).click()
   await save.click()
@@ -137,6 +146,57 @@ test('a change can be taken back without loading the page again', async ({
   }
   expect((await brand()).tagline).toBe('From a controller')
   expect(asked).toHaveLength(2)
+  await context.close()
+})
+
+test('the page shows the look there is, and holds still while it saves', async ({
+  browser,
+}, testInfo) => {
+  const lookNow = () => {
+    const [, bytes] = /blob "([^"]*)"/.exec(backend('admin_look')) ?? []
+    return decodeLook(Buffer.from(bytes.replaceAll('\\', ''), 'hex'))
+  }
+  const give = (look: Look) => {
+    const file = testInfo.outputPath('give.did')
+    writeFileSync(file, `(blob "${candidBlob(encodeLook(look))}")`)
+    icp(
+      ...['canister', 'call', 'email-canister-test', 'admin_set_look'],
+      ...['--args-file', file]
+    )
+  }
+  const content = Buffer.from(PIXEL, 'base64')
+  const logo = { type: 'image/png', content }
+  give(changed({ ...lookNow(), tagline: ' Spaced ' }, { logo }))
+
+  const { context, page } = await signedIn(browser, ADMIN)
+  const look = page.getByRole('region', { name: 'Look' })
+  const tagline = look.getByLabel('Line below it, before signing in')
+  await expect(tagline).toHaveValue(' Spaced ', { timeout: 30_000 })
+  // Not the logo that the page itself was loaded with
+  const preview = look.getByRole('img', { name: 'The logo' })
+  await expect
+    .poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBe(1)
+
+  // Somebody else changes the line, which this page did not touch
+  give({ ...lookNow(), tagline: 'Newer' })
+  let holding = true
+  const held: (() => Promise<void>)[] = []
+  await page.route('**/api/v*/canister/*/call', (route) => {
+    if (!holding) return route.continue()
+    held.push(() => route.continue())
+  })
+  await look.getByLabel('Main colour').fill('#0055aa')
+  await look.getByRole('button', { name: 'Save the look' }).click()
+  await expect.poll(() => held.length).toBeGreaterThan(0)
+  await expect(tagline).toBeDisabled()
+  holding = false
+  const loaded = page.waitForEvent('load')
+  for (const go of held) await go()
+  await loaded
+  await expect(tagline).toHaveValue('Newer', { timeout: 30_000 })
+  await expect(look.getByLabel('Main colour')).toHaveValue('#0055aa')
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
   await context.close()
 })
 

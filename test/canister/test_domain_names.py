@@ -61,11 +61,12 @@ class Deployment:
         told: bool = True,
         webmail: Optional[str] = None,
         mail_domain: str = f'opt "{DOMAIN}"',
+        backend: Optional[str] = None,
     ) -> None:
         icp(
             *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
             settings(
-                backend=f'principal "{self.backend}"',
+                backend=f'principal "{backend or self.backend}"',
                 domains=f'vec {{ "{MAIL}" }}',
                 mail_domain=mail_domain,
             ),
@@ -434,6 +435,9 @@ def test__an_admin_changes_the_look(deployment: Deployment) -> None:
 
 def test__a_webmail_that_takes_no_look_offers_none(built: Deployment) -> None:
     built.install(mail_domain="null")
+    assert "(null)" in call("admin_look")
+    # Nor does the webmail of another backend
+    built.install(backend=DOMAIN_CANISTER)
     assert "(null)" in call("admin_look")
     # Nor does a canister without the methods, as an asset canister is
     built.install(webmail=built.backend)

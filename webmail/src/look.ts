@@ -140,6 +140,17 @@ export function logoProblem(file: { type: string; size: number }): string {
   return file.size > MAX_LOGO ? 'Choose a picture of up to 300 KB.' : ''
 }
 
+// The logo's file for a theme, with its type
+export function logoOf(look: Look, theme: 'light' | 'dark') {
+  const name = look.logo[0]?.[theme]
+  const file = look.files.find((f) => f.name === name)
+  if (!file) return null
+  const ending = file.name.slice(file.name.lastIndexOf('.'))
+  const type = Object.keys(LOGO_TYPES).find((t) => LOGO_TYPES[t] === ending)
+  // .jpeg is the one other ending that the webmail takes for a logo
+  return { type: type ?? 'image/jpeg', content: Uint8Array.from(file.content) }
+}
+
 // What an admin changed; what is left out stays
 export type Changes = {
   name?: string

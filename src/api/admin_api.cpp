@@ -36,9 +36,10 @@ const uint64_t k_default_quota_bytes = 2ULL * 1024 * 1024 * 1024;
 // still fits in one call: the Inbox's index of step 4 builds about 7.7 GB
 const uint64_t k_max_quota_bytes = 4ULL * 1024 * 1024 * 1024;
 
-// Whether the webmail takes a look from this canister: one that was installed
-// with a mail domain does, and an asset canister has no such method
-IC_Task<bool> takes_a_look(CandidTypePrincipal webmail) {
+// Whether the webmail takes a look from this canister, `self`: one that was
+// installed with this backend and a mail domain does, and an asset canister has
+// no such method
+IC_Task<bool> takes_a_look(CandidTypePrincipal webmail, std::string self) {
   IC_CallResult<IC_CallReply> reply =
       co_await IC_Call::bounded_wait(webmail, "info");
   if (!reply) {
@@ -47,11 +48,13 @@ IC_Task<bool> takes_a_look(CandidTypePrincipal webmail) {
       co_return false;
     IC_API::trap(error.to_string());
   }
+  std::string backend;
   std::optional<std::string> mail_domain;
   CandidTypeRecord info;
+  info.append("backend", CandidTypePrincipal{&backend});
   info.append("mail_domain", CandidTypeOptText{&mail_domain});
   reply->decode(info);
-  co_return mail_domain.has_value();
+  co_return mail_domain.has_value() && backend == self;
 }
 
 // The webmail as one wasm keeps its look itself and checks it. This canister
@@ -61,7 +64,9 @@ IC_Async admin_look_async() {
   require_admin(ic_api);
   const CandidTypeVecNat8 none{std::vector<uint8_t>{}};
   const std::string webmail = db::setting("webmail");
-  if (webmail.empty() || !co_await takes_a_look(CandidTypePrincipal{webmail})) {
+  if (webmail.empty() ||
+      !co_await takes_a_look(CandidTypePrincipal{webmail},
+                             ic_api.get_canister_self().get_text())) {
     ic_api.to_wire(CandidTypeOptOf(none));
     co_return;
   }

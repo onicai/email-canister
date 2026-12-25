@@ -177,11 +177,11 @@ test('a sign-in that finds the link used up meanwhile is told so', async ({
   await expect.poll(() => held.length).toBe(1)
   await signInAgain(page, USER_B)
   await expect.poll(() => held.length).toBe(2)
+  const answered = page.waitForResponse('**/api/v*/canister/*/call')
   await held[0]()
-  await expect
-    .poll(() => backend('admin_people'), { timeout: 30_000 })
-    .toContain(principalOf(USER_A))
-  // Time enough for the page to have the first one's answer
+  await (await answered).finished()
+  expect(backend('admin_people')).toContain(principalOf(USER_A))
+  // Time enough for the page to read the first one's answer
   await page.waitForTimeout(2_000)
   await held[1]()
   await expect(refusal(page)).toBeVisible({ timeout: 30_000 })
