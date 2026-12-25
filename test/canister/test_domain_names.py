@@ -55,17 +55,23 @@ class Deployment:
         self.backend = canister_id(CANISTER_NAME, identity)
         self.webmail = canister_id(WEBMAIL, identity)
 
-    def install(self, domain_canister: bool = True, told: bool = True) -> None:
+    def install(
+        self,
+        domain_canister: bool = True,
+        told: bool = True,
+        webmail: Optional[str] = None,
+        mail_domain: str = f'opt "{DOMAIN}"',
+    ) -> None:
         icp(
             *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
             settings(
                 backend=f'principal "{self.backend}"',
                 domains=f'vec {{ "{MAIL}" }}',
-                mail_domain=f'opt "{DOMAIN}"',
+                mail_domain=mail_domain,
             ),
             identity=self.identity,
         )
-        ids = f'webmail = opt principal "{self.webmail}"; ' if told else ""
+        ids = f'webmail = opt principal "{webmail or self.webmail}"; ' if told else ""
         if domain_canister:
             ids += f'domain_canister = opt principal "{DOMAIN_CANISTER}"; '
         claim_hash = candid_blob(hashlib.sha256(CODE.encode()).digest())
@@ -422,6 +428,14 @@ def test__an_admin_changes_the_look(deployment: Deployment) -> None:
     assert call("admin_set_look", f'(blob "{changed}")', USER_A) == "()"
     assert look(USER_A) == changed
     assert MAIL in call("info", canister=WEBMAIL)
+
+
+def test__a_webmail_that_takes_no_look_offers_none(built: Deployment) -> None:
+    built.install(mail_domain="null")
+    assert "(null)" in call("admin_look")
+    # Nor does a canister without the methods, as an asset canister is
+    built.install(webmail=built.backend)
+    assert "(null)" in call("admin_look")
 
 
 def test__what_the_nodes_agree_on() -> None:

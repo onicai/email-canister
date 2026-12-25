@@ -55,6 +55,11 @@ test('an admin changes the names, the main colour and the logo', async ({
   const buffer = Buffer.from(PIXEL, 'base64')
   await logo.setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer })
   await expect(look.getByRole('alert')).toHaveCount(0)
+  // The page's Content-Security-Policy lets it show
+  const preview = look.getByRole('img', { name: 'The logo' })
+  await expect
+    .poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBe(1)
   await save.click()
 
   await expect
@@ -99,14 +104,13 @@ const plain: Look = {
   apple_touch: [],
   files: [],
 }
-const names = { name: 'Mail', label: 'Mail', tagline: '' }
 
 test('text stays readable with any main colour', () => {
   for (const colour of [
     ...['#000000', '#ffffff', '#ffff00', '#0000ff', '#ff0000'],
     ...['#777777', '#767676', '#00aa55', '#123456', '#fedcba'],
   ]) {
-    const look = changed(plain, { ...names, colour })
+    const look = changed(plain, { colour })
     expect(mainColourOf(look)).toBe(colour)
     const role = (name: string) => {
       const found = look.roles.filter((r) => r.name === name)
@@ -126,8 +130,16 @@ test('text stays readable with any main colour', () => {
           `${colour}: ${text} on ${behind}, ${theme}`
         ).toBeGreaterThanOrEqual(4.5)
   }
+  // On a colour that cannot be measured, it is black, or white in the dark
+  const roles = [{ name: 'surface', light: 'oklch(1 0 0)', dark: 'black' }]
+  const text = changed({ ...plain, roles }, { colour: '#ffff00' }).roles
+  expect(text.find(({ name }) => name === 'action-text')).toEqual({
+    name: 'action-text',
+    light: '#000000',
+    dark: '#ffffff',
+  })
   // Without a new colour, those of each theme stay
-  expect(changed(plain, names).roles).toEqual(plain.roles)
+  expect(changed(plain, { label: 'Post' })).toEqual({ ...plain, label: 'Post' })
 })
 
 test('a new logo leaves the files that something else shows', () => {
@@ -142,7 +154,7 @@ test('a new logo leaves the files that something else shows', () => {
     ],
   }
   const type = 'image/png'
-  const next = changed(look, { ...names, logo: { type, content } })
+  const next = changed(look, { logo: { type, content } })
   expect(next.logo).toEqual([
     { light: 'logo-2.png', dark: 'logo-2.png', alt: '' },
   ])
@@ -150,6 +162,6 @@ test('a new logo leaves the files that something else shows', () => {
     'logo.png',
     'logo-2.png',
   ])
-  expect(changed(look, { ...names, logo: null }).files).toHaveLength(1)
-  expect(changed(look, names).files).toBe(look.files)
+  expect(changed(look, { logo: null }).files).toHaveLength(1)
+  expect(changed(look, {}).files).toBe(look.files)
 })

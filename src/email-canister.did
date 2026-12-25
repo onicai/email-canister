@@ -364,8 +364,8 @@ service : () -> {
     // DNS records are right.
     "admin_names" : () -> (opt Names) query;
     // The look of the webmail as one wasm, encoded as the Look of its own
-    // interface (webmail-canister/webmail.did): null when this deployment was
-    // not told the id of its webmail. The second one takes the place of all of
+    // interface (webmail-canister/webmail.did): null when this canister was
+    // not told its webmail's id, or may not change its look. The second one takes the place of all of
     // it; the webmail checks it.
     "admin_look" : () -> (opt blob);
     "admin_set_look" : (blob) -> ();

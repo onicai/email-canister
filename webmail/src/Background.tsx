@@ -319,8 +319,9 @@ export type NewChoice =
 
 const KINDS = { default: 0n, none: 1n, image: 2n } as const
 
-// A picture's bytes as a data: URL, in base64
-function dataUrl(bytes: Uint8Array, mime: string): string {
+// A picture's bytes as a data: URL, in base64: the page's
+// Content-Security-Policy allows no blob:
+export function dataUrl(bytes: Uint8Array, mime: string): string {
   let text = ''
   for (let i = 0; i < bytes.length; i += 0x8000)
     text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))

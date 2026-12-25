@@ -2,9 +2,10 @@
 // webmail keeps its look itself, as one wasm; the backend passes a change on
 // to it. A deployment whose webmail is not one shows nothing here.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { errorText, type Backend } from './api'
+import { dataUrl } from './Background'
 import { ChangeForm } from './Busy'
 import { IconButton } from './Buttons'
 import {
@@ -66,27 +67,11 @@ function LookForm({ backend, look }: { backend: Backend; look: Look }) {
   const file = useRef<HTMLInputElement>(null)
   const dark = useDark()
 
-  // The picture chosen, until another one is or the page goes
-  const chosen = useMemo(
-    () =>
-      logo
-        ? URL.createObjectURL(
-            new Blob([new Uint8Array(logo.content)], { type: logo.type })
-          )
-        : null,
-    [logo]
-  )
-  useEffect(
-    () => () => {
-      if (chosen) URL.revokeObjectURL(chosen)
-    },
-    [chosen]
-  )
   const present = deployment().brand.logo
   const shown =
     logo === undefined
       ? look.logo.length > 0 && present && (dark ? present.dark : present.light)
-      : chosen
+      : logo && dataUrl(logo.content, logo.type)
 
   const choose = async (picked: File | undefined) => {
     if (!picked) return
@@ -104,12 +89,17 @@ function LookForm({ backend, look }: { backend: Backend; look: Look }) {
   const save = async () => {
     setError('')
     try {
-      const next = changed(look, {
-        name: name.trim(),
-        label: label.trim(),
-        tagline: tagline.trim(),
-        // Else the colours a controller chose for each theme would go
-        ...(colour === mainColourOf(look) ? {} : { colour }),
+      // On what is there now, and only what changed here: a controller may
+      // have given it other parts since this page opened
+      const [now] = await backend.admin_look()
+      if (!now) throw new Error('The look cannot be changed here any more.')
+      const other = (value: string, before: string) =>
+        value.trim() === before ? undefined : value.trim()
+      const next = changed(decodeLook(now), {
+        name: other(name, look.name),
+        label: other(label, look.label),
+        tagline: other(tagline, look.tagline),
+        colour: other(colour, mainColourOf(look)),
         logo,
       })
       await backend.admin_set_look(encodeLook(next))

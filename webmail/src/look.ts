@@ -58,12 +58,11 @@ function rgb(colour: string): Rgb | null {
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as Rgb
 }
 
-function mixed(from: Rgb, to: Rgb, part: number): string {
-  return `#${from
-    .map((c, i) => Math.round(c + (to[i] - c) * part))
-    .map((c) => c.toString(16).padStart(2, '0'))
-    .join('')}`
-}
+const hex = (colour: Rgb): string =>
+  `#${colour.map((c) => c.toString(16).padStart(2, '0')).join('')}`
+
+const mixed = (from: Rgb, to: Rgb, part: number): string =>
+  hex(from.map((c, i) => Math.round(c + (to[i] - c) * part)) as Rgb)
 
 function luminance(colour: Rgb): number {
   const [r, g, b] = colour.map((c) =>
@@ -87,7 +86,7 @@ const BLACK: Rgb = [0, 0, 0]
 // The roles that follow from the main colour: buttons, the text on them, and
 // text in that colour, darker or lighter where it would be hard to read
 function mainColour(colour: Rgb, roles: Role[]): Role[] {
-  const action = mixed(colour, colour, 0)
+  const action = hex(colour)
   const white = (contrast(action, '#ffffff') ?? 0) >= READABLE
   const both = (name: string, value: string) => ({
     name,
@@ -102,7 +101,8 @@ function mainColour(colour: Rgb, roles: Role[]): Role[] {
       .map((role) => role[theme])
     for (let part = 0; part < 1; part += 0.05) {
       const tried = mixed(colour, theme === 'light' ? BLACK : WHITE, part)
-      if (behind.every((b) => (contrast(tried, b) ?? READABLE) >= READABLE))
+      // One behind it that is not plain ends in black or white
+      if (behind.every((b) => (contrast(tried, b) ?? 0) >= READABLE))
         return tried
     }
     return theme === 'light' ? '#000000' : '#ffffff'
@@ -120,7 +120,7 @@ function mainColour(colour: Rgb, roles: Role[]): Role[] {
 export function mainColourOf(look: Look): string {
   const action = look.roles.find(({ name }) => name === 'action')
   const colour = rgb(action?.light ?? '')
-  return colour ? mixed(colour, colour, 0) : '#808080'
+  return colour ? hex(colour) : '#808080'
 }
 
 const LOGO_TYPES: Record<string, string> = {
@@ -140,17 +140,23 @@ export function logoProblem(file: { type: string; size: number }): string {
   return file.size > MAX_LOGO ? 'Choose a picture of up to 300 KB.' : ''
 }
 
+// What an admin changed; what is left out stays
 export type Changes = {
-  name: string
-  label: string
-  tagline: string
-  colour?: string // #rrggbb; left out, the colours stay
+  name?: string
+  label?: string
+  tagline?: string
+  colour?: string // #rrggbb
   logo?: { type: string; content: Uint8Array } | null // null: none
 }
 
 export function changed(look: Look, changes: Changes): Look {
-  const { name, label, tagline, colour, logo } = changes
-  const next: Look = { ...look, name, label, tagline }
+  const { colour, logo } = changes
+  const next: Look = {
+    ...look,
+    name: changes.name ?? look.name,
+    label: changes.label ?? look.label,
+    tagline: changes.tagline ?? look.tagline,
+  }
   const main = colour && rgb(colour)
   if (main) {
     const roles = mainColour(main, look.roles)
