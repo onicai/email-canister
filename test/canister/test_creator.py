@@ -100,6 +100,15 @@ def at_group(group: Group, reached: int) -> bool:
     return group.group_reached() == reached
 
 
+def install(group: Group, mode: str) -> None:
+    """With nobody on its list"""
+    first = f'(record {{ manager = principal "{group.ids[MANAGER]}"; settings = '
+    group.run(
+        *("canister", "install", CREATOR, "--mode", mode, "--yes"),
+        *("--wasm", str(WASM), "--args", f"{first}{settings(100)} }})"),
+    )
+
+
 @pytest.fixture(scope="module")
 def creator(group: Group) -> str:
     """The creator, and a release that people confirmed for everyone"""
@@ -110,11 +119,7 @@ def creator(group: Group) -> str:
     )
     status = group.run("canister", "status", CREATOR, "--id-only")
     group.ids[CREATOR] = status.strip().splitlines()[-1]
-    first = f'(record {{ manager = principal "{group.ids[MANAGER]}"; settings = '
-    group.run(
-        *("canister", "install", CREATOR, "--mode", "install", "--yes"),
-        *("--wasm", str(WASM), "--args", f"{first}{settings(100)} }})"),
-    )
+    install(group, "install")
     one = f'opt principal "{group.ids[CREATOR]}"'
     group.change(creator=one, new_per_day="100 : nat64")
     group.approve(real("backend", RELEASE), RELEASE, real("webmail", RELEASE))
@@ -317,3 +322,13 @@ def test__what_is_no_order(group: Group, creator: str) -> None:
     refused("no more new deployments today", wanted(new_code()))
     by_id(group, CREATOR, "change_settings", f"({settings(100)})")
     assert made(group) == before + 2
+
+
+def test__a_reinstalled_creator_uses_no_number_again(
+    group: Group, creator: str
+) -> None:
+    # The manager still knows the numbers of all the orders above
+    install(group, "reinstall")
+    allow(group, USER_A, 1)
+    by_id(group, CREATOR, "order", wanted(new_code()), USER_A)
+    assert order_ended(group) == "done", newest(group)

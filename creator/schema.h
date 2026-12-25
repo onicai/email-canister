@@ -18,7 +18,7 @@ CREATE TABLE people( -- who may order
 ) WITHOUT ROWID;
 
 CREATE TABLE orders( -- see orders.h
-  id INTEGER PRIMARY KEY AUTOINCREMENT, -- also its number for the manager
+  id INTEGER PRIMARY KEY AUTOINCREMENT, -- also its number for the manager: see begin()
   person TEXT NOT NULL,
   mail_domain TEXT NOT NULL,
   website TEXT NOT NULL, -- of the domain canister, or empty without one
