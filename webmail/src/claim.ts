@@ -40,19 +40,21 @@ export async function claimLink(
   api: Backend,
   me: Me
 ): Promise<{ me: Me; result: LinkResult }> {
-  if (code === null) return { me, result: 'none' }
+  // Another sign-in may use it up while this one waits
+  const mine = code
+  if (mine === null) return { me, result: 'none' }
   // An admin has no use for it, and would only use it up
   if (me.is_admin) {
     code = null
     return { me, result: 'none' }
   }
   try {
-    await api.claim_admin(code)
+    await api.claim_admin(mine)
   } catch (error) {
     // It may have worked, with the answer lost on the way
     const now = await api.mail_me()
     if (!now.is_admin) {
-      if (code.length <= MAX && !errorText(error).startsWith(REFUSED))
+      if (mine.length <= MAX && !errorText(error).startsWith(REFUSED))
         throw error
       code = null
       return { me: now, result: 'refused' }

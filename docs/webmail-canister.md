@@ -81,7 +81,7 @@ icp deploy webmail --environment ic --args-file build/webmail-settings.did
 
   The last command prints the release that runs, and the settings, which are as before.
 
-- **After a snapshot.** Loading one brings back the addresses of that day, also one that you removed since: call `set_domains` right after the start.
+- **After a snapshot.** Loading one brings back the addresses of that day, also one that you removed since: call `set_domains` right after the start. Until then the removed address is on the list again, so do not load one that lists an address whose domain you gave up.
 
 ## Move from an asset canister
 

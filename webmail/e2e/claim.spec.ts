@@ -161,6 +161,31 @@ test('the link is for the last sign-in, also when an earlier one ends first', as
   await context.close()
 })
 
+test('a sign-in that finds the link used up meanwhile is told so', async ({
+  browser,
+}) => {
+  installed()
+  const { context, page } = await follow(browser, `#claim=${CODE}`)
+  await expect(notice(page)).toContainText('makes you the administrator')
+  const held: (() => Promise<void>)[] = []
+  await page.route('**/api/v*/canister/*/call', (route) => {
+    held.push(() => route.continue())
+  })
+  await signInAgain(page, USER_A)
+  await expect.poll(() => held.length).toBe(1)
+  await signInAgain(page, USER_B)
+  await expect.poll(() => held.length).toBe(2)
+  await held[0]()
+  await expect
+    .poll(() => backend('admin_people'), { timeout: 30_000 })
+    .toContain(principalOf(USER_A))
+  // Time enough for the page to have the first one's answer
+  await page.waitForTimeout(2_000)
+  await held[1]()
+  await expect(refusal(page)).toBeVisible({ timeout: 30_000 })
+  await context.close()
+})
+
 test('the new administrator sees which DNS records are missing', async ({
   browser,
 }) => {
