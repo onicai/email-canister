@@ -321,11 +321,11 @@ void end(Job &job, const std::string &how) {
     rules::halt(name_of(job) + " " + how + ": " + job.note);
 }
 
-void end_watch(const std::string &canister, const std::string &why) {
+void end_watch(const std::string &canister) {
   std::optional<Job> job =
       one("WHERE canister = ? AND step = 'watch' ORDER BY id", canister);
   if (!job) return;
-  job->note = why;
+  job->note = "people went back to a snapshot";
   end(*job, "cancelled");
 }
 

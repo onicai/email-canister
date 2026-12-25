@@ -500,8 +500,15 @@ def test__a_webmail_lost_with_the_new_version_keeps_the_backend_new(
     wait_until(starts, "the webmail's start", 240)
     controllers = ("canister", "settings", "update", WEB)
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
+    group.change(look_again=20)
     group.fail("", "", grace=5)
+    # Not added again before the last look, which is at the parts it has now
+    wait_until(lambda: group.ended_at(FAR), "that the webmail is lost", 240)
+    again = group.call(MANAGER, "propose", f"(variant {{ {group.deployment(FAR)} }})")
+    assert "its last job has not ended yet" in again
     group.went("failed")
+    group.change(look_again=1)
+    group.run("canister", "start", WEB)
     assert hashes(group) == {**wanted, DOMAIN: old[DOMAIN]}
     job = f"job {group.newest()}, upgrade of {group.ids[FAR]}"
     assert f"{job}: finish" in group.events() and group.ended_at(FAR)

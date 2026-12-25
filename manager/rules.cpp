@@ -197,6 +197,13 @@ bool taken(const std::string &canister, const std::string &deployment) {
                 canister, deployment) != 0;
 }
 
+// Whether a job of it is open still, which looks at the parts it had then
+bool in_hand(const std::string &deployment) {
+  return number("SELECT count(*) FROM jobs WHERE canister = ? AND "
+                "ended_ns = 0",
+                deployment) != 0;
+}
+
 // Adds the deployment, or begins anew with one that had ended
 void add_deployment(const rules::Deployment &added) {
   const std::vector<std::string> parts = {added.backend, added.webmail,
@@ -208,13 +215,15 @@ void add_deployment(const rules::Deployment &added) {
                   " is part of another deployment");
       return;
     }
+  if (in_hand(added.backend)) {
+    log("", added.backend + " is not added: its last job has not ended yet");
+    return;
+  }
   if (run("INSERT INTO deployments(canister, added_ns) VALUES(?, ?) "
           "ON CONFLICT(canister) DO UPDATE SET added_ns = excluded.added_ns, "
           "ended_ns = 0 WHERE ended_ns != 0",
           added.backend, now()) == 0)
     return; // it has it already
-  // Its last look would be at the parts from before
-  jobs::end_watch(added.backend, "the deployment was added again");
   // One that is no part any more is kept until it has its own reserve again
   run("UPDATE parts SET deployment = '' WHERE deployment = ? AND "
       "canister NOT IN (?, ?, ?)",
@@ -412,6 +421,8 @@ int64_t propose_deployment(const std::string &who, const std::string &self,
                  "ended_ns = 0",
                  deployment.backend) == 0,
           "the manager has this deployment already");
+  require(!in_hand(deployment.backend),
+          "its last job has not ended yet: wait for that");
   const int64_t id = add(who, self, "deployment", text, deployment.backend);
   run("UPDATE proposals SET webmail = ?, domain = ? WHERE id = ?",
       deployment.webmail, deployment.domain, id);

@@ -100,7 +100,7 @@ void again(Job &job, int64_t seconds);
 // queue.
 void end(Job &job, const std::string &how);
 // Before the last look at its upgrade: people decided to go back
-void end_watch(const std::string &canister, const std::string &why);
+void end_watch(const std::string &canister);
 // Takes the restore or hand-back that this proposal queued out of the queue.
 // False when it began already.
 bool call_off(int64_t proposal);
