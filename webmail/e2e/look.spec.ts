@@ -119,6 +119,11 @@ test('a change can be taken back without loading the page again', async ({
     (await (await request.get(`${env.wasm_url}/settings.json`)).json()).brand
   const { tagline } = await brand()
   expect(tagline).not.toBe('')
+  // A controller changes something that this page still shows as it was
+  const told = icp('canister', 'call', 'webmail-wasm', 'look', '()')
+  const file = testInfo.outputPath('look.did')
+  writeFileSync(file, told.replace(tagline, 'From a controller'))
+  icp('canister', 'call', 'webmail-wasm', 'set_look', '--args-file', file)
   for (const value of ['Another', before]) {
     await name.fill(value)
     // Not the button, which the message's window can cover
@@ -127,12 +132,6 @@ test('a change can be taken back without loading the page again', async ({
       .poll(async () => (await brand()).label, { timeout: 30_000 })
       .toBe(value)
     await expect(look.getByRole('status')).toContainText('Saved')
-    if (value === before) break
-    // Meanwhile a controller changes something that this page still shows
-    const told = icp('canister', 'call', 'webmail-wasm', 'look', '()')
-    const file = testInfo.outputPath('look.did')
-    writeFileSync(file, told.replace(tagline, 'From a controller'))
-    icp('canister', 'call', 'webmail-wasm', 'set_look', '--args-file', file)
   }
   expect((await brand()).tagline).toBe('From a controller')
   expect(asked).toHaveLength(2)
