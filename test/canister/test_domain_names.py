@@ -457,16 +457,11 @@ def test__an_address_is_looked_at_as_the_mail_domain_too(theirs: Deployment) -> 
     theirs.watch([], later=True)
 
 
-def test__a_name_is_not_the_mail_domain_and_an_address(theirs: Deployment) -> None:
-    theirs.check()  # which reads the webmail's addresses
-    argument = "(record { hold_seconds = 0 : nat64; managed = opt true })"
-    assert upgrade(theirs.identity, args=argument, args_format="candid") == ""
-    both = f'("{MAIL}")'
-    assert "a web address of the webmail" in call("admin_set_domain", both)
-    assert call("admin_remove_address", both) == "()"
-    assert call("admin_set_domain", both) == "()"
-    assert "cannot be a web address too" in call("admin_add_address", both)
-    assert theirs.info("domains") == []
+def test__the_mail_domain_is_not_added_as_an_address(theirs: Deployment) -> None:
+    more = '("webmail.example.com")'
+    assert call("admin_set_domain", more) == "()"
+    assert "cannot be a web address too" in call("admin_add_address", more)
+    assert theirs.info("domains") == [MAIL]
 
 
 def test__an_admin_adds_and_removes_addresses(theirs: Deployment) -> None:

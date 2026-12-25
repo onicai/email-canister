@@ -366,7 +366,6 @@ service : () -> {
     "names_transform" : (HttpTransformArgs) -> (HttpOutcallResult) query;
 
     // Admins only: the controllers, and whoever was given the admin role
-    // In a managed deployment not one of the webmail's own web addresses
     "admin_set_domain" : (text) -> ();
     // This one is for controllers only: the bridge sees all that is sent
     "admin_set_bridge" : (principal) -> ();
@@ -382,9 +381,10 @@ service : () -> {
     // with "checking:"
     "admin_names_check" : () -> (Names);
     // Adds or removes a web address of the webmail, under its mail domain,
-    // 10 at most, and not the mail domain itself. People can sign in at a new one once its DNS records lead to
-    // the webmail. That is looked at every hour for good: when they lead
-    // elsewhere, and still do 10 minutes later, the sign-in ends.
+    // 10 at most, and not a name that is the mail domain itself. People can
+    // sign in at a new one once its DNS records lead to the webmail. That is
+    // looked at every hour for good: when they lead elsewhere, and still do 10
+    // minutes later, the sign-in ends.
     "admin_add_address" : (text) -> ();
     "admin_remove_address" : (text) -> ();
     "admin_create_mailbox" : (NewMailbox) -> ();

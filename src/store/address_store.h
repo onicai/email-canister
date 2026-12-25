@@ -28,9 +28,6 @@ bool address_added(const std::string &address, const std::string &by,
                    int64_t now_ns);
 bool address_removed(const std::string &address, int64_t now_ns);
 
-// Whether the webmail had it when its list was last read
-bool is_address(const std::string &name);
-
 // Those of the last 30 days, 20 at most: the present ones first, so that others
 // that came and went hide none, and of each kind the last one first
 constexpr int64_t k_news_ns = int64_t{30} * 24 * 3600 * 1'000'000'000;
