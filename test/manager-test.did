@@ -163,7 +163,7 @@ type Status = record {
 
 // A deployment in canisters that nobody used yet: each was made by the creator,
 // with the manager as its only controller, a freezing threshold of 90 days or
-// more, and nothing done to it since
+// more, no other settings of its own, and nothing done to it since
 type NewDeployment = record {
   number : nat64; // the creator's own
   backend : principal;

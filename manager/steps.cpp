@@ -94,6 +94,7 @@ const __uint128_t k_trillion = 1'000'000'000'000;
 const __uint128_t k_low_reserve = 30 * 86'400;
 // What a new canister has at least
 const __uint128_t k_first_reserve = 90 * 86'400;
+const __uint128_t k_least_memory = 3'221'225'472; // the IC's default, 3 GiB
 // A first installation, a minute apart: the IC refuses it for a while after
 // many others
 const int64_t k_max_first_tries = 10;
@@ -226,6 +227,8 @@ IC_Task<IC_CallResult<T>> made(std::string step,
   }
   if (injected(step, "lose"))
     co_return injected_error(IC_RejectCode::SysUnknown);
+  if (injected(step, "crash"))
+    co_return injected_error(IC_RejectCode::CanisterError);
   // As if somebody else did the same right after a refusal
   if (injected(step, "deny"))
     co_return injected_error(IC_RejectCode::CanisterReject);
@@ -377,7 +380,9 @@ void answered(Job &job, const std::optional<IC_CallError> &error) {
 // A step that changed nothing yet failed: tries again, a few times
 void retry(Job &job, const IC_CallError &error) {
   job.note = plain(job.step + ": " + error.to_string());
-  if (++job.tries >= k_max_tries) jobs::end(job, "failed");
+  const int64_t most =
+      job.kind == jobs::k_setup ? k_max_first_tries : k_max_tries;
+  if (++job.tries >= most) jobs::end(job, "failed");
   else jobs::again(job, soon(30));
 }
 
@@ -470,7 +475,7 @@ answer_of(Job &job, uint64_t run, std::string method,
   const bool refuses = refused(reply.error());
   if (none) *none = refuses;
   // The IC says so, not the version: the check has a limit of its own
-  if (job.step == "check" && !refuses) --job.tries;
+  if ((job.step == "check" || job.step == "try") && !refuses) --job.tries;
   job.note = plain(job.step + ": " + reply.error().to_string());
   jobs::save(job);
   co_return std::nullopt;
@@ -1300,7 +1305,18 @@ std::string not_new(const Job &job, const setups::Setup &setup,
     return "it has environment variables";
   if (status.settings.freezing_threshold < k_first_reserve)
     return "its freezing threshold is below 90 days";
-  if (status.cycles < k_trillion) return "it has too few cycles";
+  // Too tight a limit could let this pass and make a later release fail there,
+  // which would pause the releases of all others
+  if (status.settings.compute_allocation != 0 ||
+      status.settings.memory_allocation != 0 ||
+      status.settings.minimum_incoming_canister_call_cycles != 0 ||
+      status.settings.reserved_cycles_limit < k_trillion ||
+      (status.settings.wasm_memory_limit != 0 &&
+       status.settings.wasm_memory_limit < k_least_memory))
+    return "it has limits of its own";
+  // It used some since the first look
+  if (status.cycles < (job.step == "vet" ? k_trillion : k_trillion / 2))
+    return "it has too few cycles";
   return "";
 }
 
@@ -1319,7 +1335,7 @@ IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
   if (gone(run)) co_return false;
   if (!info) {
     job.note = plain("its history: " + info.error().to_string());
-    jobs::again(job, soon(30));
+    jobs::again(job, soon(60));
     co_return false;
   }
   if (const std::string why = not_new(job, setup, *info, status);
@@ -1378,7 +1394,9 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
 }
 
 IC_Task<bool> try_it(Job job, uint64_t run) {
-  if (job.tries >= k_max_tries)
+  const bool first = job.asked_ns == 0;
+  if (first) job.asked_ns = now(); // since when it asks
+  if (job.tries >= k_max_tries || (!first && now() - job.asked_ns >= hold_ns()))
     co_return given_up(job, "it gives no answer: " + job.note);
   bool answers = false;
   if (job.part == jobs::k_backend) {
@@ -1476,7 +1494,12 @@ IC_Task<bool> step(uint64_t run) {
   if (job.kind == jobs::k_setup && (!status || dismissed)) {
     job.note = plain(status ? "the manager is no controller of it"
                             : "its status: " + status.error().to_string());
-    if (++job.unseen >= k_max_tries) co_return given_up(job, job.note);
+    ++job.unseen;
+    if (job.trouble_ns == 0) job.trouble_ns = now();
+    // Its canisters are lost to it, so it waits for one that may only be down
+    if (dismissed ? job.unseen >= k_max_tries
+                  : now() - job.trouble_ns >= hold_ns())
+      co_return given_up(job, job.note);
     jobs::again(job, soon(30));
     co_return false;
   }
@@ -1614,7 +1637,7 @@ bool can_pay(__uint128_t own_cycles) { return own_cycles >= k_own_cycles; }
 #ifdef MANAGER_TEST_HOOKS
 // What becomes of the next commands of this step, or of this step on one
 // canister ("start <its id>"), a word for each: refuse,
-// deny (refused, but its effect is there), vanish (no answer, no effect), lose
+// deny (refused, but its effect is there), crash (the canister trapped), vanish (no answer, no effect), lose
 // (no answer, but its effect), ok (nothing), late (the run's time is over before it) or trap
 // (after its answer); and how long the manager waits for an effect and for a
 // run, in seconds. The step "timer" can only trap: at the start of a run. An

@@ -54,6 +54,13 @@ bool like_principal(const std::string &word) {
   return false;
 }
 
+// Whether it can be a snapshot's id: it has the canister's in it. A wasm's hash
+// has 64 digits, and is public.
+bool like_snapshot(const std::string &word) {
+  return word.size() >= 20 && word.size() != 64 &&
+         word.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
 // Whether it can be a domain or a mail address: it ends in letters after a dot
 bool like_domain(const std::string &word) {
   const size_t dot = word.rfind('.');
@@ -110,7 +117,7 @@ std::string Reader::hidden(const std::string &text) const {
       word.pop_back();
     }
     const bool hide =
-        like_domain(word) ||
+        like_domain(word) || like_snapshot(word) ||
         (word != "aaaaa-aa" && like_principal(word) && !named.contains(word));
     out += (hide ? "(hidden)" : word) + after;
   }

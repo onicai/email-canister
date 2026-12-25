@@ -34,7 +34,7 @@ from .test_manager_upgrades import as_version
 
 CODE = "a code of the first admin's link"
 CLAIM = candid_blob(hashlib.sha256(CODE.encode()).digest())
-FIRST, SECOND = "3.1.1", "3.1.2"
+FIRST, SECOND, THIRD = "3.1.1", "3.1.2", "3.1.3"
 NUMBERS = count(100)
 
 
@@ -189,6 +189,8 @@ WRONG = {
     "public_snapshots": "others can read",
     "public_log": "others can read",
     "variable": "environment variables",
+    "small": "limits of its own",
+    "costly_calls": "limits of its own",
     "30_days": "below 90 days",
     "poor": "too few cycles",
 }
@@ -252,28 +254,19 @@ def test__a_step_that_fails_is_done_again(
 
 def test__a_program_that_refuses_its_settings(group: Group, creator: str) -> None:
     parts = made(group), made(group)
-    number_of = next(NUMBERS)
-    # The webmail takes no address of the IC's own gateways
-    addresses = ["mail.example.icp0.io"]
-    told = asked(
-        group,
-        number_of,
-        parts,
-        mail_domain="example.icp0.io",
-        addresses=addresses,
-    )
-    assert told == "queued"
+    group.fail("found", "ok crash", grace=5)
+    assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "failed"
     note = text(job_of(group, parts[0]), "note")
-    assert "its webmail" in note and "canister address" in note, note
+    assert "its webmail" in note and "injected" in note, note
     assert not group.paused() and parts[0] not in listed(group, parts[0])
-    # A stranger reads neither the canisters nor the domain in it
+    # A stranger reads neither the canisters nor the domain
     page = "(record { before = null; limit = 100 : nat64 })"
     theirs = "".join(
         group.call(MANAGER, method, page, "anonymous")
         for method in ("upgrades", "events")
     )
-    assert parts[0] not in theirs and "example.icp0.io" not in theirs
+    assert parts[0] not in theirs and "example.com" not in theirs
 
 
 def test__a_pause_holds_new_deployments_up(group: Group, creator: str) -> None:
@@ -308,6 +301,8 @@ def test__what_is_no_request_for_a_deployment(group: Group, creator: str) -> Non
     new = made(group)
     refused("a mail domain like", new, sleeper, mail_domain="Example.com")
     refused("a mail domain like", new, sleeper, mail_domain="example")
+    refused("a mail domain like", new, sleeper, mail_domain="a." * 100 + "com")
+    refused("be under icp0.io", new, sleeper, mail_domain="example.icp0.io")
     refused("under the mail domain", new, sleeper, addresses=["mail.example.org"])
     refused("under the mail domain", new, sleeper, addresses=["badexample.com"])
     refused("given twice", new, sleeper, addresses=["mail.example.com"] * 2)
@@ -344,6 +339,26 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
     assert f'version = "{SECOND}"' in info
     assert 'mail_domain = opt "example.com"' in info
     group.withdraw()
+
+
+def test__a_waiting_setup_takes_the_release_there_is_by_then(
+    group: Group, creator: str
+) -> None:
+    group.groups()
+    group.approve(real("backend", THIRD), THIRD, real("webmail", THIRD))
+    # Before the others get it
+    group.ask("pause", '("it is a bad one")')
+    for reached in (1, 2):
+        assert group.group_reached() == reached
+        group.confirm(THIRD, reached)
+    parts = made(group), made(group)
+    assert asked(group, next(NUMBERS), parts) == "queued"
+    assert f'version = "{THIRD}"' in job_of(group, parts[0])
+    group.withdraw()
+    group.settle("resume")
+    assert ended(group, parts[0]) == "done", job_of(group, parts[0])
+    assert f'version = "{FIRST}"' in job_of(group, parts[0])
+    assert f'version = "{FIRST}"' in by_id(group, parts[1], "info")
 
 
 def test__a_withdrawn_release_goes_to_nobody_new(group: Group, creator: str) -> None:

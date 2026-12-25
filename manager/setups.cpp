@@ -48,7 +48,13 @@ bool is_domain(std::string_view name) {
 }
 
 void require_valid(const setups::Setup &s, const std::string &self) {
-  require(is_domain(s.mail_domain), "give a mail domain like example.com");
+  // The webmail refuses a longer name for its look, and addresses under these:
+  // better before the backend is installed
+  require(is_domain(s.mail_domain) && s.mail_domain.size() <= 200,
+          "give a mail domain like example.com");
+  for (const char *gateway : {"icp0.io", "ic0.app", "icp-api.io"})
+    require(!("." + s.mail_domain).ends_with("." + std::string(gateway)),
+            "a mail domain cannot be under " + std::string(gateway));
   require(s.claim_hash.size() == 32,
           "claim_hash is the SHA-256 of the link's code, 32 bytes");
   require(s.addresses.size() <= k_max_addresses, "at most 10 addresses");

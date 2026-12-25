@@ -182,6 +182,9 @@ IC_Async stub_create_async() {
   if (wrong == "public_status") settings.status_visibility = open;
   if (wrong == "public_snapshots") settings.snapshot_visibility = open;
   if (wrong == "public_log") settings.log_visibility = open;
+  if (wrong == "small") settings.wasm_memory_limit = 64 << 20;
+  if (wrong == "costly_calls")
+    settings.minimum_incoming_canister_call_cycles = 1'000'000'000;
   if (wrong == "variable")
     settings.environment_variables =
         std::vector<IC_EnvironmentVariable>{{"name", "value"}};

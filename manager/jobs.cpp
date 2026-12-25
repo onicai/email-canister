@@ -178,6 +178,13 @@ Job add(const Job &job) {
 }
 
 void begin(Job &job) {
+  // The release it was asked with may be withdrawn since, or an older one
+  if (job.kind == k_setup)
+    if (const std::optional<rollout::Release> release = rollout::proven())
+      run("UPDATE jobs SET version = ?, sha256 = ?, webmail_sha256 = ?, "
+          "proposal = ? WHERE id = ?",
+          release->version, release->sha256, release->webmail_sha256,
+          release->proposal, job.id);
   // Another job may have changed more parts, or people the deployment
   if (job.kind != k_upgrade) fill(job);
   go(job, job.kind == k_upgrade   ? "look"
@@ -242,9 +249,9 @@ std::optional<Job> next() {
     return job;
   if (rules::paused().empty()) {
     // Somebody waits for it, and there are only so many a day
-    if (std::optional<Job> job = one("WHERE ended_ns = 0 AND step = 'queued' "
-                                     "AND kind = 'setup' ORDER BY id"))
-      return job;
+    std::optional<Job> setup = one("WHERE ended_ns = 0 AND step = 'queued' "
+                                   "AND kind = 'setup' ORDER BY id");
+    if (setup && rollout::proven()) return setup;
     const std::optional<Job> job = rollout::due();
     if (job && may_begin(*job)) return job;
   }
