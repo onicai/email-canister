@@ -10,6 +10,7 @@ import {
   ADMIN,
   answer,
   backend,
+  candidBlob,
   DOMAIN,
   folder,
   freshBackend,
@@ -30,10 +31,11 @@ const fresh = () =>
 test.beforeAll(() => {
   fresh()
   const id = icp('canister', 'status', 'webmail-wasm', '--id-only').trim()
+  const unused = candidBlob(new Uint8Array(32)) // no code has this hash
   freshBackend({
     settings: [
       '--args',
-      `(record { domain = "${DOMAIN}"; webmail = opt principal "${id}" })`,
+      `(record { domain = "${DOMAIN}"; claim_hash = blob "${unused}"; webmail = opt principal "${id}" })`,
     ],
   })
 })
