@@ -461,7 +461,8 @@ IC_Task<void> check_addresses(std::string domain, bool all, Found *found) {
   }
 }
 
-// One check of everything. Only one runs at a time.
+// One check of everything. Only one runs at a time, but for one that is void, as
+// the domain changed meanwhile.
 IC_Task<void> check() {
   const uint64_t mine = ++g_check;
   g_running_since = g_began_ns = IC_API::time();

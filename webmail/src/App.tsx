@@ -592,7 +592,10 @@ export function App() {
   const open = useCallback(async (identity: Identity) => {
     const api = createBackend(identity)
     latestBackend.current = api
-    const { me: reply, result } = await claimLink(api, await api.mail_me())
+    const before = await api.mail_me()
+    // The link is for the later sign-in, if there is one
+    if (api !== latestBackend.current) return
+    const { me: reply, result } = await claimLink(api, before)
     // Not over a sign-out or a later sign-in
     if (api !== latestBackend.current) return
     // With the mailbox, so that no order of sign-ins shows one person's draft

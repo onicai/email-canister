@@ -14,7 +14,6 @@ namespace {
 
 const size_t k_max_name = 253; // in characters
 const size_t k_max_label = 63;
-const size_t k_max_hosts = 20; // read, of one name
 
 // DNS-over-HTTPS resolvers that must answer alike: two operators, so that
 // neither alone decides what a domain's records are
@@ -148,10 +147,12 @@ Answer mx_answer(uint64_t http_status, const std::vector<uint8_t> &message) {
   Answer out;
   out.status =
       records(http_status, message, k_mx, [&](size_t begin, size_t length) {
-        if (length < 3) return false;
+        size_t end = begin + 2;
+        if (length < 3 || !skip_name(message, end) || end != begin + length)
+          return false;
         // A lone dot, "no mail here" (RFC 7505), is no host
         const std::string host = name_at(message, begin + 2);
-        if (!host.empty() && hosts.size() < k_max_hosts)
+        if (!host.empty())
           hosts.push_back(std::to_string(read16(message, begin)) + " " + host);
         return true;
       });
@@ -166,9 +167,10 @@ Answer cname_answer(uint64_t http_status, const std::vector<uint8_t> &message) {
   std::vector<std::string> targets;
   Answer out;
   out.status =
-      records(http_status, message, k_cname, [&](size_t begin, size_t) {
+      records(http_status, message, k_cname, [&](size_t begin, size_t length) {
         targets.push_back(name_at(message, begin));
-        return true;
+        size_t end = begin;
+        return skip_name(message, end) && end == begin + length;
       });
   if (out.status != 200) return out;
   if (targets.size() == 1) out.text = targets[0];

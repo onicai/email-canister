@@ -133,6 +133,30 @@ test('a link opened over the webmail works too, also when the answer is lost', a
   await context.close()
 })
 
+test('the link is for the last sign-in, also when an earlier one ends first', async ({
+  browser,
+}) => {
+  installed()
+  const { context, page } = await follow(browser, `#claim=${CODE}`)
+  const held: (() => Promise<void>)[] = []
+  await page.route('**/api/v*/canister/*/query', (route) => {
+    held.push(() => route.continue())
+  })
+  await signInAgain(page, USER_A)
+  await expect.poll(() => held.length).toBe(1)
+  await signInAgain(page, USER_B)
+  await expect.poll(() => held.length).toBe(2)
+  await held[0]()
+  // Time enough for the first one to use the link
+  await page.waitForTimeout(2_000)
+  await page.unroute('**/api/v*/canister/*/query')
+  await held[1]()
+  await expect(page.getByTestId('welcome')).toBeVisible()
+  expect(backend('admin_people')).toContain(principalOf(USER_B))
+  expect(backend('admin_people')).not.toContain(principalOf(USER_A))
+  await context.close()
+})
+
 test('the new administrator sees which DNS records are missing', async ({
   browser,
 }) => {

@@ -557,6 +557,13 @@ def test__what_the_nodes_agree_on() -> None:
     assert mx(mx_response([], dns.rcode.NXDOMAIN)) == (404, "")
     assert mx(mx_response([], dns.rcode.SERVFAIL)) == (502, "")
     assert mx(mx_response(HOSTS), 500) == (502, "")
+    # Every host counts: an old mail server can be the last of many
+    many = [f"{n} mx{n}.example" for n in range(10, 40)]
+    assert mx(mx_response([f"{host}." for host in many])) == (200, "\n".join(many))
+    # A host name that goes on past its record is no answer
+    longer = bytearray(mx_response(["10 a.example.", "10 b.example."]))
+    longer[longer.index(b"\x07example\x00\xc0")] += 2
+    assert mx(bytes(longer)) == (502, "")
     # Cut short anywhere, it is no answer, and nothing traps
     whole = mx_response(HOSTS)
     for end in range(0, len(whole), 7):
@@ -584,8 +591,9 @@ def test__what_the_nodes_agree_on_of_a_cname_record() -> None:
 def test__a_host_name_that_points_at_itself_ends() -> None:
     wire = bytearray(mx_response(["10 a.example."]))
     at = len(wire) - len(b"\x01a\x07example\x00")
-    # The name's place in the message, as its own first two bytes
-    wire[at : at + 2] = bytes([0xC0 | at >> 8, at & 0xFF])
+    # The name is only its own place in the message: with the priority, 4 bytes
+    wire[at:] = bytes([0xC0 | at >> 8, at & 0xFF])
+    wire[at - 4 : at - 2] = bytes([0, 4])
     assert transformed("names_transform", 200, bytes(wire), "mx") == (404, "")
 
 
