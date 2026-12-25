@@ -46,7 +46,7 @@ IC_Async admin_look_async() {
     ic_api.to_wire(CandidTypeOptOf(CandidTypeVecNat8{std::vector<uint8_t>{}}));
     co_return;
   }
-  const IC_CallResult<IC_CallReply> reply =
+  IC_CallResult<IC_CallReply> reply =
       co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail}, "look");
   if (!reply) IC_API::trap(reply.error().to_string());
   ic_api.to_wire(
@@ -62,7 +62,7 @@ IC_Async admin_set_look_async() {
   const std::string webmail = db::setting("webmail");
   if (webmail.empty())
     IC_API::trap("this deployment was not told the id of its webmail");
-  const IC_CallResult<IC_CallReply> reply =
+  IC_CallResult<IC_CallReply> reply =
       co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail}, "set_look")
           .with_raw_args(look);
   if (!reply) IC_API::trap(reply.error().to_string());
