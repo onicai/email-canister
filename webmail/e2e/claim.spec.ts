@@ -5,10 +5,12 @@ import { createHash } from 'node:crypto'
 import { expect, type Browser, type Page, test } from '@playwright/test'
 import { env, icp } from './local'
 import {
+  answer as confirms,
   backend,
   candidBlob,
   DOMAIN,
   freshBackend,
+  navItem,
   principalOf,
   signInAgain,
   USER_A,
@@ -203,5 +205,39 @@ test('the new administrator sees which DNS records are missing', async ({
   }).toPass({ timeout: 60_000 })
   await expect(section).toContainText('Mail: Works')
   await expect(section.getByRole('table')).toHaveCount(0)
+
+  // Another address, given by its first part alone
+  const address = `webmail.${DOMAIN}`
+  const shown = confirms(page, false, true, true)
+  const field = section.getByRole('textbox', { name: 'New web address' })
+  const add = section.getByRole('button', { name: 'Add web address' })
+  await field.fill(' Webmail ')
+  await add.click()
+  await expect.poll(() => shown.length).toBe(1)
+  expect(shown[0]).toContain(`Add ${address} to this webmail?`)
+  expect(shown[0]).toContain('Every user is told')
+  await expect(page.getByTestId(`name-${address}`)).toHaveCount(0)
+  await add.click()
+  const added = page.getByTestId(`name-${address}`)
+  await expect(added).toContainText('No answer yet', { timeout: 60_000 })
+  await expect(field).toHaveValue('')
+  // The domain itself is not an address to remove
+  await expect(domain.getByRole('button', { name: /Remove/ })).toHaveCount(0)
+
+  // Whoever signs in is told of it, until they close the notice
+  const news = page.getByRole('region', { name: 'New web addresses' })
+  await page.reload()
+  await expect(news).toContainText(`new web address: ${address}, added on`)
+  await expect(news).toContainText('do not sign in there')
+  await news.getByRole('button', { name: 'Close this notice' }).click()
+  await expect(news).toHaveCount(0)
+  await page.reload()
+  await navItem(page, 'Admin')
+  await expect(added).toBeVisible()
+  await expect(news).toHaveCount(0)
+
+  await added.getByRole('button', { name: /Remove this address/ }).click()
+  await expect(added).toHaveCount(0, { timeout: 60_000 })
+  expect(shown[2]).toContain(`Remove ${address}?`)
   await context.close()
 })

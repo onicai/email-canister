@@ -61,6 +61,7 @@ APPROVER_CALLS = {
     "confirm_check": '("1.3.0", 1 : nat64)',
     "cancel": "(1 : nat64)",
     "pause": '("x")',
+    "remove_address": '(principal "aaaaa-aa", "x")',
     "backup": "(record { offset = 0 : nat64; mark = null })",
 }
 

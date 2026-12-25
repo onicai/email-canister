@@ -18,6 +18,7 @@ import {
   type Me,
 } from './api'
 import { createSession, type Session } from './auth'
+import { AddressNotice } from './AddressNews'
 import { AdminPanel } from './AdminPanel'
 import { backgroundOf, useBackgroundChoice, useWallpaper } from './Background'
 import { BackgroundDialog } from './BackgroundDialog'
@@ -1070,20 +1071,19 @@ export function App() {
         </AppBar>
       )}
       {/* A download started from the navigation, shown while it runs */}
-      {(download.progress || download.error) && (
-        <div className="notices">
-          {download.progress && (
-            <p className="download-status" role="status">
-              {download.progress}
-            </p>
-          )}
-          {download.error && (
-            <p className="error" role="alert">
-              {download.error}
-            </p>
-          )}
-        </div>
-      )}
+      <div className="notices">
+        <AddressNotice news={me.address_news[0] ?? []} principal={principal} />
+        {download.progress && (
+          <p className="download-status" role="status">
+            {download.progress}
+          </p>
+        )}
+        {download.error && (
+          <p className="error" role="alert">
+            {download.error}
+          </p>
+        )}
+      </div>
       <div className="content">
         {isFolder(current) && box && shown && (
           <Inbox

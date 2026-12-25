@@ -81,6 +81,17 @@ type Me = record {
     // The newest full release on GitHub, which the canister asks once a day;
     // null until it has answered
     latest_release : opt text;
+    address_news : opt vec AddressNews; // never null
+};
+// An address that the webmail got in the last 30 days, 20 of them at most: for
+// members and admins, as whoever answers there could act as those who sign in.
+// added_by: the admin's name, or principal without one; null when no admin
+// added it here. removed: the webmail does not have it any more.
+type AddressNews = record {
+    address : text;
+    added_ns : nat64;
+    added_by : opt text;
+    removed : bool;
 };
 // The picture behind a person's webmail, theirs alone. kind: 0 the
 // deployment's default, 1 none, 2 their own picture, in data: a JPEG, PNG or
@@ -211,6 +222,8 @@ type Names = record {
     mx_ready : bool;
     ready : bool; // everything works
     problem : text; // why the webmail's addresses are not in names, or empty
+    // An admin can add and remove addresses under it; null: only controllers
+    mail_domain : opt text;
     checked_ns : opt nat64; // null before the first check
 };
 // canister: which one must answer on the name; null for a website that is not
@@ -367,6 +380,12 @@ service : () -> {
     // check it replies what that found, and while another runs it refuses
     // with "checking:"
     "admin_names_check" : () -> (Names);
+    // Adds or removes a web address of the webmail, under its mail domain,
+    // 10 at most. Replies why not, or "" when it is done. People can sign in
+    // at a new one once its DNS records lead to the webmail, which is looked
+    // at every hour for good: when they lead elsewhere, the sign-in ends.
+    "admin_add_address" : (text) -> (text);
+    "admin_remove_address" : (text) -> (text);
     "admin_create_mailbox" : (NewMailbox) -> ();
     // The third argument, the mailbox's uidvalidity as listed, refuses the
     // call if the address was created again since

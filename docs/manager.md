@@ -18,7 +18,7 @@ A deployment has two or three canisters, its parts:
 2. the **webmail**, as [`webmail.wasm`](webmail-canister.md). A webmail in an asset canister cannot be under the manager: [move it over](webmail-canister.md#move-from-an-asset-canister) first;
 3. the **domain canister**, if the bare domain has one of its own. It runs `webmail.wasm` too, and only sends browsers on to the website.
 
-The manager upgrades all of them to the same release, or none. It checks that the webmail and the domain canister belong to this backend, and it cannot change that, nor their look and addresses.
+The manager upgrades all of them to the same release, or none. It checks that the webmail and the domain canister belong to this backend, and it cannot change that, nor their look. An approver can take a web address off with `remove_address`.
 
 ## Approvals
 
@@ -31,7 +31,7 @@ The settings name the approvers, how many of them each kind of action needs, and
 | Approve an urgent release, with a shorter wait                  | `urgent`                 |
 | Go back to a snapshot after mail came in, which loses that mail | `restore`                |
 | Change the settings, or hand a deployment back                  | `settings`               |
-| Cancel, pause, or download a backup                             | one approver             |
+| Cancel, pause, remove a web address, or download a backup       | one approver             |
 | Confirm the check of a group                                    | one approver             |
 | Upload a wasm, propose, or try one deployment again             | one approver or operator |
 

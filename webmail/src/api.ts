@@ -25,6 +25,15 @@ export type MailboxInfo = {
   uidvalidity: bigint
 }
 
+// A web address that the webmail got lately; added_by: an admin's name or
+// principal, none when no admin added it on the Admin page
+export type AddressNews = {
+  address: string
+  added_ns: bigint
+  added_by: [] | [string]
+  removed: boolean
+}
+
 export type Me = {
   principal: Principal
   name: [] | [string]
@@ -36,6 +45,7 @@ export type Me = {
   // it; both none from a backend that does not check
   backend_version: [] | [string]
   latest_release: [] | [string]
+  address_news: [] | [AddressNews[]] // none from an older backend
 }
 
 // The picture behind a person's webmail. kind: 0 the deployment's default,
@@ -184,6 +194,9 @@ export type Names = {
   mx_ready: boolean
   ready: boolean // everything works
   problem: string
+  // The addresses under it can be added and removed on the Admin page; none:
+  // only controllers change them
+  mail_domain: [] | [string]
   checked_ns: [] | [bigint]
 }
 // How many days each box keeps mail, 0 for ever: Inbox mail then moves to
@@ -402,6 +415,9 @@ export type Backend = Named<Mailbox> & {
   // None when the deployment checks no names
   admin_names(): Promise<[] | [Names]>
   admin_names_check(): Promise<Names>
+  // Why not, or '' when it is done
+  admin_add_address(address: string): Promise<string>
+  admin_remove_address(address: string): Promise<string>
   admin_create_mailbox(mailbox: {
     local: string
     quota_bytes: [] | [bigint]

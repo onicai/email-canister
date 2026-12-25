@@ -2,6 +2,7 @@
 // caller: the inspection of a call runs on one node, and not for a call from
 // another canister.
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -9,6 +10,8 @@
 #include "api.h"
 #include "database.h"
 #include "ic_api.h"
+#include "ic_async.h"
+#include "jobs.h"
 #include "rollout.h"
 #include "rules.h"
 #include "schema.h"
@@ -78,6 +81,44 @@ CandidTypeRecord settings(rules::Settings &s) {
   r.append("creator", CandidTypeOptPrincipal{&s.creator});
   r.append("new_per_day", CandidTypeNat64{&s.new_per_day});
   return r;
+}
+
+IC_Async remove_address_async() {
+  IC_API ic_api(CanisterUpdate{"remove_address"}, false);
+  const std::string who = deciding_approver(ic_api);
+  std::string canister;
+  std::string address;
+  CandidArgs args;
+  args.append(CandidTypePrincipal{&canister});
+  args.append(CandidTypeText{&address});
+  ic_api.from_wire(args);
+  database::Query part(
+      "SELECT canister FROM parts WHERE deployment = ? AND part = ?", canister,
+      jobs::k_webmail);
+  if (!part.next()) IC_API::trap("not a deployment of the manager");
+  const std::string webmail = part.text(0);
+  // Its snapshot could bring the address back, and nobody would know
+  if (database::number("SELECT count(*) FROM jobs WHERE canister = ? AND "
+                       "ended_ns = 0 AND step NOT IN ('queued', 'watch')",
+                       canister) != 0)
+    IC_API::trap("a job changes this deployment: try again once it is done");
+
+  IC_CallResult<IC_CallReply> info =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail}, "info");
+  if (!info) IC_API::trap("info: " + info.error().to_string());
+  std::vector<std::string> domains;
+  CandidTypeRecord r;
+  r.append("domains", CandidTypeVecText{&domains});
+  info->decode(r);
+  if (std::erase(domains, address) == 0)
+    IC_API::trap("the webmail does not have this address");
+  IC_CallResult<IC_CallReply> set =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail},
+                                     "set_domains")
+          .with_arg(CandidTypeVecText{domains});
+  if (!set) IC_API::trap("set_domains: " + set.error().to_string());
+  database::log(who, "removed the address " + address + " of " + canister);
+  ic_api.to_wire();
 }
 
 void start(IC_API &ic_api) {
@@ -279,6 +320,8 @@ void pause_upgrades() {
   rules::pause(who, why);
   ic_api.to_wire();
 }
+
+void remove_address() { remove_address_async(); }
 
 void wake() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);

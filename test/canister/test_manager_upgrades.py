@@ -223,6 +223,10 @@ def test__a_wasm_that_somebody_else_installed_stays(group: Group) -> None:
     version = group.next_version()
     group.approve(backend(version), version)
     while_it_sends(group, version)
+    # Its snapshot could bring an address back that is removed now
+    address = f'(principal "{group.ids[NEAR]}", "mail.example.com")'
+    refused = group.call(MANAGER, "remove_address", address)
+    assert "a job changes this deployment" in refused
     theirs = module(f"theirs before {version}", {})
     group.install(NEAR, theirs)
     assert group.ended() == "failed"

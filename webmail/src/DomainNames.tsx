@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { errorText, type Backend, type Names, type NameState } from './api'
-import { Spinner } from './Busy'
+import { ChangeForm, Spinner } from './Busy'
 import { CopyButton, IconButton } from './Buttons'
 import { deployment } from './settings'
 
@@ -137,6 +137,7 @@ export function DomainNames({
   const [found, setFound] = useState<Names | null>(null)
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState('')
+  const [added, setAdded] = useState('')
   const shown = useRef(false)
 
   const check = useCallback(async () => {
@@ -175,6 +176,43 @@ export function DomainNames({
 
   if (!found) return null
   const [checked] = found.checked_ns
+  const [under] = found.mail_domain
+
+  // Then checks: what the new address still needs, or that the old one is gone
+  const change = async (
+    method: 'admin_add_address' | 'admin_remove_address',
+    address: string
+  ) => {
+    setError('')
+    try {
+      const refused = await backend[method](address)
+      if (refused) setError(refused)
+      else check()
+      return !refused
+    } catch (e) {
+      setError(errorText(e))
+      return false
+    }
+  }
+  const add = async () => {
+    const name = added.trim().toLowerCase()
+    const address = name.endsWith(`.${under}`) ? name : `${name}.${under}`
+    if (
+      window.confirm(
+        `Add ${address} to this webmail? Every user is told. People can sign in there once its DNS records are right. Whoever controls those records could later lead the address to a page of their own, which could read the mail of those who sign in there.`
+      ) &&
+      (await change('admin_add_address', address))
+    )
+      setAdded('')
+  }
+  const remove = async (address: string) => {
+    if (
+      window.confirm(
+        `Remove ${address}? The webmail no longer answers there, and nobody can sign in there. Remove its DNS records afterwards.`
+      )
+    )
+      await change('admin_remove_address', address)
+  }
   return (
     <section aria-label="Domain" data-testid="domain-names">
       <h3>Domain</h3>
@@ -200,9 +238,20 @@ export function DomainNames({
         <>
           {found.names.map((each) => (
             <div key={each.name} data-testid={`name-${each.name}`}>
-              <p className="status">
-                {each.name}: {stateOf(each.state)}
-              </p>
+              <div className="row">
+                <p className="status">
+                  {each.name}: {stateOf(each.state)}
+                </p>
+                {under && each.name.endsWith(`.${under}`) && (
+                  <IconButton
+                    variant="bare"
+                    label="Remove this address"
+                    name={each.name}
+                    icon="trash"
+                    onClick={() => remove(each.name)}
+                  />
+                )}
+              </div>
               {each.problem && <p className="hint">{each.problem}</p>}
               {each.state === 'website' && (
                 <p className="hint">
@@ -218,6 +267,25 @@ export function DomainNames({
               )}
             </div>
           ))}
+          {under && (
+            <ChangeForm className="row wrap" onSubmit={add}>
+              <input
+                aria-label="New web address"
+                placeholder={`Another web address, as mail.${under}`}
+                value={added}
+                onChange={(e) => setAdded(e.target.value)}
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+              />
+              <IconButton
+                variant="primary"
+                type="submit"
+                label="Add web address"
+                icon="plus"
+              />
+            </ChangeForm>
+          )}
           <MailRecords found={found} domain={domain} />
         </>
       )}

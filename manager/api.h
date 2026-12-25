@@ -18,6 +18,7 @@ void confirm_check() WASM_SYMBOL_EXPORTED("canister_update confirm_check");
 void try_again() WASM_SYMBOL_EXPORTED("canister_update try_again");
 void cancel() WASM_SYMBOL_EXPORTED("canister_update cancel");
 void pause_upgrades() WASM_SYMBOL_EXPORTED("canister_update pause");
+void remove_address() WASM_SYMBOL_EXPORTED("canister_update remove_address");
 void wake() WASM_SYMBOL_EXPORTED("canister_update wake");
 void backup() WASM_SYMBOL_EXPORTED("canister_query backup");
 

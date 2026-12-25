@@ -51,6 +51,8 @@ struct Look {
 struct Settings {
   std::string backend, network;
   std::vector<std::string> domains;
+  // Those of the domains where people can sign in
+  std::vector<std::string> sign_in;
   std::optional<std::string> mail_domain;
   // One of the two
   std::optional<Look> look;
@@ -65,20 +67,26 @@ struct Settings {
 std::string content_type(const std::string &file);
 
 // Keep an argument as it came over the wire: the first installation's, and
-// the ones of set_domains and set_look, which take the place of its parts.
+// the ones of set_domains, set_sign_in and set_look, which take the place of its parts.
 // Nothing is checked before read().
 void keep_first(const VecBytes &argument);
 void keep_domains(const VecBytes &argument);
+void keep_sign_in(const VecBytes &argument);
 void keep_look(const VecBytes &argument);
 
 // An upgrade's argument: its replace_domains take the place of all domains
-// before, as with set_domains. Without that field, as in the settings of the
-// first installation, everything stays.
+// before, as with set_domains, and its replace_sign_in those of set_sign_in.
+// Without these fields, as in the settings of the first installation,
+// everything stays.
 void keep_upgrade(const VecBytes &argument);
 
 // The settings in force. Fails when one is missing or wrong, so that the
 // installation, change or upgrade that asks for it fails.
 Settings read(const std::string &self);
+
+// Forgets that people could sign in at a domain that is no longer on the
+// list, so that it begins anew when it comes back
+void forget_removed(const Settings &s);
 
 // The domains that only controllers add and remove: those not under the mail
 // domain

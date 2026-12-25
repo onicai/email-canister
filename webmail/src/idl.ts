@@ -22,6 +22,16 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     mailboxes: IDL.Vec(MailboxInfo),
     backend_version: IDL.Opt(IDL.Text),
     latest_release: IDL.Opt(IDL.Text),
+    address_news: IDL.Opt(
+      IDL.Vec(
+        IDL.Record({
+          address: IDL.Text,
+          added_ns: IDL.Nat64,
+          added_by: IDL.Opt(IDL.Text),
+          removed: IDL.Bool,
+        })
+      )
+    ),
   })
   const Background = IDL.Record({
     kind: IDL.Nat64,
@@ -206,6 +216,7 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     mx_ready: IDL.Bool,
     ready: IDL.Bool,
     problem: IDL.Text,
+    mail_domain: IDL.Opt(IDL.Text),
     checked_ns: IDL.Opt(IDL.Nat64),
   })
   const TimeZone = IDL.Record({ tzid: IDL.Text, block: IDL.Text })
@@ -341,6 +352,8 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     admin_settings: IDL.Func([], [Settings], ['query']),
     admin_names: IDL.Func([], [IDL.Opt(Names)], ['query']),
     admin_names_check: IDL.Func([], [Names], []),
+    admin_add_address: IDL.Func([IDL.Text], [IDL.Text], []),
+    admin_remove_address: IDL.Func([IDL.Text], [IDL.Text], []),
     admin_create_mailbox: IDL.Func([NewMailbox], [], []),
     admin_add_member: IDL.Func(
       [IDL.Text, IDL.Principal, IDL.Opt(IDL.Nat64)],

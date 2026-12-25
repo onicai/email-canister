@@ -25,6 +25,7 @@ void start(IC_API &ic_api) {
   g_assets = pages::make(g_settings, self);
   g_assets->certify(ic_api);
   g_settings.look.reset();
+  settings::forget_removed(g_settings);
 }
 
 bool is_controller(IC_API &ic_api) {
@@ -73,6 +74,14 @@ void set_domains() {
   ic_api.to_wire();
 }
 
+void set_sign_in() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_controller_or_backend(ic_api);
+  settings::keep_sign_in(ic_api.get_B_in());
+  start(ic_api);
+  ic_api.to_wire();
+}
+
 void set_look() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller_or_backend(ic_api);
@@ -88,6 +97,7 @@ void info() {
   r.append("backend", CandidTypePrincipal{g_settings.backend});
   r.append("network", CandidTypeText{g_settings.network});
   r.append("domains", CandidTypeVecText{g_settings.domains});
+  r.append("sign_in", CandidTypeVecText{g_settings.sign_in});
   r.append("mail_domain", CandidTypeOptText{g_settings.mail_domain});
   r.append("website", CandidTypeOptText{g_settings.website});
   ic_api.to_wire(r);

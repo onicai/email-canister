@@ -219,6 +219,7 @@ const names: Names = {
   mx_ready: false,
   ready: false,
   problem: '',
+  mail_domain: ['example.com'],
   checked_ns: [1n],
 }
 
@@ -284,6 +285,21 @@ const answers: Partial<Backend> = {
   // A deployment whose names are not all set up yet, with ?names
   admin_names: async () => (query.has('names') ? [names] : []),
   admin_names_check: async () => names,
+  admin_add_address: async (address) => {
+    if (names.names.some(({ name }) => name === address))
+      return 'the webmail has this address already'
+    names.names.push({
+      name: address,
+      canister: [me],
+      state: 'registering',
+      problem: '',
+    })
+    return ''
+  },
+  admin_remove_address: async (address) => {
+    names.names = names.names.filter(({ name }) => name !== address)
+    return ''
+  },
   admin_storage_totals: async () => ({
     mailboxes: BigInt(entries.length),
     messages: entries.reduce((sum, e) => sum + e.message_count, 0n),
@@ -320,6 +336,18 @@ const answers: Partial<Backend> = {
     // The notice of a newer release, which only a page address with ?newer
     // shows, and ?newer=user as someone who is no admin sees it
     latest_release: asked === null ? [] : ['99.0.0'],
+    address_news: [
+      query.has('names')
+        ? [
+            {
+              address: 'mail.example.com',
+              added_ns: BigInt(Date.now()) * 1_000_000n,
+              added_by: ['Alex'],
+              removed: false,
+            },
+          ]
+        : [],
+    ],
   }),
   // A message opens as plain text: its preview as the body
   mail_get: async (local, uid) => {

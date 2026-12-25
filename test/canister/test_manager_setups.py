@@ -164,6 +164,16 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     names = called(group, parts[0], "admin_names_check")
     assert '"example.com"' in names and parts[2] in names
     assert all(address in names for address in addresses) and parts[1] in names
+    # An approver takes an address off, and the other one stays
+    [kept, gone] = addresses
+    where = f'(principal "{parts[0]}", "{gone}")'
+    group.ask("remove_address", where)
+    webmail = called(group, parts[1], "info")
+    assert f'"{kept}"' in webmail and f'"{gone}"' not in webmail
+    assert f"removed the address {gone} of {parts[0]}" in group.events()
+    assert "does not have this address" in group.call(MANAGER, "remove_address", where)
+    where = f'(principal "{parts[1]}", "{kept}")'
+    assert "not a deployment" in group.call(MANAGER, "remove_address", where)
     # The number is taken, and so are the canisters
     other = asked(group, 1, parts, mail_domain="example.org")
     assert "this number was for another deployment" in other

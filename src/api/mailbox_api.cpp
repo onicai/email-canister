@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "address_store.h"
 #include "allowlist.h"
 #include "api.h"
 #include "dev_hooks.h"
@@ -103,6 +104,32 @@ CandidType mailbox_value(const store::Entry &e, const std::string &domain) {
 
 // Open to everyone: this is how a new user learns the principal to hand over,
 // and a member which mailboxes they have
+namespace {
+
+CandidType address_news_value(bool told) {
+  const auto value = [](const store::AddressNews &n) -> CandidType {
+    CandidTypeRecord r;
+    r.append("address", CandidTypeText{n.address});
+    r.append("added_ns", CandidTypeNat64{static_cast<uint64_t>(n.added_ns)});
+    std::optional<std::string> by;
+    if (!n.added_by.empty())
+      by = store::name_of(n.added_by).value_or(n.added_by);
+    r.append("added_by", CandidTypeOptText{by});
+    r.append("removed", CandidTypeBool{n.removed_ns.has_value()});
+    return r;
+  };
+  std::vector<CandidType> all;
+  if (told) {
+    for (const store::AddressNews &n :
+         store::address_news(static_cast<int64_t>(IC_API::time())))
+      all.push_back(value(n));
+  }
+  const CandidType list = CandidTypeVecOf(value(store::AddressNews{}), all);
+  return CandidTypeOptOf(list, list);
+}
+
+} // namespace
+
 void mail_me() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   const std::string caller = ic_api.get_caller().get_text();
@@ -121,6 +148,9 @@ void mail_me() {
   r.append("backend_version",
            CandidTypeOptText{std::optional<std::string>(k_version)});
   r.append("latest_release", CandidTypeOptText{release::latest()});
+  // For those who sign in here, not for every stranger
+  r.append("address_news",
+           address_news_value(!mailboxes.empty() || is_admin(ic_api)));
   ic_api.to_wire(r);
 }
 

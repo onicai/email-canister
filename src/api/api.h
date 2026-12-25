@@ -46,6 +46,10 @@ void admin_settings() WASM_SYMBOL_EXPORTED("canister_query admin_settings");
 void admin_names() WASM_SYMBOL_EXPORTED("canister_query admin_names");
 void admin_names_check()
     WASM_SYMBOL_EXPORTED("canister_update admin_names_check");
+void admin_add_address()
+    WASM_SYMBOL_EXPORTED("canister_update admin_add_address");
+void admin_remove_address()
+    WASM_SYMBOL_EXPORTED("canister_update admin_remove_address");
 void admin_create_mailbox()
     WASM_SYMBOL_EXPORTED("canister_update admin_create_mailbox");
 void admin_add_member()
@@ -152,6 +156,7 @@ void dev_names_answer()
 void dev_names_asked() WASM_SYMBOL_EXPORTED("canister_update dev_names_asked");
 void dev_names_real() WASM_SYMBOL_EXPORTED("canister_update dev_names_real");
 void dev_names_tick() WASM_SYMBOL_EXPORTED("canister_update dev_names_tick");
+void dev_names_watch() WASM_SYMBOL_EXPORTED("canister_update dev_names_watch");
 void dev_names_pause() WASM_SYMBOL_EXPORTED("canister_query dev_names_pause");
 void dev_pause() WASM_SYMBOL_EXPORTED("canister_update dev_pause");
 void dev_set_backlog_cap()

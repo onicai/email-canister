@@ -417,6 +417,16 @@ CREATE TABLE openchat_ids(
     R"sql(
 CREATE TABLE admins(principal TEXT PRIMARY KEY) WITHOUT ROWID;
 )sql",
+    // Version 10: the webmail's addresses that came and went (address_store.h)
+    R"sql(
+CREATE TABLE addresses(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  address TEXT NOT NULL,
+  added_ns INTEGER NOT NULL, -- 0: it was there from the start
+  added_by TEXT NOT NULL, -- a principal, or empty: not by an admin here
+  removed_ns INTEGER NOT NULL DEFAULT 0
+);
+)sql",
 };
 
 // The control.db version that added each box's window

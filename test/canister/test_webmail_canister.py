@@ -171,6 +171,8 @@ def test__the_same_wasm_is_each_deployments_webmail(
             *("--mail-domain", "example.com"),
         )
         install(identity, argument)
+        # The one under the mail domain gives no sign-in by itself
+        assert ask("set_sign_in", '(vec { "mail.example.com" })', identity) == "()"
         browser = Browser(identity)
         origin = f"https://{canister_id(WEBMAIL, identity)}.icp0.io"
         out = tmp_path / f"out{number}"
@@ -355,6 +357,51 @@ def test__an_upgrade_keeps_what_was_set(fresh: None, identity: str) -> None:
         assert browser.get(path)[0] == 404, path
 
 
+ORIGINS = "/.well-known/ii-alternative-origins"
+
+
+def test__people_sign_in_only_where_the_backend_says(
+    network: str, identity: str, argument: Path
+) -> None:
+    def signs_in_at() -> List[str]:
+        status, _, body = browser.get(ORIGINS)
+        if status == 404:
+            return []
+        listed: List[str] = json.loads(body)["alternativeOrigins"]
+        told = ask("info").split("sign_in")[1].split("mail_domain")[0]
+        assert re.findall(r'"([^"]+)"', told) == [each[8:] for each in listed]
+        return [each.removeprefix("https://") for each in listed]
+
+    def put(method: str, *domains: str) -> None:
+        names = "; ".join(f'"{domain}"' for domain in domains)
+        assert ask(method, f"(vec {{ {names} }})", identity) == "()"
+
+    mail, other, theirs = "mail.example.com", "b.example.com", "mail.example.org"
+    argument.write_text(
+        settings(
+            mail_domain='opt "example.com"', domains=f'vec {{ "{mail}"; "{theirs}" }}'
+        )
+    )
+    install(identity, argument)
+    browser = Browser(identity)
+    # It answers there, so that the name can be registered
+    assert browser.page("/.well-known/ic-domains") == f"{mail}\n{theirs}\n"
+    assert signs_in_at() == [theirs]
+    # One that is not on the list is left out, also when it comes later
+    put("set_sign_in", mail, other)
+    assert signs_in_at() == [mail, theirs]
+    put("set_domains", mail, theirs, other)
+    assert signs_in_at() == [mail, theirs]
+    # One that comes back begins anew
+    put("set_domains", theirs)
+    put("set_domains", mail, theirs)
+    assert signs_in_at() == [theirs]
+    put("set_sign_in", mail)
+    put("set_sign_in")
+    assert signs_in_at() == [theirs]
+    assert CONTROLLERS_ONLY in ask("set_sign_in", f'(vec {{ "{mail}" }})', USER_A)
+
+
 def test__an_upgrade_of_a_stopped_canister_can_replace_the_domains(
     fresh: None, identity: str
 ) -> None:
@@ -385,6 +432,10 @@ def test__an_upgrade_of_a_stopped_canister_can_replace_the_domains(
     assert json.loads(browser.page("/settings.json"))["brand"]["name"] == "Kept"
     upgrade(*with_list())
     assert browser.get("/.well-known/ic-domains")[0] == 404
+    # And the domains where people can sign in
+    assert ask("set_domains", '(vec { "mail.example.com" })', identity) == "()"
+    upgrade("--args", "(record { replace_sign_in = opt vec {} })")
+    assert browser.page("/.well-known/ic-domains") == "mail.example.com\n"
 
 
 ROLE = 'vec {{ record {{ name = "surface"; light = "{0}"; dark = "#000" }} }}'

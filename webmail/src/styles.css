@@ -255,6 +255,18 @@ nav.navigation {
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
 }
+.address-news {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.address-news p {
+  margin: 0;
+}
 .brand {
   margin-right: auto;
   padding: 4px 0;

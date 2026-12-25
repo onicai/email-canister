@@ -59,6 +59,8 @@ ADMIN_CALLS = {
     "admin_settings": "()",
     "admin_names": "()",
     "admin_names_check": "()",
+    "admin_add_address": '("x")',
+    "admin_remove_address": '("x")',
     "admin_create_mailbox": (
         '(record { local = "x"; quota_bytes = null; first_member = null })'
     ),

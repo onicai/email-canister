@@ -36,8 +36,9 @@ type Shows = variant { webmail : Look; website : text };
 type Settings = record {
     backend : principal; // the mail backend. Only a reinstall changes it.
     network : text; // ic, or local for a local network
-    // The custom domains it answers on, up to 10. Internet Identity gives a page
-    // on any of them its users' identities.
+    // The custom domains it answers on, up to 10. People can sign in there, but
+    // under the mail domain only once set_sign_in named the domain. Internet
+    // Identity then gives a page on it the users' identities.
     domains : vec text;
     // With the deployment's mail domain, example.com, the backend may change the
     // look, and add and remove domains under it, such as mail.example.com.
@@ -51,6 +52,7 @@ type Info = record {
     backend : principal;
     network : text;
     domains : vec text;
+    sign_in : vec text; // those of them where people can sign in
     mail_domain : opt text;
     website : opt text; // of a bare domain
 };
@@ -71,15 +73,20 @@ type HttpResponse = record {
 };
 
 // An upgrade keeps the settings. With the argument
-//   (record { replace_domains : opt vec text })
-// that list, unless it is null, takes the place of the domains before it
-// answers anything: whoever loads an old snapshot into the stopped canister
-// brings back no domain that was removed since. An argument without the field,
-// as that of the first installation, changes nothing.
+//   (record { replace_domains : opt vec text; replace_sign_in : opt vec text })
+// each list, unless it is null, takes the place of that of set_domains or
+// set_sign_in before it answers anything: whoever loads an old snapshot into the stopped canister
+// brings back no domain that was removed since. An argument without these
+// fields, as that of the first installation, changes nothing.
 service : (Settings) -> {
     // For controllers, and for the backend when there is a mail_domain. Each
     // takes the place of all it had.
     "set_domains" : (vec text) -> ();
+    // The domains under the mail domain where people can sign in. The backend
+    // names one once its DNS records lead here, and no longer when they lead
+    // elsewhere: whatever answers there could act as everyone who signs in.
+    // One that is not in the list of set_domains is left out.
+    "set_sign_in" : (vec text) -> ();
     "set_look" : (Look) -> ();
 
     // For everyone
