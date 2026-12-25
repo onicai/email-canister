@@ -315,7 +315,8 @@ def test__a_restore_without_one_of_the_snapshots_touches_nothing(
     assert hashes(group) == wanted
 
 
-def test__a_restore_also_undoes_the_second_half(group: Group) -> None:
+@pytest.mark.parametrize("approved", ["during", "after"])
+def test__a_restore_also_undoes_the_second_half(group: Group, approved: str) -> None:
     put_old(group, FAR)
     old = hashes(group)
     version = f"2.0.{group.releases + 1}"
@@ -326,12 +327,22 @@ def test__a_restore_also_undoes_the_second_half(group: Group) -> None:
     # Mail came in, so the backend stays, and the webmail was not touched
     assert hashes(group) == {**old, FAR: wanted[FAR]}
     group.settle("resume")
+    restore = f"restore = {first} : nat64"
+    if approved == "during":
+        # Before the second try took the webmail's snapshot
+        group.fail("send", "refuse")
+        group.try_again(FAR)
+        wait_until(lambda: "send: " in group.note(), "the first try to send")
+        group.settle(restore)
+        group.went("restored")
+        assert hashes(group) == old
+        return
     group.try_again(FAR)
     group.went("done")
     assert hashes(group) == wanted
     alone = f"(variant {{ restore = {group.newest()} : nat64 }})"
     assert "no snapshot of the backend" in group.call(MANAGER, "propose", alone)
-    group.settle(f"restore = {first} : nat64")
+    group.settle(restore)
     group.went("restored")
     assert hashes(group) == old
 
@@ -471,6 +482,31 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     hand_back(group)
     assert group.ids[MANAGER] not in group.runs(WEB)
     group.change(keep=3600)
+    group.add(FAR)
+
+
+def test__a_webmail_lost_with_the_new_version_keeps_the_backend_new(
+    group: Group,
+) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    group.fail(f"start {group.ids[WEB]}", "vanish", grace=60)
+    wanted = release(group)
+
+    def starts() -> bool:
+        job = group.job()
+        return text(job, "step") == "start" and text(job, "part") == "webmail"
+
+    wait_until(starts, "the webmail's start", 240)
+    controllers = ("canister", "settings", "update", WEB)
+    group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
+    group.fail("", "", grace=5)
+    group.went("failed")
+    assert hashes(group) == {**wanted, DOMAIN: old[DOMAIN]}
+    job = f"job {group.newest()}, upgrade of {group.ids[FAR]}"
+    assert f"{job}: finish" in group.events() and group.ended_at(FAR)
+    group.withdraw()
+    group.settle("resume")
     group.add(FAR)
 
 

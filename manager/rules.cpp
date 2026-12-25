@@ -213,6 +213,8 @@ void add_deployment(const rules::Deployment &added) {
           "ended_ns = 0 WHERE ended_ns != 0",
           added.backend, now()) == 0)
     return; // it has it already
+  // Its last look would be at the parts from before
+  jobs::end_watch(added.backend, "the deployment was added again");
   // One that is no part any more is kept until it has its own reserve again
   run("UPDATE parts SET deployment = '' WHERE deployment = ? AND "
       "canister NOT IN (?, ?, ?)",
@@ -452,8 +454,9 @@ int64_t propose_restore(const std::string &who, const std::string &self,
   const std::string canister = jobs::restorable(upgrade);
   const int64_t id =
       add(who, self, "restore",
-          "restore the snapshot of job " + std::to_string(upgrade) + " on " +
-              canister + ", which loses the mail that came in since",
+          "restore the snapshots from before job " + std::to_string(upgrade) +
+              " on " + canister +
+              " and its other parts, which loses the mail that came in since",
           canister);
   run("UPDATE proposals SET upgrade = ? WHERE id = ?", upgrade, id);
   return id;
@@ -468,7 +471,8 @@ int64_t propose_hand_back(const std::string &who, const std::string &self,
   // The IC's most is 10. Without one, nobody could ever repair it.
   const std::set<std::string> sorted(controllers.begin(), controllers.end());
   require(!sorted.empty() && sorted.size() <= 10, "name 1 to 10 controllers");
-  std::string text = "hand the deployment " + canister + " back to";
+  std::string text =
+      "hand the deployment " + canister + ", with all its parts, back to";
   for (const std::string &controller : sorted) {
     require(!reserved(controller, self),
             controller + " cannot be its controller");

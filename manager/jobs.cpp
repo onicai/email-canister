@@ -102,6 +102,38 @@ const char *among_text(jobs::Among among) {
   return "";
 }
 
+// Works out what the job does to each canister, and turns to the first one
+void fill(jobs::Job &job) {
+  using namespace jobs;
+  run("DELETE FROM job_parts WHERE job = ?", job.id);
+  if (job.kind == k_restore)
+    // To before this upgrade. A part that it did not change, or that went back
+    // by itself, goes back to before the next upgrade that did change it: else
+    // the backend and the webmail would be of two releases. Only what is part
+    // of the deployment still. A snapshot whose deletion was under way when
+    // people decided is gone by now: the job then says so.
+    run("INSERT INTO job_parts(job, part, target, old_sha256, snapshot) "
+        "SELECT ?1, p.part, p.target, p.old_sha256, p.snapshot "
+        "FROM job_parts p JOIN parts s ON s.canister = p.target AND "
+        "s.part = p.part AND s.deployment = ?3 "
+        "WHERE p.job = (SELECT min(q.job) FROM job_parts q JOIN jobs u "
+        "ON u.id = q.job WHERE q.target = p.target AND q.part = p.part AND "
+        "q.job >= ?2 AND u.canister = ?3 AND u.kind = 'upgrade' AND "
+        "q.undone = 0 AND (q.snapshot != '' OR q.deleted != 0))",
+        job.id, job.of, job.canister);
+  else
+    run("INSERT INTO job_parts(job, part, target) SELECT ?, part, canister "
+        "FROM parts WHERE deployment = ?",
+        job.id, job.canister);
+  if (job.kind == k_hand_back)
+    run("UPDATE jobs SET part = (SELECT max(part) FROM job_parts WHERE "
+        "job = ?1) WHERE id = ?1",
+        job.id);
+  const std::optional<Job> filled = one("WHERE id = ?", job.id);
+  if (!filled) IC_API::trap("the job has no part");
+  job = *filled;
+}
+
 // Whether an upgrade may begin now. In the last group, many deployments follow
 // each other: there it does not wait for the last look at the ones before.
 bool may_begin(const jobs::Job &job) {
@@ -133,32 +165,18 @@ Job add(const Job &job) {
       job.kind, job.canister, job.version, job.sha256, job.webmail_sha256,
       job.proposal, job.of, now());
   const int64_t id = db::last_insert_id(database::connection());
-  if (job.kind == k_restore)
-    // To before this upgrade. A part that it did not change, or that went back
-    // by itself, goes back to before the next upgrade that did change it: else
-    // the backend and the webmail would be of two releases. Only what is part
-    // of the deployment still. A snapshot whose deletion was under way when
-    // people decided is gone by now: the job then says so.
-    run("INSERT INTO job_parts(job, part, target, old_sha256, snapshot) "
-        "SELECT ?1, p.part, p.target, p.old_sha256, p.snapshot "
-        "FROM job_parts p JOIN parts s ON s.canister = p.target AND "
-        "s.part = p.part AND s.deployment = ?3 "
-        "WHERE p.job = (SELECT min(q.job) FROM job_parts q JOIN jobs u "
-        "ON u.id = q.job WHERE q.target = p.target AND q.part = p.part AND "
-        "q.job >= ?2 AND u.canister = ?3 AND u.kind = 'upgrade' AND "
-        "q.undone = 0 AND (q.snapshot != '' OR q.deleted != 0))",
-        id, job.of, job.canister);
-  else
-    run("INSERT INTO job_parts(job, part, target) SELECT ?, part, canister "
-        "FROM parts WHERE deployment = ?",
-        id, job.canister);
-  if (job.kind == k_hand_back)
-    run("UPDATE jobs SET part = (SELECT max(part) FROM job_parts WHERE "
-        "job = ?1) WHERE id = ?1",
-        id);
-  const std::optional<Job> added = one("WHERE id = ?", id);
-  if (!added) IC_API::trap("the job has no part");
-  return *added;
+  Job added = job;
+  added.id = id;
+  fill(added);
+  return added;
+}
+
+void begin(Job &job) {
+  // Another job may have changed more parts, or people the deployment
+  if (job.kind != k_upgrade) fill(job);
+  go(job, job.kind == k_upgrade   ? "look"
+          : job.kind == k_restore ? "look_back"
+                                  : "hand_back");
 }
 
 std::string restorable(int64_t upgrade) {
@@ -303,11 +321,11 @@ void end(Job &job, const std::string &how) {
     rules::halt(name_of(job) + " " + how + ": " + job.note);
 }
 
-void end_watch(const std::string &canister) {
+void end_watch(const std::string &canister, const std::string &why) {
   std::optional<Job> job =
       one("WHERE canister = ? AND step = 'watch' ORDER BY id", canister);
   if (!job) return;
-  job->note = "people went back to a snapshot";
+  job->note = why;
   end(*job, "cancelled");
 }
 

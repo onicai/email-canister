@@ -65,6 +65,8 @@ const int64_t k_margin_ns = 120 * k_second_ns;
 // What it leaves for stopping the canister before that
 const int64_t k_stopping_ns = 120 * k_second_ns;
 const int64_t k_way_back_ns = k_margin_ns + k_stopping_ns;
+// And for each part that goes back before the backend
+const int64_t k_part_back_ns = 60 * k_second_ns;
 
 const int64_t k_max_tries = 5;
 // Of a step back to the snapshot, 10 seconds apart: after a big install, the IC
@@ -855,6 +857,16 @@ int64_t patience(const Job &job, int64_t seconds) {
   return soon(job.aside != 0 ? 600 : seconds);
 }
 
+// When another part than the backend cannot go back, the backend stays new. It
+// passed its check, so mail comes in, and only the last look ends the job.
+// Replies false when it refuses none any more.
+bool opened(Job &job) {
+  if (job.held_until_ns <= now()) return false;
+  rules::halt(job.on + " cannot go back: " + job.note);
+  jobs::turn_to(job, jobs::k_backend, "finish");
+  return true;
+}
+
 // A part runs again after a failure or for a restore, with this wasm: the one
 // before it goes back too, or the job ends
 void settled(Job &job, const std::string &present) {
@@ -869,13 +881,7 @@ void settled(Job &job, const std::string &present) {
     jobs::turn_to(job, before, "undo_stop");
     return;
   }
-  // The backend passed its check and stays new, so mail comes in: only the last
-  // look ends the job then
-  if (upgrade && before >= 0 && job.held_until_ns > now()) {
-    rules::halt(job.on + " cannot go back: " + job.note);
-    jobs::turn_to(job, jobs::k_backend, "finish");
-    return;
-  }
+  if (upgrade && before >= 0 && opened(job)) return;
   // A release that people withdrew halfway is no failure
   const bool withdrawn =
       upgrade && !approved(job) &&
@@ -938,7 +944,8 @@ IC_Task<bool> check_webmail(Job job, uint64_t run) {
   // backend can still go back with it. It is asked at least once.
   int64_t until = job.asked_ns + hold_ns();
   if (job.held_until_ns != 0)
-    until = std::min(until, job.held_until_ns - k_way_back_ns);
+    until = std::min(until, job.held_until_ns - k_way_back_ns -
+                                job.part * k_part_back_ns);
   if (job.tries >= k_max_tries || (!first && now() >= until)) {
     job.note = plain(subject(job) + " gives no answer: " + job.note);
     jobs::go(job, "undo_stop");
@@ -1162,7 +1169,7 @@ IC_Task<bool> look_back(Job job, uint64_t run) {
     co_return true;
   }
   // An upgrade can be undone before its last look
-  jobs::end_watch(job.canister);
+  jobs::end_watch(job.canister, "people went back to a snapshot");
   jobs::go(job, "undo_stop"); // from the last part on
   co_return true;
 }
@@ -1263,14 +1270,10 @@ IC_Task<bool> step(uint64_t run) {
     rollout::begins(job.canister);
   }
   if (job.next_ns > now()) co_return false;
+  if (job.step == "queued") jobs::begin(job);
 #ifdef MANAGER_TEST_HOOKS
   g_in_hand = job.on;
 #endif
-  if (job.step == "queued") {
-    jobs::go(job, job.kind == jobs::k_upgrade   ? "look"
-                  : job.kind == jobs::k_restore ? "look_back"
-                                                : "hand_back");
-  }
 
   auto status = co_await made(
       "status", IC_Management::canister_status(CandidTypePrincipal{job.on}));
@@ -1305,13 +1308,18 @@ IC_Task<bool> step(uint64_t run) {
       if (dismissed)
         rollout::leave(job.canister,
                        "the manager is no controller of " + subject(job));
-      // While it was being changed, the parts before it still go back
+      // The parts before it do as this one did: they stay when it has the new
+      // version, and else go back. After an install without an answer that is
+      // not known, and going back is the safer guess.
       const int64_t before =
           jobs::part_before(job, job.part, jobs::Among::Kept);
+      const bool changed = job.step == "start" || job.step == "check" ||
+                           job.step == "undo_stop" || job.step == "undo_load";
       job.unseen = 0;
-      if (job.kind == jobs::k_upgrade && !untouched && before >= 0)
-        jobs::turn_to(job, before, "undo_stop");
-      else jobs::end(job, "failed");
+      if (job.kind != jobs::k_upgrade || untouched || before < 0)
+        jobs::end(job, "failed");
+      else if (!changed) jobs::turn_to(job, before, "undo_stop");
+      else if (!opened(job)) jobs::end(job, "failed");
       co_return true;
     }
     // It may be down, so the manager goes on trying

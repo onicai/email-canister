@@ -67,6 +67,8 @@ struct Job {
 // hand-back begins with the last part, so that the backend, whose id names the
 // deployment, is the last one.
 Job add(const Job &job);
+// Takes the job from the queue to its first step
+void begin(Job &job);
 // A proposal that took effect
 void add_restore(int64_t proposal, int64_t upgrade);
 void add_hand_back(int64_t proposal, const std::string &canister);
@@ -98,7 +100,7 @@ void again(Job &job, int64_t seconds);
 // queue.
 void end(Job &job, const std::string &how);
 // Before the last look at its upgrade: people decided to go back
-void end_watch(const std::string &canister);
+void end_watch(const std::string &canister, const std::string &why);
 // Takes the restore or hand-back that this proposal queued out of the queue.
 // False when it began already.
 bool call_off(int64_t proposal);
