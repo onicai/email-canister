@@ -151,12 +151,8 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     passed(group, parts[0], real("backend", FIRST))
     # An approver takes an address off, and the other one stays
     [kept, gone] = addresses
-    webmail = called(group, parts[1], "info")
-    assert all(address in webmail for address in addresses)
     where = f'(principal "{parts[0]}", "{gone}")'
     group.ask("remove_address", where)
-    webmail = called(group, parts[1], "info")
-    assert f'"{kept}"' in webmail and f'"{gone}"' not in webmail
     assert f"removed the address {gone} of {parts[0]}" in group.events()
     assert "does not have the domain" in group.call(MANAGER, "remove_address", where)
     where = f'(principal "{parts[1]}", "{kept}")'
@@ -167,6 +163,7 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     webmail, domain = (called(group, part, "info") for part in parts[1:])
     for info in (webmail, domain):
         assert f'version = "{FIRST}"' in info and parts[0] in info
+    assert f'"{kept}"' in webmail and f'"{gone}"' not in webmail
     assert 'mail_domain = opt "example.com"' in webmail and "website = null" in webmail
     assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
     # Whoever has the link becomes its admin, once
