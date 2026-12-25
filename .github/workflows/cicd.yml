@@ -183,8 +183,19 @@ jobs:
           ref: ${{ needs.changes.outputs.ref }}
           persist-credentials: ${{ env.CHECKOUT_CREDENTIALS }}
       - uses: ./.github/actions/toolchain
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: webmail/package-lock.json
       - name: build the test wasms
         run: make build-test-all build-manager build-manager-test build-relay-stub
+      - name: build the webmail wasm
+        run: |
+          (cd webmail && npm ci)
+          make build-webmail
+          echo "webmail.wasm: $(stat -c %s build/webmail.wasm) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          pytest test/test_wasm_exports.py -k webmail
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: email-canister-test-wasms
@@ -192,6 +203,7 @@ jobs:
             build/email-canister-test.wasm
             build/manager.wasm
             build/manager-test.wasm
+            build/webmail.wasm
             test/relay_stub/build/relay_stub.wasm
           if-no-files-found: error
           retention-days: 3
@@ -226,9 +238,10 @@ jobs:
         run: make build-all build-manager build-relay-stub
       - name: native tests
         run: make test-native
-      # The production build is only here: each module exports exactly its entry points
+      # The production build is only here: each module exports exactly its entry
+      # points. The webmail's is built and checked in `build`, which has Node.js
       - name: the wasm exports
-        run: make test-wasm-exports
+        run: pytest test/test_wasm_exports.py -k "not webmail"
       # Into the run summary, to compare a toolchain or build change with the
       # run before it, with the count of its SIMD instructions
       - name: the wasm's size
@@ -441,12 +454,13 @@ jobs:
           persist-credentials: ${{ env.CHECKOUT_CREDENTIALS }}
       - name: build the toolchain image
         run: make docker-build-base
-      - name: build the wasm and the webmail
+      - name: build the wasm, the webmail and its wasm
         run: make docker-build
       - name: hashes
         run: |
           echo "wasm    $(cat out/email-canister.wasm.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "webmail $(cat out/webmail/dist.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "webmail wasm $(cat out/webmail.wasm.sha256)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: the release zip, as the release workflow packs it
         env:
           NEUTRAL_DENYLIST_TEXT: ${{ secrets.NEUTRAL_DENYLIST_TEXT }}

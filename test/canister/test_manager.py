@@ -15,8 +15,9 @@ import hashlib
 import re
 import sqlite3
 import time
+from functools import partial
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import pytest
 
@@ -24,7 +25,9 @@ from .support import (
     ICP_YAML_PATH,
     ROOT,
     blob_of,
+    call,
     candid_blob,
+    canister_id,
     fake_principal,
     icp,
     icp_any,
@@ -54,15 +57,7 @@ APPROVER_CALLS = {
 }
 
 
-def ask(method: str, argument: str = "()", identity: Optional[str] = None) -> str:
-    return call_canister_api(
-        icp_yaml_path=ICP_YAML_PATH,
-        canister_name=MANAGER,
-        canister_method=method,
-        canister_argument=argument,
-        network="local",
-        identity=identity,
-    )
+ask = partial(call, canister=MANAGER)
 
 
 def level(approvals: int, seconds: int) -> str:
@@ -114,10 +109,6 @@ def fresh(identity: str, four: Dict[str, str]) -> None:
     """A new manager for every test"""
     install(identity, settings(list(four.values())))
     assert 'version = "0.1.0"' in ask("status")
-
-
-def canister_id(identity: str) -> str:
-    return icp("canister", "status", MANAGER, "--id-only", identity=identity).strip()
 
 
 def new_id(output: str) -> int:
@@ -205,7 +196,7 @@ def test__only_approvers_may_use_it(identity: str) -> None:
     assert APPROVERS_ONLY in ask("__icpp_timer", "()", NOBODY)
     # Another canister's call is not inspected: each method checks it itself
     icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
-    this = canister_id(identity)
+    this = canister_id(MANAGER, identity)
 
     def forwarded(method: str) -> str:
         return call_canister_api(
@@ -262,7 +253,11 @@ def test__an_approval_names_the_proposals_hash(identity: str) -> None:
     first, second = release(), release("1.4.0", data=WASM + b"\0")
     told = text(proposal(second), "hash")
     # An approver can work it out from what they read
-    lines = [canister_id(identity), str(second), text(proposal(second), "text")]
+    lines = [
+        canister_id(MANAGER, identity),
+        str(second),
+        text(proposal(second), "text"),
+    ]
     assert told == hashlib.sha256("\n".join(lines).encode()).hexdigest()
     assert "another hash" in ask("approve", f'({first} : nat64, "{told}")', USER_B)
     assert "approvals = vec {}" in proposal(first)
@@ -371,7 +366,7 @@ def test__adding_a_deployment_takes_two(identity: str) -> None:
     assert canister in ask("deployments")
     again = f'(variant {{ add_deployment = principal "{canister}" }})'
     assert "has this deployment already" in ask("propose", again, USER_A)
-    this = canister_id(identity)
+    this = canister_id(MANAGER, identity)
     itself = f'(variant {{ add_deployment = principal "{this}" }})'
     assert "no deployment's backend" in ask("propose", itself, USER_A)
 

@@ -91,6 +91,8 @@ node vendor/email-canister/webmail/brand.mjs \
 icp deploy webmail --environment ic
 ```
 
+When yours is [the webmail as one wasm](webmail-canister.md#change-it), upgrade it as that page says instead.
+
 **Never change `--origin`**: every user would get a new principal and lose their mailbox. These print the two ids:
 
 ```bash

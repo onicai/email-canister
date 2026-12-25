@@ -15,6 +15,13 @@ canisters:
       steps:
         - type: pre-built
           path: build/manager.wasm
+  # The webmail as one wasm, whose settings are its installation's argument
+  # (docs/webmail-canister.md)
+  - name: webmail-wasm
+    build:
+      steps:
+        - type: pre-built
+          path: build/webmail.wasm
   - name: webmail
     recipe:
       type: "@dfinity/asset-canister@v2.3.0"

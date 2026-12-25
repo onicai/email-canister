@@ -42,15 +42,24 @@ def icp(*args: str, identity: str) -> str:
     return done.stdout
 
 
-def call(method: str, argument: str = "()", identity: Optional[str] = None) -> str:
+def call(
+    method: str,
+    argument: str = "()",
+    identity: Optional[str] = None,
+    canister: Optional[str] = None,
+) -> str:
     return call_canister_api(
         icp_yaml_path=ICP_YAML_PATH,
-        canister_name=CANISTER_NAME,
+        canister_name=canister or CANISTER_NAME,
         canister_method=method,
         canister_argument=argument,
         network="local",
         identity=identity,
     )
+
+
+def canister_id(canister: str, identity: str) -> str:
+    return icp("canister", "status", canister, "--id-only", identity=identity).strip()
 
 
 def number(output: str, field: str) -> int:

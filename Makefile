@@ -1,15 +1,15 @@
 # Builds and tests. The toolchain is icpp-pro (see requirements.txt); its
 # commands appear only here and in the build files.
 #
-# First time:     make build-all build-manager build-manager-test build-relay-stub
-# Day to day:     make build build-test build-manager build-manager-test
+# First time:     make build-all build-manager build-manager-test build-webmail build-relay-stub
+# Day to day:     make build build-test build-manager build-manager-test build-webmail
 # After changing vendor/, shims/ or src/store/sqlite_vfs.c: make build-all
 
 SHELL := /bin/bash
 TEST_IDENTITY ?= email-canister-test
 LIBRARIES := sqlite3 libetpan charsets
 
-.PHONY: build-all build-test-all build build-test build-manager build-manager-test build-relay-stub library-stamps \
+.PHONY: build-all build-test-all build build-test build-manager build-manager-test build-webmail build-relay-stub library-stamps \
 	test test-python test-native test-domain test-canister test-e2e test-bridge check-neutral webmail
 
 # The libraries are built again only when the toolchain or their inputs
@@ -35,19 +35,31 @@ build-all: build-test-all
 build:
 	icpp build-wasm --to-compile mine-no-lib
 
-# The manager (manager/), with the libraries built above. A build links every
-# object file in build/, so the backend's go first, and the manager's after,
+# Another canister beside the backend, by its config. A build links every
+# object file in build/, so the backend's go first, and this canister's after,
 # also when its build failed or was interrupted.
+build_beside = rm -f build/*.o; trap 'rm -f build/*.o' EXIT INT TERM; \
+	icpp build-wasm --to-compile mine-no-lib --config $(1)
+
+# The manager (manager/), with the libraries built above
 build-manager:
-	rm -f build/*.o
-	trap 'rm -f build/*.o' EXIT INT TERM; \
-	icpp build-wasm --to-compile mine-no-lib --config icpp-manager.toml
+	$(call build_beside,icpp-manager.toml)
 
 # Adds the hook that makes a step fail; never deploy it
 build-manager-test:
-	rm -f build/*.o
-	trap 'rm -f build/*.o' EXIT INT TERM; \
-	icpp build-wasm --to-compile mine-no-lib --config icpp-manager-test.toml
+	$(call build_beside,icpp-manager-test.toml)
+
+# The webmail as one wasm (webmail-canister/), with the normal webmail build
+# inside, or the one in WEBMAIL_DIST. It needs npm ci in webmail/ first. Not
+# from webmail/dist, which can hold the browser tests' build with its known keys.
+build-webmail:
+	mkdir -p build
+ifndef WEBMAIL_DIST
+	cd webmail && node node_modules/vite/bin/vite.js build --outDir ../build/webmail-dist --emptyOutDir
+endif
+	python vendor/certified-assets/tools/embed_assets.py $(or $(WEBMAIL_DIST),build/webmail-dist) build/webmail_files.cpp \
+	  --name webmail_files --exclude .ic-assets.json5
+	$(call build_beside,icpp-webmail.toml --generate-bindings no)
 
 # The test build adds hooks that inject failures; never deploy it
 build-test:
@@ -76,7 +88,7 @@ test: test-python test-native test-wasm-exports test-domain test-canister test-e
 
 # Needs no replica
 test-python:
-	pytest test/test_announce_release.py test/test_build_config.py test/test_charsets.py test/test_check_method_lists.py test/test_check_neutral.py test/test_passed_tree.py test/test_pr_changes.py test/test_pre_push.py test/test_itip_fixtures.py test/test_itip_live.py
+	pytest test/test_announce_release.py test/test_build_config.py test/test_webmail_canister.py test/test_charsets.py test/test_check_method_lists.py test/test_check_neutral.py test/test_passed_tree.py test/test_pr_changes.py test/test_pre_push.py test/test_itip_fixtures.py test/test_itip_live.py
 
 # Needs no replica: the test build on icpp's Mock IC, as a native executable
 # (native/), in seconds. The libraries are built natively once, and again
@@ -88,7 +100,7 @@ test-native:
 	$(call with_libraries,build-library-native,$(NATIVE_LIBRARY_INPUTS),icpp build-native --config icpp-test.toml,$(NATIVE_COMPILER))
 	./build-native/mockic.exe
 
-# Needs no replica, only the builds: make build-all build-manager build-relay-stub
+# Needs no replica, only the builds: make build-all build-manager build-webmail build-relay-stub
 test-wasm-exports:
 	pytest test/test_wasm_exports.py
 
@@ -126,7 +138,7 @@ ifndef CLANG_FORMAT
 CLANG_FORMAT := $(shell python -c "from icpp import config_default as c; print(c.WASI_SDK_COMPILER_ROOT / 'bin/clang-format')")
 endif
 CPP_FILES := $(filter-out shims/charset_tables.% shims/mailmime_helpers.c, \
-	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h manager/*.cpp manager/*.h \
+	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h manager/*.cpp manager/*.h webmail-canister/*.cpp webmail-canister/*.h \
 	  test/relay_stub/*.cpp shims/*.c shims/*.h))
 PYTHON_DIRS := test tools
 # test/ is not a package, so pylint gets its files
@@ -182,7 +194,7 @@ print-%:
 # ---------------------------------------------------------------------------
 # Reproducible builds, as a release makes them. Results go to out/.
 #   make docker-build-base      once: the pinned toolchain image (slow)
-#   make docker-build           the wasm and the webmail, with their hashes
+#   make docker-build           the wasm, the webmail and its wasm, with their hashes
 #   make release-zip            out/email-canister_v<version>.zip
 COMPOSE := docker compose -f docker/docker-compose.yml
 # Recorded in the provenance; -dirty when tracked files differ from the commit
@@ -196,7 +208,9 @@ VERIFY_NETWORK ?= ic
 docker-build-base:
 	$(COMPOSE) build base
 
+# The webmail's wasm last, in the image of the first one: it takes in the webmail
 docker-build: docker-build-wasm docker-build-webmail
+	$(COMPOSE) run --rm wasm bash scripts/build_webmail_wasm_docker.sh
 
 docker-build-wasm:
 	@# Docker's bind mount tags out/ with an extended attribute; on a drive
