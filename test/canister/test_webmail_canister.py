@@ -462,7 +462,11 @@ def test__the_look_it_tells_is_the_look_it_takes(
         assert ask("set_look", told, identity) == "()"
         assert [browser.get(path)[2] for path in paths] == [b[2] for b in before]
         assert ask("look") == told
-    argument.write_text(settings(shows=website("https://www.example.com")))
+    argument.write_text(
+        settings(
+            domains='vec { "example.com" }', shows=website("https://www.example.com")
+        )
+    )
     install(identity, argument)
     assert "a bare domain has no look" in ask("look")
 

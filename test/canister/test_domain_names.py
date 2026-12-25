@@ -406,26 +406,28 @@ def test__only_admins_see_and_start_them(deployment: Deployment) -> None:
 
 def test__an_admin_changes_the_look(deployment: Deployment) -> None:
     # pylint: disable=unused-argument
-    def look(user: Optional[str] = None) -> str:
+    def look(user: Optional[str] = None) -> bytes:
         told = call("admin_look", "()", user)
         found = re.search(r'blob "([^"]*)"', told)
         assert found, told
-        return found[1]
+        return bytes.fromhex(found[1].replace("\\", ""))
+
+    def change(to: bytes, user: str) -> str:
+        return call("admin_set_look", f'(blob "{candid_blob(to)}")', user)
 
     assert "admins only" in call("admin_look", "()", USER_B)
     before = look()
-    assert "Example" in before
-    changed = before.replace("Example", "Changed")
+    changed = before.replace(b"Example", b"Changed")
+    assert changed != before
     admin = f'(principal "{principal_of(USER_A)}")'
     assert call("admin_add_admin", admin) == "()"
-    refused = call("admin_set_look", f'(blob "{changed}")', USER_B)
-    assert "admins only" in refused and look() == before
+    assert "admins only" in change(changed, USER_B)
     # What the webmail says of a wrong one reaches the admin
-    wrong = changed.replace("#ffffff", "#fffff;")
+    wrong = changed.replace(b"#ffffff", b"#fffff;")
     assert wrong != changed
-    assert "webmail: role " in call("admin_set_look", f'(blob "{wrong}")', USER_A)
+    assert "webmail: role " in change(wrong, USER_A)
     assert look() == before
-    assert call("admin_set_look", f'(blob "{changed}")', USER_A) == "()"
+    assert change(changed, USER_A) == "()"
     assert look(USER_A) == changed
     assert MAIL in call("info", canister=WEBMAIL)
 

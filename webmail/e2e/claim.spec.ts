@@ -130,6 +130,8 @@ test('a link opened over the webmail works too, also when the answer is lost', a
   await expect(page.getByTestId('welcome')).toBeVisible()
   expect(lost).toBeGreaterThan(0)
   expect(page.url()).not.toContain(CODE)
+  // A call of the Admin page can still be under way, which ends with the page
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
   await context.close()
 })
 
