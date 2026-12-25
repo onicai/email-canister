@@ -306,7 +306,7 @@ def test__a_setup_that_never_gets_anywhere_ends(group: Group, creator: str) -> N
     assert "send: " in text(job_of(group, parts[0]), "note")
     assert not group.paused()
     # The time of a pause does not count
-    group.fail(f"send {others[0]}", "refuse refuse", grace=5)
+    group.fail(f"send {others[0]}", " ".join(["refuse"] * 4), grace=5)
     assert asked(group, next(NUMBERS), others) == "queued"
     wait_until(lambda: "send: " in job_of(group, others[0]), "the first refusal")
     group.ask("pause", '("for more than a day")')

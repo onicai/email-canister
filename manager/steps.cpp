@@ -94,7 +94,8 @@ const __uint128_t k_trillion = 1'000'000'000'000;
 const __uint128_t k_low_reserve = 30 * 86'400;
 // What a new canister has at least
 const __uint128_t k_first_reserve = 90 * 86'400;
-const __uint128_t k_least_memory = 3'221'225'472; // the IC's default, 3 GiB
+const __uint128_t k_first_cycles = k_trillion / 2; // a setup uses some of them
+const __uint128_t k_least_memory = 3'221'225'472;  // the IC's default, 3 GiB
 // A new deployment that has nothing yet waits up to an hour between two tries,
 // and gives up after so many hours of trouble
 const int64_t k_hours_of_trouble = 24;
@@ -1350,10 +1351,7 @@ std::string not_new(const Job &job, const setups::Setup &setup,
       (status.settings.wasm_memory_limit != 0 &&
        status.settings.wasm_memory_limit < k_least_memory))
     return "it has limits of its own";
-  // It used some since the first look
-  const bool first = job.step == "vet" && job.trouble_ns == 0;
-  if (status.cycles < (first ? k_trillion : k_trillion / 2))
-    return "it has too few cycles";
+  if (status.cycles < k_first_cycles) return "it has too few cycles";
   return "";
 }
 
