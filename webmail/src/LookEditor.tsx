@@ -65,6 +65,8 @@ function LookForm({ backend, look }: { backend: Backend; look: Look }) {
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const file = useRef<HTMLInputElement>(null)
+  // What the fields are compared with: the look as last read or saved here
+  const known = useRef(look)
   const dark = useDark()
 
   const present = deployment().brand.logo
@@ -88,6 +90,7 @@ function LookForm({ backend, look }: { backend: Backend; look: Look }) {
 
   const save = async () => {
     setError('')
+    setSaved(false)
     try {
       // On what is there now, and only what changed here: a controller may
       // have given it other parts since this page opened
@@ -96,13 +99,14 @@ function LookForm({ backend, look }: { backend: Backend; look: Look }) {
       const other = (value: string, before: string) =>
         value.trim() === before ? undefined : value.trim()
       const next = changed(decodeLook(now), {
-        name: other(name, look.name),
-        label: other(label, look.label),
-        tagline: other(tagline, look.tagline),
-        colour: other(colour, mainColourOf(look)),
+        name: other(name, known.current.name),
+        label: other(label, known.current.label),
+        tagline: other(tagline, known.current.tagline),
+        colour: other(colour, mainColourOf(known.current)),
         logo,
       })
       await backend.admin_set_look(encodeLook(next))
+      known.current = next
     } catch (e) {
       setError(errorText(e))
       return

@@ -5,7 +5,18 @@
 import { expect, test } from '@playwright/test'
 import { changed, contrast, mainColourOf, type Look } from '../src/look'
 import { env, icp } from './local'
-import { ADMIN, DOMAIN, freshBackend, PIXEL, signedIn } from './support'
+import {
+  ADMIN,
+  answer,
+  backend,
+  DOMAIN,
+  folder,
+  freshBackend,
+  PIXEL,
+  principalOf,
+  signedIn,
+  USER_A,
+} from './support'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -82,6 +93,43 @@ test('an admin changes the names, the main colour and the logo', async ({
   await expect
     .poll(async () => (await brand()).logo, { timeout: 30_000 })
     .toBeNull()
+  await context.close()
+})
+
+test('a change can be taken back without loading the page again', async ({
+  browser,
+  request,
+}) => {
+  backend('admin_add_admin', `(principal "${principalOf(USER_A)}")`)
+  const { context, page } = await signedIn(browser, USER_A)
+  // A message being written, for which the page asks before it loads again
+  await page.getByRole('button', { name: 'Compose' }).click()
+  await page
+    .getByRole('dialog', { name: 'New message' })
+    .getByLabel('Subject')
+    .fill('Unsent')
+  await folder(page, 'Admin')
+  const look = page.getByRole('region', { name: 'Look' })
+  const name = look.getByLabel('Name', { exact: true })
+  await expect(name).not.toHaveValue('', { timeout: 30_000 })
+  const before = await name.inputValue()
+  const asked = answer(page, false, false)
+  for (const value of ['Another', before]) {
+    await name.fill(value)
+    // Not the button, which the message's window can cover
+    await name.press('Enter')
+    await expect
+      .poll(
+        async () => {
+          const served = await request.get(`${env.wasm_url}/settings.json`)
+          return (await served.json()).brand.label
+        },
+        { timeout: 30_000 }
+      )
+      .toBe(value)
+    await expect(look.getByRole('status')).toContainText('Saved')
+  }
+  expect(asked).toHaveLength(2)
   await context.close()
 })
 
