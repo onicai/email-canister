@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "candid_type_record.h"
+#include "ic_api.h"
 #include "vec_bytes.h"
 
 namespace settings {
