@@ -23,7 +23,7 @@ namespace {
 
 void require_valid(const setups::Setup &s, const std::string &self) {
   const std::string wrong =
-      texts::wrong_with(s.mail_domain, s.addresses, s.website, s.claim_hash);
+      texts::wrong_with(s.mail_domain, s.address, s.website, s.claim_hash);
   require(wrong.empty(), wrong);
   require(s.domain.empty() || !s.website.empty(),
           "a domain canister needs its website");
@@ -70,11 +70,10 @@ std::string request(const Setup &setup, const std::string &self, bool can_pay) {
               static_cast<int64_t>(rules::present().new_per_day),
           "the limit of new deployments a day is reached");
   run("INSERT INTO setups(creator, number, backend, webmail, domain, "
-      "website, mail_domain, addresses, claim_hash, created_ns) "
+      "website, mail_domain, address, claim_hash, created_ns) "
       "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       setup.creator, setup.number, setup.backend, setup.webmail, setup.domain,
-      setup.website, setup.mail_domain, texts::joined(setup.addresses),
-      setup.claim_hash, now());
+      setup.website, setup.mail_domain, setup.address, setup.claim_hash, now());
   jobs::Job job;
   job.kind = jobs::k_setup;
   job.canister = setup.backend;
@@ -92,7 +91,7 @@ std::string request(const Setup &setup, const std::string &self, bool can_pay) {
 
 Setup of(int64_t id) {
   Query row("SELECT creator, number, backend, webmail, domain, website, "
-            "mail_domain, addresses, claim_hash FROM setups WHERE id = ?",
+            "mail_domain, address, claim_hash FROM setups WHERE id = ?",
             id);
   require(row.next(), "the setup has no request");
   Setup setup;
@@ -103,7 +102,7 @@ Setup of(int64_t id) {
   setup.domain = row.text(4);
   setup.website = row.text(5);
   setup.mail_domain = row.text(6);
-  setup.addresses = texts::parts(row.text(7));
+  setup.address = row.text(7);
   setup.claim_hash = row.blob(8);
   return setup;
 }
@@ -142,7 +141,8 @@ std::vector<uint8_t> argument(const Setup &setup, int64_t part) {
       r.append("shows",
                CandidTypeVariant{"website", CandidTypeText{setup.website}});
     } else {
-      r.append("domains", CandidTypeVecText{setup.addresses});
+      r.append("domains",
+               CandidTypeVecText{std::vector<std::string>{setup.address}});
       r.append("mail_domain", CandidTypeOptText{std::optional<std::string>{
                                   setup.mail_domain}});
       // Plain, until the deployment's admin gives it a look

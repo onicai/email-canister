@@ -146,7 +146,7 @@ IC_Task<void> ask(Order order) {
   wanted.append("domain", CandidTypeOptPrincipal{domain});
   wanted.append("website", CandidTypeOptText{website});
   wanted.append("mail_domain", CandidTypeText{order.mail_domain});
-  wanted.append("addresses", CandidTypeVecText{order.addresses});
+  wanted.append("address", CandidTypeText{order.address});
   wanted.append("claim_hash", CandidTypeVecNat8{order.claim_hash});
   IC_CallResult<IC_CallReply> result = co_await made(set_up_call(wanted));
   if (!orders::waits(order)) co_return;

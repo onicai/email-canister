@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -51,6 +50,8 @@ struct Look {
 struct Settings {
   std::string backend, network;
   std::vector<std::string> domains;
+  // Those of the domains where people can sign in
+  std::vector<std::string> sign_in;
   std::optional<std::string> mail_domain;
   // One of the two
   std::optional<Look> look;
@@ -64,12 +65,13 @@ struct Settings {
 // that a look cannot have
 std::string content_type(const std::string &file);
 
-// Keep an argument as it came over the wire: the first installation's, and
-// the ones of set_domains and set_look, which take the place of its parts.
-// Nothing is checked before read().
+// Keep the first installation's argument, as it came over the wire, and what
+// takes the place of its parts: the look of set_look, the domains, and those of
+// them where people can sign in. Nothing is checked before read().
 void keep_first(const VecBytes &argument);
-void keep_domains(const VecBytes &argument);
 void keep_look(const VecBytes &argument);
+void keep_domains(const std::vector<std::string> &domains);
+void keep_sign_in(const std::vector<std::string> &domains);
 
 // An upgrade's argument: its replace_domains take the place of all domains
 // before, as with set_domains. Without that field, as in the settings of the
@@ -80,8 +82,8 @@ void keep_upgrade(const VecBytes &argument);
 // installation, change or upgrade that asks for it fails.
 Settings read(const std::string &self);
 
-// The domains that only controllers add and remove: those not under the mail
-// domain
-std::set<std::string> controllers_domains(const Settings &s);
+// Whether the backend says if people can sign in at this domain: one under the
+// mail domain. At the others they always can.
+bool is_backends(const Settings &s, const std::string &host);
 
 } // namespace settings

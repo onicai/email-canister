@@ -22,7 +22,7 @@ CREATE TABLE orders( -- see orders.h
   person TEXT NOT NULL,
   mail_domain TEXT NOT NULL,
   website TEXT NOT NULL, -- of the domain canister, or empty without one
-  addresses TEXT NOT NULL, -- of the webmail, each followed by a space
+  address TEXT NOT NULL, -- of the webmail
   claim_hash BLOB NOT NULL UNIQUE,
   backend TEXT NOT NULL DEFAULT '', -- the canisters, once they are made
   webmail TEXT NOT NULL DEFAULT '',

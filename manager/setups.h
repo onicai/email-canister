@@ -25,8 +25,8 @@ struct Setup {
   std::string domain;  // the canister of the bare domain, or empty
   std::string website; // where that one sends browsers
   std::string mail_domain;
-  std::vector<std::string> addresses; // of the webmail, under the mail domain
-  std::vector<uint8_t> claim_hash;    // of the first admin's one-time link
+  std::string address;             // of the webmail, under the mail domain
+  std::vector<uint8_t> claim_hash; // of the first admin's one-time link
 
   bool operator==(const Setup &) const = default;
 };

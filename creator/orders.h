@@ -39,7 +39,7 @@ struct Order {
   std::string person;
   std::string mail_domain;
   std::string website; // with it, a canister for the bare domain
-  std::vector<std::string> addresses;
+  std::string address; // of the webmail
   std::vector<uint8_t> claim_hash;
   std::string backend;
   std::string webmail;

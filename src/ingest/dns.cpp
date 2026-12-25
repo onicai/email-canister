@@ -162,6 +162,20 @@ Answer mx_answer(uint64_t http_status, const std::vector<uint8_t> &message) {
   return out;
 }
 
+Answer cname_answer(uint64_t http_status, const std::vector<uint8_t> &message) {
+  std::vector<std::string> targets;
+  Answer out;
+  out.status =
+      records(http_status, message, k_cname, [&](size_t begin, size_t) {
+        targets.push_back(name_at(message, begin));
+        return true;
+      });
+  if (out.status != 200) return out;
+  if (targets.size() == 1) out.text = targets[0];
+  if (out.text.empty()) out.status = 404;
+  return out;
+}
+
 IC_Task<Answer> fetch(std::string url, std::vector<IC_HeaderField> headers,
                       std::string transform, std::string context) {
   IC_HttpOutcallRequest request;

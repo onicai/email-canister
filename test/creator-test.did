@@ -11,7 +11,7 @@ type Settings = record {
 
 type NewOrder = record {
   mail_domain : text; // example.com
-  addresses : vec text; // of the webmail, up to 10: mail.example.com
+  address : text; // of the webmail: mail.example.com
   // https://www.example.com: with it, a third canister answers on the bare
   // domain, and sends browsers there
   website : opt text;
@@ -24,7 +24,7 @@ type Order = record {
   id : nat64;
   person : principal;
   mail_domain : text;
-  addresses : vec text;
+  address : text;
   website : opt text;
   claim_hash : blob;
   backend : opt principal; // each once it is made

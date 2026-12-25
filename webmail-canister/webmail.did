@@ -36,11 +36,12 @@ type Shows = variant { webmail : Look; website : text };
 type Settings = record {
     backend : principal; // the mail backend. Only a reinstall changes it.
     network : text; // ic, or local for a local network
-    // The custom domains it answers on, up to 10. Internet Identity gives a page
-    // on any of them its users' identities.
+    // The custom domains it answers on, up to 10. People can sign in there, but
+    // under the mail domain only once set_sign_in named the domain. Internet
+    // Identity then gives a page on it the users' identities.
     domains : vec text;
     // With the deployment's mail domain, example.com, the backend may change the
-    // look, and add and remove domains under it, such as mail.example.com.
+    // look, and says whether people can sign in at a domain under it.
     // Without it, only controllers do. Only a reinstall changes it.
     mail_domain : opt text;
     shows : Shows;
@@ -51,6 +52,7 @@ type Info = record {
     backend : principal;
     network : text;
     domains : vec text;
+    sign_in : vec text; // those of them where people can sign in
     mail_domain : opt text;
     website : opt text; // of a bare domain
 };
@@ -77,10 +79,18 @@ type HttpResponse = record {
 // brings back no domain that was removed since. An argument without the field,
 // as that of the first installation, changes nothing.
 service : (Settings) -> {
-    // For controllers, and for the backend when there is a mail_domain. Each
-    // takes the place of all it had.
+    // For controllers: takes the place of all domains
     "set_domains" : (vec text) -> ();
-    "set_look" : (Look) -> ();
+
+    // For controllers, and for the backend when there is a mail_domain.
+    // Whether people can sign in at a domain under the mail domain. The backend
+    // allows it once the DNS records lead here, and no longer when they lead
+    // elsewhere: whatever answers there could act as everyone who signs in.
+    // Changes nothing for a domain that the webmail does not have. The backend
+    // looks every hour, also at what a controller said: to end the sign-in at a
+    // domain for good, remove it.
+    "set_sign_in" : (text, bool) -> ();
+    "set_look" : (Look) -> (); // takes the place of all of it
 
     // For everyone
     "info" : () -> (Info) query;
