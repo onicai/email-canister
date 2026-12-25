@@ -3,6 +3,7 @@
 #include <limits>
 
 #include "db.h"
+#include "lines.h"
 #include "mail_store.h"
 
 namespace {
@@ -13,27 +14,6 @@ const int64_t k_prune_sends = 2;
 #define OUTBOX_COLUMNS                                                         \
   "id, state, attempts, created_ns, recipients_to, recipients_cc, "            \
   "recipients_bcc, subject, attachments, bytes, last_error, sent_by, done_ns, kept"
-
-std::string join_lines(const std::vector<std::string> &items) {
-  std::string out;
-  for (const std::string &item : items) {
-    if (!out.empty()) out.push_back('\n');
-    out += item;
-  }
-  return out;
-}
-
-std::vector<std::string> split_lines(const std::string &text) {
-  std::vector<std::string> out;
-  size_t start = 0;
-  while (start < text.size()) {
-    size_t end = text.find('\n', start);
-    if (end == std::string::npos) end = text.size();
-    out.push_back(text.substr(start, end - start));
-    start = end + 1;
-  }
-  return out;
-}
 
 store::OutboxSummary read_summary(db::Stmt &row) {
   store::OutboxSummary s;

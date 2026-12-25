@@ -13,7 +13,7 @@ import hashlib
 import re
 import time
 from itertools import count
-from typing import Any, List, Optional, Sequence
+from typing import Any, Optional, Sequence
 
 import pytest
 
@@ -103,7 +103,7 @@ def asked(  # pylint: disable=too-many-arguments
     parts: Sequence[str],
     website: Optional[str] = None,
     mail_domain: str = "example.com",
-    addresses: Optional[List[str]] = None,
+    address: str = "",
     claim: str = CLAIM,
 ) -> str:
     """Asks for a deployment in a backend, a webmail and perhaps a domain
@@ -111,7 +111,7 @@ def asked(  # pylint: disable=too-many-arguments
     backend_id, webmail_id, domain_id = (*parts, "")[:3]
     if domain_id and website is None:
         website = WEBSITE
-    named = "; ".join(f'"{each}"' for each in addresses or [])
+    address = address or f"mail.{mail_domain}"
     last = f'opt principal "{domain_id}"' if domain_id else "null"
     where = f'opt "{website}"' if website is not None else "null"
     return said(
@@ -121,7 +121,7 @@ def asked(  # pylint: disable=too-many-arguments
             f"(record {{ number = {wanted} : nat64; "
             f'backend = principal "{backend_id}"; webmail = principal "{webmail_id}"; '
             f'domain = {last}; website = {where}; mail_domain = "{mail_domain}"; '
-            f'addresses = vec {{ {named} }}; claim_hash = blob "{claim}" }})',
+            f'address = "{address}"; claim_hash = blob "{claim}" }})',
         )
     )
 
@@ -130,10 +130,10 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     group: Group, creator: str
 ) -> None:
     parts = [made(group) for _ in range(3)]
-    addresses = ["mail.example.com", "webmail.example.com"]
+    address = "mail.example.com"
 
     def ask() -> str:
-        return asked(group, 1, parts, addresses=addresses)
+        return asked(group, 1, parts)
 
     # Not before people have seen the release work, and said so twice
     assert "no release has passed" in ask()
@@ -155,11 +155,15 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     webmail, domain = (called(group, part, "info") for part in parts[1:])
     for info in (webmail, domain):
         assert f'version = "{FIRST}"' in info and parts[0] in info
-    assert all(address in webmail for address in addresses)
+    assert f'"{address}"' in webmail
     assert 'mail_domain = opt "example.com"' in webmail and "website = null" in webmail
     assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
     # Whoever has the link becomes its admin, once
     assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
+    # It knows its other canisters, and so checks its own names
+    names = called(group, parts[0], "admin_names_check")
+    assert '"example.com"' in names and parts[2] in names
+    assert f'"{address}"' in names and parts[1] in names
     # The number is taken, and so are the canisters
     other = asked(group, 1, parts, mail_domain="example.org")
     assert "this number was for another deployment" in other
@@ -329,11 +333,9 @@ def test__what_is_no_request_for_a_deployment(group: Group, creator: str) -> Non
     refused("a mail domain like", new, sleeper, mail_domain="example")
     refused("a mail domain like", new, sleeper, mail_domain="a." * 100 + "com")
     refused("be under icp0.io", new, sleeper, mail_domain="example.icp0.io")
-    refused("under the mail domain", new, sleeper, addresses=["mail.example.org"])
-    refused("under the mail domain", new, sleeper, addresses=["badexample.com"])
-    refused("given twice", new, sleeper, addresses=["mail.example.com"] * 2)
-    many = [f"mail{n}.example.com" for n in range(11)]
-    refused("at most 10", new, sleeper, addresses=many)
+    refused("under the mail domain", new, sleeper, address="mail.example.org")
+    refused("under the mail domain", new, sleeper, address="badexample.com")
+    refused("under the mail domain", new, sleeper, address="example.com")
     refused("32 bytes", new, sleeper, claim="x")
     refused("only that one", new, sleeper, website=WEBSITE)
     refused("a website like", new, sleeper, made(group), website="http://example.com")

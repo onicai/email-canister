@@ -22,13 +22,13 @@ The settings are the argument of the first installation. An upgrade keeps them. 
 | Setting                                                     | Who changes it later                                                      |
 |-------------------------------------------------------------|---------------------------------------------------------------------------|
 | The backend's id, the network, the mail domain, the website | Nobody. Only a reinstall sets them again                                  |
-| The addresses it answers on, up to 10                       | A controller, with `set_domains`; the backend those under the mail domain |
+| The addresses it answers on, up to 10                       | A controller, with `set_domains`                                          |
 | The look: names, colours, sizes, fonts, pictures            | A controller, with `set_look`; the backend with a mail domain             |
 | The program, the page, the headers, the sign-in's origin    | Nobody. They are in the wasm                                              |
 
 - **An address on the list is as powerful as the webmail itself**: Internet Identity gives a page there the principals of your users. List only addresses of your own.
-- **With `--mail-domain example.com` in its settings, the backend may change the look too, and add and remove addresses** under that domain, such as `mail.example.com`. It cannot touch the others. Without the option, only controllers change anything.
-- **Use that option only when you trust every website under your domain.** Whoever takes over an administrator's sign-in could then list any of them. If they also control what that website shows, or a DNS record for the address, its page can get the principals of users who sign in there. Remove DNS records that you no longer use.
+- **With `--mail-domain example.com` in its settings, the backend may change the look too.** Without the option, only controllers do. Only controllers change the addresses.
+- **Whoever controls your domain's DNS is as powerful as the webmail.** They can lead an address of the list to a page of their own. Remove addresses that you no longer use, and all of them 7 days before you give up the domain: that is how long a sign-in lasts in the browser.
 - The look is data, never a style sheet. A colour or size is one value, and can use `rgb()`, `hsl()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `hwb()`, `color()`, `color-mix()`, `calc()`, `min()`, `max()` and `clamp()`. It cannot load anything.
 - Its files are pictures (`.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.ico`), fonts (`.woff2`, `.woff`) and their licences (`.txt`), 1.5 MB together, with names in which the ending is in lower case. A file opened by itself runs no script.
 - `info` tells everyone the release, the backend's id and the addresses. `webmail.did` has all methods.
@@ -80,6 +80,8 @@ icp deploy webmail --environment ic --args-file build/webmail-settings.did
   ```
 
   The last command prints the release that runs, and the settings, which are as before.
+
+- **After a snapshot.** Loading one brings back the addresses of that day, also one that you removed since: call `set_domains` right after the start.
 
 ## Move from an asset canister
 

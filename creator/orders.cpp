@@ -22,7 +22,7 @@ const uint64_t k_max_per_day = 100;
 const uint64_t k_max_deployments = 1000; // of one person
 
 const char *const k_columns =
-    "id, person, mail_domain, website, addresses, claim_hash, backend, "
+    "id, person, mail_domain, website, address, claim_hash, backend, "
     "webmail, domain, step, note, asked_ns, next_ns, tries, created_ns, "
     "ended_ns FROM orders ";
 
@@ -47,7 +47,7 @@ std::vector<orders::Order> rows(Query &row) {
     o.person = row.text(1);
     o.mail_domain = row.text(2);
     o.website = row.text(3);
-    o.addresses = texts::parts(row.text(4));
+    o.address = row.text(4);
     o.claim_hash = row.blob(5);
     o.backend = row.text(6);
     o.webmail = row.text(7);
@@ -146,21 +146,21 @@ Order place(const Order &wanted) {
     require(known.person == wanted.person &&
                 known.mail_domain == wanted.mail_domain &&
                 known.website == wanted.website &&
-                known.addresses == wanted.addresses,
+                known.address == wanted.address,
             "this code was for another order: make a new one");
     return known;
   }
   const std::string wrong = texts::wrong_with(
-      wanted.mail_domain, wanted.addresses, wanted.website, wanted.claim_hash);
+      wanted.mail_domain, wanted.address, wanted.website, wanted.claim_hash);
   require(wrong.empty(), wrong);
   require(number("SELECT count(*) FROM orders WHERE person = ?",
                  wanted.person) < allowed(wanted.person),
           "you have ordered all the deployments that you may");
   require(left_today() > 0, "no more new deployments today: try tomorrow");
-  run("INSERT INTO orders(person, mail_domain, website, addresses, claim_hash, "
+  run("INSERT INTO orders(person, mail_domain, website, address, claim_hash, "
       "step, created_ns) VALUES(?, ?, ?, ?, ?, 'backend', ?)",
-      wanted.person, wanted.mail_domain, wanted.website,
-      texts::joined(wanted.addresses), wanted.claim_hash, now());
+      wanted.person, wanted.mail_domain, wanted.website, wanted.address,
+      wanted.claim_hash, now());
   const int64_t id = db::last_insert_id(database::connection());
   log(wanted.person,
       "ordered number " + std::to_string(id) + " for " + wanted.mail_domain);

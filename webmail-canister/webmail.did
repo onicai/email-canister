@@ -40,8 +40,7 @@ type Settings = record {
     // on any of them its users' identities.
     domains : vec text;
     // With the deployment's mail domain, example.com, the backend may change the
-    // look, and add and remove domains under it, such as mail.example.com.
-    // Without it, only controllers do. Only a reinstall changes it.
+    // look. Without it, only controllers do. Only a reinstall changes it.
     mail_domain : opt text;
     shows : Shows;
 };
@@ -72,10 +71,9 @@ type HttpResponse = record {
 
 // An upgrade keeps the settings and reads no argument
 service : (Settings) -> {
-    // For controllers, and for the backend when there is a mail_domain. Each
-    // takes the place of all it had.
-    "set_domains" : (vec text) -> ();
-    "set_look" : (Look) -> ();
+    // Each takes the place of all it had
+    "set_domains" : (vec text) -> (); // for controllers
+    "set_look" : (Look) -> (); // also for the backend when there is a mail_domain
 
     // For everyone
     "info" : () -> (Info) query;

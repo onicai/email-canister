@@ -266,7 +266,7 @@ def test__only_a_controller_changes_a_setting(fresh: None, identity: str) -> Non
     assert '"mail.example.com"' in ask("info", "()", USER_A)
 
 
-def test__the_backend_changes_the_look_and_domains_under_its_own(
+def test__the_backend_changes_the_look_but_no_domain(
     network: str, identity: str, argument: Path
 ) -> None:
     # The local network's proxy canister makes the calls, as the backend
@@ -293,7 +293,7 @@ def test__the_backend_changes_the_look_and_domains_under_its_own(
         install(identity, argument)
         before = ask("info")
         assert why in by_proxy("set_look", changed)
-        assert why in by_proxy("set_domains", listed("mail.example.com"))
+        assert CONTROLLERS_ONLY in by_proxy("set_domains", listed("mail.example.com"))
         assert ask("info") == before
 
     argument.write_text(
@@ -303,30 +303,16 @@ def test__the_backend_changes_the_look_and_domains_under_its_own(
     browser = Browser(identity)
     by_proxy("set_look", changed)
     assert json.loads(browser.page("/settings.json"))["brand"]["name"] == "Changed"
-    by_proxy("set_domains", listed("mail.example.com", "a.b.example.com"))
-    kept = "mail.example.com\na.b.example.com\n"
-    assert browser.page("/.well-known/ic-domains") == kept
-    for domain in (
-        *("example.com", "mail.example.org", "mailexample.com"),
-        "example.com.example.org",
-    ):
-        output = by_proxy("set_domains", listed("mail.example.com", domain))
-        assert "only add and remove domains under example.com" in output, domain
     # The same checks as for a controller
     wrong = look(roles=ROLE.format("url(//example.com/x)"))
     assert "role surface" in by_proxy("set_look", f"({wrong})")
+    # The addresses are the controllers' alone
+    assert ask("set_domains", listed("mail.example.com"), identity) == "()"
+    for domains in ((), ("mail.example.com", "a.example.com")):
+        assert CONTROLLERS_ONLY in by_proxy("set_domains", listed(*domains))
     eleven = listed(*(f"mail{n}.example.com" for n in range(11)))
-    assert "at most 10 domains" in by_proxy("set_domains", eleven)
-    assert browser.page("/.well-known/ic-domains") == kept
-    # A controller may choose any, and the backend cannot remove that one
-    both = listed("mail.example.com", "mail.example.org")
-    assert ask("set_domains", both, identity) == "()"
-    for left in (listed("mail.example.com"), listed()):
-        output = by_proxy("set_domains", left)
-        assert "only add and remove domains under example.com" in output, left
-    by_proxy("set_domains", listed("mail.example.org", "new.example.com"))
-    kept = "mail.example.org\nnew.example.com\n"
-    assert browser.page("/.well-known/ic-domains") == kept
+    assert "at most 10 domains" in ask("set_domains", eleven, identity)
+    assert browser.page("/.well-known/ic-domains") == "mail.example.com\n"
 
 
 def test__an_upgrade_keeps_what_was_set(fresh: None, identity: str) -> None:

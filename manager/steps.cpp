@@ -37,6 +37,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "api.h"
@@ -264,13 +265,23 @@ std::vector<IC_Blob> piece_hashes(int64_t release, int64_t part) {
 }
 
 // The post_upgrade argument: the deployment refuses mail for a while, and from
-// then on leaves its releases to the manager
-IC_Blob hold_argument(int64_t part) {
-  // The webmail refuses nothing, and reads no argument
-  if (part != jobs::k_backend) return {'D', 'I', 'D', 'L', 0, 0};
+// then on leaves its releases to the manager. It also learns the ids of its
+// other canisters.
+IC_Blob hold_argument(const Job &job) {
+  // The webmail refuses nothing, and keeps its settings
+  if (job.part != jobs::k_backend) return {'D', 'I', 'D', 'L', 0, 0};
   CandidTypeRecord hold;
   hold.append("hold_seconds", CandidTypeNat64{rules::present().hold_seconds});
   hold.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
+  for (const auto &[name, part] :
+       {std::pair{"webmail", jobs::k_webmail},
+        std::pair{"domain_canister", jobs::k_domain}}) {
+    Query found("SELECT target FROM job_parts WHERE job = ? AND part = ?",
+                job.id, part);
+    std::optional<std::string> id;
+    if (found.next()) id = found.text(0);
+    hold.append(name, CandidTypeOptPrincipal{id});
+  }
   CandidArgs args;
   args.append(hold);
   return CandidSerialize(args).get_B().vec_uint8_t();
@@ -553,9 +564,11 @@ std::string wrong(const Job &job, const Info &info) {
   return misplaced(job, info);
 }
 
+const std::string k_still_wait =
+    "mailboxes that still wait for their conversion: ";
+
 std::string still_wait(const Health &health) {
-  return "mailboxes that still wait for their conversion: " +
-         std::to_string(health.waiting);
+  return k_still_wait + std::to_string(health.waiting);
 }
 
 // The steps of a job. Each replies whether to go on at once.
@@ -899,7 +912,7 @@ IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
   auto installed = co_await made(
       job.step, IC_Management::install_chunked_code(
                     CandidTypePrincipal{job.on}, upgrade_mode(), pieces,
-                    from_hex(job.wanted()), hold_argument(job.part)));
+                    from_hex(job.wanted()), hold_argument(job)));
   if (gone(run)) co_return false;
   answered(job, error_of(installed));
   co_return true;
@@ -1038,7 +1051,9 @@ IC_Task<bool> check(Job job, uint64_t run) {
       k_way_back_ns;
   const bool enough = job.tries >= k_max_tries || now() >= until;
   if (enough && job.held_until_ns != 0) {
-    job.note = plain("the new version gives no answer any more: " + job.note);
+    // Unless the last look had an answer: mailboxes that wait
+    if (job.tries != 0 || !job.note.starts_with(k_still_wait))
+      job.note = plain("the new version gives no answer any more: " + job.note);
     jobs::go(job, "undo_stop");
     co_return true;
   }
@@ -1074,13 +1089,12 @@ IC_Task<bool> check(Job job, uint64_t run) {
     co_return true;
   }
   if (health->waiting != 0) {
-    // When there is no more time, the next look at `until` would only say that
-    // it gives no answer
+    // Also for the next look, when there is no more time then
+    job.note = still_wait(*health);
     if (now() + 5 * k_second_ns < job.held_until_ns - k_way_back_ns) {
       jobs::again(job, 5);
       co_return false;
     }
-    job.note = still_wait(*health);
     jobs::go(job, "undo_stop");
     co_return true;
   }

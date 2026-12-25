@@ -91,7 +91,7 @@ A release can only be installed this way when it knows the hold and `upgrade_hea
 
 ## A new deployment
 
-The settings can name a **creator**: a canister that makes empty canisters, for example for customers who sign up, and asks the manager to set a deployment up in them with `set_up`. It gives the mail domain, the addresses of the webmail, and the hash of the first admin's one-time link. Nobody approves that, as the creator can only cause new, empty deployments, and at most `new_per_day` of them in 24 hours.
+The settings can name a **creator**: a canister that makes empty canisters, for example for customers who sign up, and asks the manager to set a deployment up in them with `set_up`. It gives the mail domain, the address of the webmail, and the hash of the first admin's one-time link. Nobody approves that, as the creator can only cause new, empty deployments, and at most `new_per_day` of them in 24 hours.
 
 1. **Vet**, for each part, before anything is sent. The IC keeps the history of a canister, and the manager wants exactly one entry in it: that the creator made it, with the manager as its only controller. So nobody can have left anything in it, and a canister that ever held mail cannot get here. It has no program and no environment variables, only its controllers can read its snapshots, its status and its log, it has no limits of its own on memory or calls, its freezing threshold is from 90 to 360 days, and it has half a trillion cycles or more. Give each 3 trillion: the setup itself uses some, and an upgrade needs more than a trillion in each, or the deployment is skipped until a top-up.
 2. **Send** the wasm, vet the canister once more, and install it with its settings (`found`). Then see whether it answers well (`try`). First the backend, then the others.
@@ -103,6 +103,7 @@ The settings can name a **creator**: a canister that makes empty canisters, for 
 - What comes next is worked out anew each time: a `restore` or `hand_back`, then an urgent release, then new deployments in the order they came, then other releases. A pause holds up all but the first.
 - When a call fails before anything is installed, the setup goes back to wait, from a minute up to an hour, and holds nobody up. After a day of that it gives up, and at once when the program itself refuses to be installed. Once its backend is installed, it goes on to its end like an upgrade, and gives up after `hold_seconds` without an answer.
 - The new webmail has a plain look, with the mail domain as its name.
+- The new backend is told the ids of its webmail and of the canister on its mail domain, as every upgrade tells it. From them it checks its own names, registers them, and shows its admin which DNS records are missing. The manager has no part in that.
 - An approver can still add a deployment that the creator did not make, with `add_deployment`.
 
 ## What others can read
@@ -110,6 +111,18 @@ The settings can name a **creator**: a canister that makes empty canisters, for 
 Approvers and operators read everything. For everyone else, `deployments` is refused, `status` leaves out the deployments of groups 1 and 2, `upgrades` leaves out the canisters and their snapshots, and every text has `(hidden)` in place of an id, a domain or a mail address. The hash of a proposal with such a text is left out too. `deployment` still replies to whoever names one of its canisters. The approvers, the operators and the creator are public, and so is what they decided.
 
 This keeps the list off the manager's own pages. It is no secrecy: the canisters that a manager controls can be found on the IC in other ways, as public dashboards do.
+
+## Another web address for a deployment
+
+A new deployment gets one address for its webmail, and the manager has no method that changes it. When it has to change, take the deployment out for a moment. Do so at once when a customer gives up a domain: whoever buys it could show a page at the old address that people still sign in to, and act as them. A sign-in lasts up to 7 days in the browser, so the customer keeps the domain for 7 days after the change.
+
+1. Approve a `hand_back` to a controller of your own, and wait until its job is done.
+2. As that controller, change what has to change. Everyone keeps their identity and their mailbox, as these come from the webmail's own id.
+   - **The mail domain stays**: give the webmail its new address with `set_domains` ([webmail-canister.md](webmail-canister.md)). Leave the backend and the domain canister as they are.
+   - **A new mail domain**: do the same, give the backend a bridge on that domain with `admin_set_bridge`, if it sends mail, and then the domain with `admin_set_domain`. Reinstall the domain canister with the `webmail.wasm` of the release it runs, and the new domain and website. It holds no mail, and nothing else changes its website.
+   - **The domain is given up, and no new one follows**: empty the webmail's list with `set_domains '(vec {})'`, stop the domain canister, and leave it out in step 3. Clear the backend's domain with `admin_set_domain '("")'`, point its bridge, if it has one, at nothing with `admin_set_bridge '(principal "aaaaa-aa")'`, as it goes on sending through the old one, and remove the domain's MX records.
+3. Make the manager a controller again of all parts that stay, approve `add_deployment` with those, and then remove your own controller.
+4. Do not `restore` an upgrade from before: that brings the old address back.
 
 ## Setting it up
 
@@ -133,7 +146,7 @@ Everything is in one SQLite file in stable memory, which survives the manager's 
 
 - Its installation names the manager, for good. It has to be on the subnet where the new deployments go. `change_settings`, for its controllers, sets the operators and how many new orders it takes in 24 hours, 0 for none.
 - A controller or an operator lets a person order with `allow`, and says how many deployments in all. Orders that failed count too: allow one more to replace one. Allowing 0, like a day's limit of 0, stops new orders only. While the creator is stopped, those that the manager has not accepted yet wait until it is started again. Those that it has accepted go on without the creator. A pause of the manager holds up only those whose setup has not begun, or waits after a call that failed.
-- The person makes a random code, 128 bits or more, keeps it, and calls `order` with its SHA-256, the mail domain, the webmail's addresses and, for a canister on the bare domain, their website. The same order again makes nothing new, and `my_orders` shows how it goes. Once it is `done`, the link with the code makes whoever opens it first the admin, within 7 days of the backend's installation (`claim_admin`, [design.md](design.md)). The code is nowhere but with that person.
+- The person makes a random code, 128 bits or more, of letters, digits, `-` and `_`, keeps it, and calls `order` with its SHA-256, the mail domain, the webmail's address and, for a canister on the bare domain, their website. The same order again makes nothing new, and `my_orders` shows how it goes. Once it is `done`, the link with the code makes whoever opens it first the admin, within 7 days of the backend's installation (`claim_admin`, [design.md](design.md)). The code is nowhere but with that person.
 - Each canister starts with 3 trillion cycles, on top of what the IC takes for making it. With too few cycles the creator waits, and goes on after a top-up.
 - A call that fails is made again, later each time, up to an hour apart. When the creator loses the answer about a canister, as a trap on it would, the order ends as `failed`, and a canister with those cycles may be left under the manager: it never makes one twice.
 - It asks the manager until that says `done`, `failed` or `cancelled`, also when the manager refuses for now, as at its own limit for a day.

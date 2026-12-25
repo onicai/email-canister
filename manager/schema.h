@@ -142,7 +142,7 @@ CREATE TABLE setups( -- the new deployments that the creator asked for: setups.h
   domain TEXT NOT NULL, -- canister, or empty
   website TEXT NOT NULL, -- of the domain canister, or empty
   mail_domain TEXT NOT NULL,
-  addresses TEXT NOT NULL, -- of the webmail, each followed by a space
+  address TEXT NOT NULL, -- of the webmail
   claim_hash BLOB NOT NULL,
   created_ns INTEGER NOT NULL,
   UNIQUE(creator, number)

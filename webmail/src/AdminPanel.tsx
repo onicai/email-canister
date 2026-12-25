@@ -17,6 +17,7 @@ import {
 } from './api'
 import { BusyNote, ChangeForm, showOnPage } from './Busy'
 import { IconButton } from './Buttons'
+import { DomainNames } from './DomainNames'
 import { formatBytes as size, memberName, shortId } from './format'
 import { RoomEditor } from './MeetingRooms'
 import {
@@ -112,10 +113,12 @@ const roleOf = (person: Person) =>
 export function AdminPanel({
   backend,
   me,
+  welcome,
   onChanged,
 }: {
   backend: Backend
   me: string // who is signed in
+  welcome: boolean // they became the first admin just now
   onChanged: () => void // after any action, which may change what they may see
 }) {
   const [entries, setEntries] = useState<Entry[]>([])
@@ -460,6 +463,17 @@ export function AdminPanel({
   return (
     <section className="admin" aria-label="Administration">
       <h2>Administration</h2>
+      {welcome && (
+        <div className="warning" data-testid="welcome">
+          <p>
+            <strong>You are the administrator of this mail server now.</strong>{' '}
+            If you lose this sign-in while you are the only administrator,
+            nobody can give you the role back. So add a second passkey to your
+            Internet Identity today, or make a second person an administrator
+            under <em>People</em>.
+          </p>
+        </div>
+      )}
       {(error || loadError) && (
         <p className="error" role="alert">
           {[error, loadError].filter(Boolean).join(' — ')}
@@ -476,6 +490,14 @@ export function AdminPanel({
         <p className="hint" role="status" data-testid="notice">
           {notice}
         </p>
+      )}
+
+      {settings && (
+        <DomainNames
+          key={settings.domain}
+          backend={backend}
+          domain={settings.domain}
+        />
       )}
 
       {totals && stats && (

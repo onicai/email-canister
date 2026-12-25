@@ -66,7 +66,7 @@ std::string refusal(IC_API &ic_api, CandidTypePrincipal principal,
   if (method.starts_with("mail_"))
     return store::is_member(caller) ? "" : k_no_mailbox;
   // admin_set_bridge, upgrade_health, upgrade_finish, http_request, which
-  // gateways send as a query, dkim_transform and release_transform, which only
+  // gateways send as a query, the *_transform methods, which only
   // the management canister calls, and any method without a rule above
   return k_controllers_only;
 }

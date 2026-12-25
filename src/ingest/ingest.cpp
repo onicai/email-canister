@@ -1,7 +1,6 @@
 #include "ingest.h"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <map>
 
@@ -59,51 +58,19 @@ bool g_clean_turn = false;
 bool g_trap_moves = false;
 #endif
 
-// DNS-over-HTTPS resolvers (RFC 8484) that a DKIM key must come from alike:
-// two operators, so that neither alone decides which key a domain has
-const std::array<const char *, 2> k_resolvers = {
-    "https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query"};
-// Of a DoH response: a key of 4096 bits is about 800 bytes of TXT
-const uint64_t k_max_doh_bytes = 8192;
-
 void arm_after(uint64_t delay_ns);
 void schedule(uint64_t delay_ns);
-
-// The answer every resolver gives alike, or none when one fails or they differ
-IC_Task<std::optional<dkim::Answer>> ask_resolvers(std::string query) {
-  std::optional<dkim::Answer> first;
-  for (const char *resolver : k_resolvers) {
-    IC_HttpOutcallRequest request;
-    request.url = std::string(resolver) + "?dns=" + query;
-    request.headers = {{"Accept", "application/dns-message"}};
-    request.max_response_bytes = k_max_doh_bytes;
-    request.transform_method = "dkim_transform";
-    request.pricing_version = 2;
-    IC_CallResult<IC_HttpOutcallResponse> result =
-        co_await IC_Management::http_request(std::move(request));
-    dkim::Answer answer;
-    if (result) {
-      answer.status = result->status == 200 ? 200 : 404;
-      answer.text.assign(result->body.begin(), result->body.end());
-      if (result->status != 200 && result->status != 404) answer.status = 502;
-    }
-    if (!first) first = answer;
-    if (answer.status == 502 || answer.status != first->status ||
-        answer.text != first->text)
-      co_return std::nullopt;
-  }
-  co_return first;
-}
 
 // Fetches the key a parse waits for and records it, or none. When the
 // resolvers fail or do not agree twice, the parse goes on without it, and the
 // key is fetched again after a while
 IC_Task<void> fetch_key(dkim::KeyName name) {
   const std::string query = dkim::txt_query(name);
-  std::optional<dkim::Answer> first;
-  for (int round = 0; !query.empty() && !first && round < 2; ++round)
-    first = co_await ask_resolvers(query);
-  const std::string record = first && first->status == 200 ? first->text : "";
+  dns::Answer answer; // 502, until the resolvers give one
+  for (int round = 0; !query.empty() && answer.status == 502 && round < 2;
+       ++round)
+    answer = co_await dns::ask(query, "dkim_transform", "");
+  const std::string record = answer.status == 200 ? answer.text : "";
   dkim::remember(name, record, static_cast<int64_t>(IC_API::time()));
 }
 
@@ -375,15 +342,10 @@ void ingest_process() {
 
 void dkim_transform() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
-  IC_HttpTransformArgs args;
-  ic_api.from_wire(args);
-  const __uint128_t status = args.response.status;
-  const dkim::Answer answer = dkim::txt_answer(
-      status > 999 ? 0 : static_cast<uint64_t>(status), args.response.body);
-  IC_HttpOutcallResponse out;
-  out.status = answer.status;
-  out.body.assign(answer.text.begin(), answer.text.end());
-  ic_api.to_wire(out);
+  dns::transform(ic_api, [](const std::string &, uint64_t status,
+                            const std::vector<uint8_t> &body) {
+    return dkim::txt_answer(status, body);
+  });
 }
 
 void ingest_upgrade_file() {

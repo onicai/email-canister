@@ -556,13 +556,4 @@ Settings read(const std::string &self) {
   return s;
 }
 
-std::set<std::string> controllers_domains(const Settings &s) {
-  std::set<std::string> out;
-  for (const std::string &host : s.domains) {
-    if (!s.mail_domain || !host.ends_with("." + *s.mail_domain))
-      out.insert(host);
-  }
-  return out;
-}
-
 } // namespace settings

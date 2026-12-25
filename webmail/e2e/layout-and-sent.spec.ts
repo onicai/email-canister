@@ -2665,6 +2665,32 @@ test("the account's menu shows the release, and the calendar's Reload asks first
   await context.close()
 })
 
+test('a one-time link opened over a message being written asks first', async ({
+  browser,
+}) => {
+  const { context, page } = await signedIn(browser, USER_A)
+  await compose(page, 'Unsent heron')
+  await markPage(page)
+  const asked = answer(page, false, true)
+  const open = () =>
+    page.evaluate(() => {
+      window.location.hash = 'claim=a-guess'
+    })
+  await open()
+  await expect.poll(() => asked.length).toBe(1)
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue(
+    'Unsent heron'
+  )
+  expect(page.url()).not.toContain('claim')
+  await open()
+  await reloaded(page)
+  expect(asked).toEqual([
+    expect.stringContaining('message being written'),
+    expect.stringContaining('message being written'),
+  ])
+  await context.close()
+})
+
 // A phone shows an open tab again without loading it: the check runs when the
 // page comes back into view
 test('a newer webmail deployed shows a banner when the page comes back into view, whose Reload loads it', async ({

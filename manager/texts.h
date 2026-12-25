@@ -17,16 +17,11 @@ inline constexpr __uint128_t k_new_cycles = 500'000'000'000;
 // asks this before it makes a canister, and the manager before it installs one.
 // `website` is empty without a domain canister.
 std::string wrong_with(const std::string &mail_domain,
-                       const std::vector<std::string> &addresses,
-                       const std::string &website,
+                       const std::string &address, const std::string &website,
                        const std::vector<uint8_t> &claim_hash);
 
 // Whether it is no one in particular: everyone, or the IC itself
 bool nobody(const std::string &principal);
-
-// Names without a space, as one text for the database, and back
-std::string joined(const std::vector<std::string> &names);
-std::vector<std::string> parts(const std::string &joined);
 
 // For the log and the pages, whatever another canister said
 std::string plain(const std::string &text);

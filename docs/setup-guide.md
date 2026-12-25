@@ -308,6 +308,8 @@ icp deploy webmail --environment ic
 
 The script then also writes `.well-known/ic-domains`, which the IC's custom-domain service reads, and `.well-known/ii-alternative-origins`, which Internet Identity reads from the `--origin` address. That is why `--origin` must be the webmail's own `https://<webmail id>.icp0.io`. Repeat `--custom-domain` for up to 10 addresses.
 
+Before you give the domain up, take its address off again: run the script without that `--custom-domain`, deploy, and keep the domain for 7 more days, as long as a sign-in lasts. The webmail as one wasm keeps its addresses when it is deployed: there, call `set_domains` with the ones that stay ([Change it](webmail-canister.md#change-it)). Else whoever gets the domain next can act as your users.
+
 Never set `--origin` to the custom domain: every user would get a new principal and lose their mailbox.
 
 At the domain's registrar:

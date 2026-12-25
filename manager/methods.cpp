@@ -207,7 +207,7 @@ void set_up() {
   in.append("domain", CandidTypeOptPrincipal{&domain});
   in.append("website", CandidTypeOptText{&website});
   in.append("mail_domain", CandidTypeText{&asked.mail_domain});
-  in.append("addresses", CandidTypeVecText{&asked.addresses});
+  in.append("address", CandidTypeText{&asked.address});
   in.append("claim_hash", CandidTypeVecNat8{&asked.claim_hash});
   ic_api.from_wire(in);
   if (number > static_cast<uint64_t>(INT64_MAX))

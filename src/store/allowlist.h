@@ -94,7 +94,8 @@ bool has_admin_role(const std::string &principal);
 std::string add_admin(const std::string &principal);
 std::string remove_admin(const std::string &principal);
 
-// What the user of a link that does not work is told
+// What the user of a link that does not work is told. The webmail knows it by
+// its first words (webmail/src/claim.ts).
 inline const char *const k_claim_refused =
     "this link does not work: it was used, is older than 7 days, or is wrong";
 // The one-time link that makes its first user the admin of a new deployment:

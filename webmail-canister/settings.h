@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -74,9 +73,5 @@ void keep_look(const VecBytes &argument);
 // The settings in force. Fails when one is missing or wrong, so that the
 // installation, change or upgrade that asks for it fails.
 Settings read(const std::string &self);
-
-// The domains that only controllers add and remove: those not under the mail
-// domain
-std::set<std::string> controllers_domains(const Settings &s);
 
 } // namespace settings

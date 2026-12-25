@@ -15,6 +15,8 @@
 #include <tuple>
 #include <vector>
 
+#include "dns.h"
+
 namespace dkim {
 
 // A key's DNS name, <selector>._domainkey.<domain> (RFC 6376 3.6.2.1), in
@@ -55,14 +57,10 @@ bool aligned(const std::string &d, const std::string &from_domain);
 // without padding as RFC 8484 4.1 sends it, or empty when it is no name
 std::string txt_query(const KeyName &name);
 
-// A DoH response as every node can agree on it: status 200 with the DKIM RSA
-// key records of its answer, each one's strings joined (RFC 6376 3.6.2.2),
-// sorted and one to a line, a few at most; 404 when the name has none; 502
-// when the response is no answer
-struct Answer {
-  uint16_t status{502};
-  std::string text;
-};
-Answer txt_answer(uint64_t http_status, const std::vector<uint8_t> &dns);
+// The DKIM RSA key records of a DoH response, each one's strings joined
+// (RFC 6376 3.6.2.2), sorted and one to a line, a few at most; 404 when the
+// name has none
+dns::Answer txt_answer(uint64_t http_status,
+                       const std::vector<uint8_t> &message);
 
 } // namespace dkim

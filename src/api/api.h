@@ -35,12 +35,17 @@ void dkim_transform() WASM_SYMBOL_EXPORTED("canister_query dkim_transform");
 // The same for the check for a newer release
 void release_transform()
     WASM_SYMBOL_EXPORTED("canister_query release_transform");
+// And for the checks of the deployment's names
+void names_transform() WASM_SYMBOL_EXPORTED("canister_query names_transform");
 
 void admin_set_domain()
     WASM_SYMBOL_EXPORTED("canister_update admin_set_domain");
 void admin_set_bridge()
     WASM_SYMBOL_EXPORTED("canister_update admin_set_bridge");
 void admin_settings() WASM_SYMBOL_EXPORTED("canister_query admin_settings");
+void admin_names() WASM_SYMBOL_EXPORTED("canister_query admin_names");
+void admin_names_check()
+    WASM_SYMBOL_EXPORTED("canister_update admin_names_check");
 void admin_create_mailbox()
     WASM_SYMBOL_EXPORTED("canister_update admin_create_mailbox");
 void admin_add_member()
@@ -142,6 +147,12 @@ void http_request_update()
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
 void dev_hold() WASM_SYMBOL_EXPORTED("canister_update dev_hold");
+void dev_names_answer()
+    WASM_SYMBOL_EXPORTED("canister_update dev_names_answer");
+void dev_names_asked() WASM_SYMBOL_EXPORTED("canister_update dev_names_asked");
+void dev_names_real() WASM_SYMBOL_EXPORTED("canister_update dev_names_real");
+void dev_names_tick() WASM_SYMBOL_EXPORTED("canister_update dev_names_tick");
+void dev_names_pause() WASM_SYMBOL_EXPORTED("canister_query dev_names_pause");
 void dev_pause() WASM_SYMBOL_EXPORTED("canister_update dev_pause");
 void dev_set_backlog_cap()
     WASM_SYMBOL_EXPORTED("canister_update dev_set_backlog_cap");

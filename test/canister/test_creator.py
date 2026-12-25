@@ -12,7 +12,7 @@ import hashlib
 import re
 from functools import partial
 from itertools import count
-from typing import Iterator, Optional, Sequence
+from typing import Iterator, Optional
 
 import pytest
 
@@ -42,14 +42,13 @@ def wanted(
     code: str,
     website: Optional[str] = None,
     mail_domain: str = "example.com",
-    addresses: Sequence[str] = ("mail.example.com",),
+    address: str = "mail.example.com",
 ) -> str:
     """The argument of an order"""
     claim = candid_blob(hashlib.sha256(code.encode()).digest())
-    named = "; ".join(f'"{each}"' for each in addresses)
     where = f'opt "{website}"' if website is not None else "null"
     return (
-        f'(record {{ mail_domain = "{mail_domain}"; addresses = vec {{ {named} }}; '
+        f'(record {{ mail_domain = "{mail_domain}"; address = "{address}"; '
         f'website = {where}; claim_hash = blob "{claim}" }})'
     )
 
@@ -309,7 +308,7 @@ def test__what_is_no_order(group: Group, creator: str) -> None:
     # Whatever the manager would refuse, before anything is made for it
     refused("a mail domain like", wanted(new_code(), mail_domain="example"))
     refused("be under icp0.io", wanted(new_code(), mail_domain="a.icp0.io"))
-    refused("under the mail domain", wanted(new_code(), addresses=["mail.example.org"]))
+    refused("under the mail domain", wanted(new_code(), address="mail.example.org"))
     refused("a website like", wanted(new_code(), website="http://example.com"))
     refused("a website like", wanted(new_code(), website="https://example.com"))
     refused("a website like", wanted(new_code(), website=""))
@@ -323,7 +322,7 @@ def test__what_is_no_order(group: Group, creator: str) -> None:
     # The code names the order: not another one, and not of somebody else
     refused(
         "was for another order",
-        wanted(code, mail_domain="example.org", addresses=[]),
+        wanted(code, mail_domain="example.org", address="mail.example.org"),
         NOBODY,
     )
     refused("was for another order", wanted(code))

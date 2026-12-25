@@ -17,8 +17,6 @@ const size_t k_max_key_bytes = 512; // 4096 bits
 // Of the public exponent, which is 65537 in practice: a larger one would cost
 // a squaring per bit
 const size_t k_max_exponent_bytes = 8;
-const size_t k_max_name = 253; // a DNS name, in characters
-const size_t k_max_label = 63;
 const size_t k_max_headers = 64; // signed, of one signature
 
 using Tags = std::map<std::string, std::string>;
@@ -158,25 +156,6 @@ std::optional<std::vector<uint8_t>> base64_decode(std::string_view s) {
     out.push_back(static_cast<uint8_t>(bits >> 2));
   }
   return out;
-}
-
-// One label or more, each of letters, digits, - and _ (RFC 6376 3.1 allows
-// the _ in a selector)
-bool valid_name(const std::string &name) {
-  if (name.empty() || name.size() > k_max_name) return false;
-  size_t label = 0;
-  for (char c : name) {
-    if (c == '.') {
-      if (label == 0) return false;
-      label = 0;
-      continue;
-    }
-    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
-          c == '_') ||
-        ++label > k_max_label)
-      return false;
-  }
-  return label > 0;
 }
 
 // A header field as it came, with the line ends of its folding but not its
@@ -548,7 +527,7 @@ std::optional<Signature> signature_of(std::string_view text,
     return std::nullopt;
   Signature out;
   out.key = {lower(*d), lower(*s)};
-  if (!valid_name(out.key.domain) || !valid_name(out.key.selector))
+  if (!dns::valid_name(out.key.domain) || !dns::valid_name(out.key.selector))
     return std::nullopt;
   out.header_how = "simple";
   out.body_how = "simple";
@@ -674,38 +653,6 @@ std::array<uint8_t, 32> header_hash(const std::vector<Field> &fields,
   return sha256(reinterpret_cast<const uint8_t *>(input.data()), input.size());
 }
 
-void append_name(std::vector<uint8_t> &out, const std::string &name) {
-  size_t at = 0;
-  while (at <= name.size()) {
-    const size_t end = std::min(name.find('.', at), name.size());
-    out.push_back(static_cast<uint8_t>(end - at));
-    out.insert(out.end(), name.begin() + static_cast<std::ptrdiff_t>(at),
-               name.begin() + static_cast<std::ptrdiff_t>(end));
-    at = end + 1;
-  }
-  out.push_back(0);
-}
-
-// Past a name in a DNS message (RFC 1035 4.1.4), or false
-bool skip_name(const std::vector<uint8_t> &dns, size_t &at) {
-  for (int labels = 0; labels < 128; ++labels) {
-    if (at >= dns.size()) return false;
-    const uint8_t length = dns[at];
-    if ((length & 0xc0) == 0xc0) {
-      at += 2;
-      return at <= dns.size();
-    }
-    if ((length & 0xc0) != 0) return false;
-    at += 1 + length;
-    if (length == 0) return at <= dns.size();
-  }
-  return false;
-}
-
-uint16_t read16(const std::vector<uint8_t> &dns, size_t at) {
-  return static_cast<uint16_t>(dns[at] << 8 | dns[at + 1]);
-}
-
 } // namespace
 
 bool aligned(const std::string &d, const std::string &from_domain) {
@@ -778,82 +725,44 @@ Result verify(std::string_view message, const std::string &from_domain,
 }
 
 std::string txt_query(const KeyName &name) {
-  if (!valid_name(name.domain) || !valid_name(name.selector)) return "";
   const std::string full = name.selector + "._domainkey." + name.domain;
-  if (full.size() > k_max_name) return "";
-  // Id 0 (RFC 8484 4.1), recursion desired, one question: TXT, IN
-  std::vector<uint8_t> query = {0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0};
-  append_name(query, full);
-  query.insert(query.end(), {0, 16, 0, 1});
-  static const char *const digits =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  std::string out;
-  for (size_t i = 0; i < query.size(); i += 3) {
-    const size_t n = std::min<size_t>(3, query.size() - i);
-    uint32_t bits = static_cast<uint32_t>(query[i]) << 16;
-    if (n > 1) bits |= static_cast<uint32_t>(query[i + 1]) << 8;
-    if (n > 2) bits |= query[i + 2];
-    for (size_t j = 0; j <= n; ++j)
-      out.push_back(digits[(bits >> (18 - 6 * j)) & 0x3f]);
-  }
-  return out;
+  return dns::valid_name(full) ? dns::query(full, dns::k_txt) : "";
 }
 
-Answer txt_answer(uint64_t http_status, const std::vector<uint8_t> &dns) {
-  Answer out;
-  if (http_status != 200 || dns.size() < 12) return out;
-  const uint16_t flags = read16(dns, 2);
-  // A response, not cut short (RFC 1035 4.1.1)
-  if ((flags & 0x8000) == 0 || (flags & 0x0200) != 0) return out;
-  const uint16_t rcode = flags & 0x000f;
-  if (rcode == 3) { // the name does not exist
-    out.status = 404;
-    return out;
-  }
-  if (rcode != 0) return out;
-  size_t at = 12;
-  for (uint16_t q = read16(dns, 4); q > 0; --q) {
-    if (!skip_name(dns, at) || at + 4 > dns.size()) return out;
-    at += 4;
-  }
+dns::Answer txt_answer(uint64_t http_status,
+                       const std::vector<uint8_t> &message) {
   std::vector<std::string> records;
-  for (uint16_t a = read16(dns, 6); a > 0; --a) {
-    if (!skip_name(dns, at) || at + 10 > dns.size()) return out;
-    const uint16_t type = read16(dns, at);
-    const uint16_t klass = read16(dns, at + 2);
-    const uint16_t length = read16(dns, at + 8);
-    at += 10;
-    if (at + length > dns.size()) return out;
-    if (type == 16 && klass == 1) {
-      std::string record;
-      bool printable = true;
-      size_t r = at;
-      while (r < at + length) {
-        const size_t n = dns[r++];
-        if (r + n > at + length) return out;
-        for (size_t i = 0; i < n; ++i) {
-          const uint8_t c = dns[r + i];
-          printable = printable && ((c >= 0x20 && c < 0x7f) || c == '\t' ||
-                                    c == '\r' || c == '\n');
-          record.push_back(static_cast<char>(c));
-        }
-        r += n;
+  const auto read = [&](size_t begin, size_t length) {
+    std::string record;
+    bool printable = true;
+    size_t r = begin;
+    while (r < begin + length) {
+      const size_t n = message[r++];
+      if (r + n > begin + length) return false;
+      for (size_t i = 0; i < n; ++i) {
+        const uint8_t c = message[r + i];
+        printable = printable && ((c >= 0x20 && c < 0x7f) || c == '\t' ||
+                                  c == '\r' || c == '\n');
+        record.push_back(static_cast<char>(c));
       }
-      // A CR or LF only in a fold, CRLF and white space (RFC 6376 3.2),
-      // which becomes white space: a line holds one record here
-      for (size_t i = 0; printable && i < record.size(); ++i) {
-        if (record[i] == '\n') printable = false;
-        if (record[i] != '\r') continue;
-        printable = i + 2 < record.size() && record[i + 1] == '\n' &&
-                    is_wsp(record[i + 2]);
-        if (printable) record[i] = record[i + 1] = ' ';
-      }
-      // A key record is printable text and white space (RFC 6376 3.6.2.2,
-      // 3.2)
-      if (printable && !record.empty()) records.push_back(std::move(record));
+      r += n;
     }
-    at += length;
-  }
+    // A CR or LF only in a fold, CRLF and white space (RFC 6376 3.2), which
+    // becomes white space: a line holds one record here
+    for (size_t i = 0; printable && i < record.size(); ++i) {
+      if (record[i] == '\n') printable = false;
+      if (record[i] != '\r') continue;
+      printable = i + 2 < record.size() && record[i + 1] == '\n' &&
+                  is_wsp(record[i + 2]);
+      if (printable) record[i] = record[i + 1] = ' ';
+    }
+    // A key record is printable text and white space (RFC 6376 3.6.2.2, 3.2)
+    if (printable && !record.empty()) records.push_back(std::move(record));
+    return true;
+  };
+  dns::Answer out;
+  out.status = dns::records(http_status, message, dns::k_txt, read);
+  if (out.status != 200) return out;
   // The key records key_of takes, where the name has other text or keys too,
   // sorted, one to a line, the first k_max_key_records; verify tries each
   std::sort(records.begin(), records.end());

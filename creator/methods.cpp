@@ -58,7 +58,7 @@ CandidTypeRecord order_value(const Order &o, bool staff) {
   r.append("id", nat64(o.id));
   r.append("person", CandidTypePrincipal{o.person});
   r.append("mail_domain", CandidTypeText{o.mail_domain});
-  r.append("addresses", CandidTypeVecText{o.addresses});
+  r.append("address", CandidTypeText{o.address});
   r.append("website", CandidTypeOptText{given(o.website)});
   r.append("claim_hash", CandidTypeVecNat8{o.claim_hash});
   r.append("backend", CandidTypeOptPrincipal{given(o.backend)});
@@ -149,7 +149,7 @@ void order() {
   std::optional<std::string> website;
   CandidTypeRecord in;
   in.append("mail_domain", CandidTypeText{&wanted.mail_domain});
-  in.append("addresses", CandidTypeVecText{&wanted.addresses});
+  in.append("address", CandidTypeText{&wanted.address});
   in.append("website", CandidTypeOptText{&website});
   in.append("claim_hash", CandidTypeVecNat8{&wanted.claim_hash});
   ic_api.from_wire(in);

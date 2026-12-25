@@ -34,7 +34,8 @@ import {
   useChange,
   useSteady,
 } from './Busy'
-import { IconButton } from './Buttons'
+import { CopyButton, IconButton } from './Buttons'
+import { claimLink, linkWaits, type LinkResult } from './claim'
 import { formatBytes } from './format'
 import { Icon, type IconName } from './Icon'
 import { Compose, type Draft } from './Compose'
@@ -189,6 +190,13 @@ function SignIn({
           <p className="warning" role="status">
             Your sign-in has ended. Please sign in again.
             {keptDraft && ' Your unsent message reopens once you do.'}
+          </p>
+        )}
+        {linkWaits() && (
+          <p className="warning" role="status">
+            This link makes you the administrator of this mail server. It works
+            once. Sign in with the Internet Identity that you will keep using
+            here.
           </p>
         )}
         {/* With its text, unlike other buttons: it is the first thing a new
@@ -411,13 +419,30 @@ function AccountMenu({
   )
 }
 
+// The one-time link did not work: somebody else may be the administrator
+function LinkRefused({ onContinue }: { onContinue: () => void }) {
+  return (
+    <main className="centered">
+      <div className="card" role="alert">
+        <h1>This link does not work</h1>
+        <p>
+          It was used before, is older than 7 days, or is not complete. If you
+          did not use it yourself, somebody else may be the administrator of
+          this mail server: do not point your domain at it, and ask whoever gave
+          you the link for a new mail server.
+        </p>
+        <IconButton
+          label="Go on to the webmail"
+          icon="chevronRight"
+          onClick={onContinue}
+        />
+      </div>
+    </main>
+  )
+}
+
 function NotActivated({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const principal = me.principal.toText()
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    await navigator.clipboard.writeText(principal)
-    setCopied(true)
-  }
   return (
     <main className="centered">
       <div className="card">
@@ -430,12 +455,7 @@ function NotActivated({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           {principal}
         </code>
         <div className="row">
-          <IconButton
-            variant="primary"
-            label={copied ? 'Copied' : 'Copy ID'}
-            icon={copied ? 'check' : 'copy'}
-            onClick={copy}
-          />
+          <CopyButton variant="primary" label="Copy ID" text={principal} />
           <IconButton label="Sign out" icon="signOut" onClick={onSignOut} />
         </div>
       </div>
@@ -497,6 +517,8 @@ export function App() {
   const [loading, setLoading] = useState(true)
   // The sign-in ended while the page was open, which the sign-in page says
   const [ended, setEnded] = useState(false)
+  // What became of the one-time link that this page was opened with
+  const [link, setLink] = useState<LinkResult>('none')
   // Whose mailbox was shown last, until they sign out: only they get the
   // draft back
   const owner = useRef<string | null>(null)
@@ -570,7 +592,10 @@ export function App() {
   const open = useCallback(async (identity: Identity) => {
     const api = createBackend(identity)
     latestBackend.current = api
-    const reply = await api.mail_me()
+    const before = await api.mail_me()
+    // The link is for the later sign-in, if there is one
+    if (api !== latestBackend.current) return
+    const { me: reply, result } = await claimLink(api, before)
     // Not over a sign-out or a later sign-in
     if (api !== latestBackend.current) return
     // With the mailbox, so that no order of sign-ins shows one person's draft
@@ -585,6 +610,7 @@ export function App() {
     setEnded(false)
     // A sign-in or sign-out before this one may still be under way
     forgetChanges()
+    setLink(result)
     setMe(reply)
     setBackend(api)
   }, [])
@@ -775,6 +801,10 @@ export function App() {
         keptDraft={draft !== null}
       />
     )
+  }
+
+  if (link === 'refused') {
+    return <LinkRefused onContinue={() => setLink('none')} />
   }
 
   if (!shown && !me.is_admin) {
@@ -1120,6 +1150,7 @@ export function App() {
           <AdminPanel
             backend={backend}
             me={principal}
+            welcome={link === 'admin'}
             onChanged={reloadMailboxes}
           />
         )}
