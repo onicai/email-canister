@@ -16,7 +16,7 @@ import hashlib
 import json
 import re
 import time
-from typing import Iterator, List
+from typing import Iterator, List, Optional
 
 import dns.message
 import dns.rcode
@@ -55,15 +55,24 @@ class Deployment:
         self.backend = canister_id(CANISTER_NAME, identity)
         self.webmail = canister_id(WEBMAIL, identity)
 
-    def install(self, domain_canister: bool = True, told: bool = True) -> None:
+    def install(
+        self,
+        domain_canister: bool = True,
+        told: bool = True,
+        webmail: Optional[str] = None,
+        mail_domain: str = f'opt "{DOMAIN}"',
+        backend: Optional[str] = None,
+    ) -> None:
         icp(
             *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
             settings(
-                backend=f'principal "{self.backend}"', domains=f'vec {{ "{MAIL}" }}'
+                backend=f'principal "{backend or self.backend}"',
+                domains=f'vec {{ "{MAIL}" }}',
+                mail_domain=mail_domain,
             ),
             identity=self.identity,
         )
-        ids = f'webmail = opt principal "{self.webmail}"; ' if told else ""
+        ids = f'webmail = opt principal "{webmail or self.webmail}"; ' if told else ""
         if domain_canister:
             ids += f'domain_canister = opt principal "{DOMAIN_CANISTER}"; '
         claim_hash = candid_blob(hashlib.sha256(CODE.encode()).digest())
@@ -369,6 +378,8 @@ def test__a_deployment_that_was_told_nothing_checks_nothing(built: Deployment) -
     built.install(told=False, domain_canister=False)
     assert "(null)" in call("admin_names")
     assert "was not told" in call("admin_names_check")
+    assert "(null)" in call("admin_look")
+    assert "was not told" in call("admin_set_look", '(blob "x")')
     assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
     assert "false" in call("dev_names_tick")
     assert not asked()
@@ -392,6 +403,45 @@ def test__only_admins_see_and_start_them(deployment: Deployment) -> None:
     asked()
     call("admin_names_check")
     assert not asked()
+
+
+def test__an_admin_changes_the_look(deployment: Deployment) -> None:
+    # pylint: disable=unused-argument
+    def look(user: Optional[str] = None) -> bytes:
+        told = call("admin_look", "()", user)
+        found = re.search(r'blob "([^"]*)"', told)
+        assert found, told
+        return bytes.fromhex(found[1].replace("\\", ""))
+
+    def change(to: bytes, user: str) -> str:
+        return call("admin_set_look", f'(blob "{candid_blob(to)}")', user)
+
+    assert "admins only" in call("admin_look", "()", USER_B)
+    before = look()
+    changed = before.replace(b"Example", b"Changed")
+    assert changed != before
+    admin = f'(principal "{principal_of(USER_A)}")'
+    assert call("admin_add_admin", admin) == "()"
+    assert "admins only" in change(changed, USER_B)
+    # What the webmail says of a wrong one reaches the admin
+    wrong = changed.replace(b"#ffffff", b"#fffff;")
+    assert wrong != changed
+    assert "webmail: role " in change(wrong, USER_A)
+    assert look() == before
+    assert change(changed, USER_A) == "()"
+    assert look(USER_A) == changed
+    assert MAIL in call("info", canister=WEBMAIL)
+
+
+def test__a_webmail_that_takes_no_look_offers_none(built: Deployment) -> None:
+    built.install(mail_domain="null")
+    assert "(null)" in call("admin_look")
+    # Nor does the webmail of another backend
+    built.install(backend=DOMAIN_CANISTER)
+    assert "(null)" in call("admin_look")
+    # Nor does a canister without the methods, as an asset canister is
+    built.install(webmail=built.backend)
+    assert "(null)" in call("admin_look")
 
 
 def test__what_the_nodes_agree_on() -> None:

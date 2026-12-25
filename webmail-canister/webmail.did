@@ -76,6 +76,7 @@ service : (Settings) -> {
     "set_look" : (Look) -> (); // also for the backend when there is a mail_domain
 
     // For everyone
+    "look" : () -> (Look) query; // with every role and family; none on a bare domain
     "info" : () -> (Info) query;
     "http_request" : (HttpRequest) -> (HttpResponse) query;
 }

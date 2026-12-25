@@ -339,6 +339,8 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     admin_set_domain: IDL.Func([IDL.Text], [], []),
     admin_set_bridge: IDL.Func([IDL.Principal], [], []),
     admin_settings: IDL.Func([], [Settings], ['query']),
+    admin_look: IDL.Func([], [IDL.Opt(IDL.Vec(IDL.Nat8))], []),
+    admin_set_look: IDL.Func([IDL.Vec(IDL.Nat8)], [], []),
     admin_names: IDL.Func([], [IDL.Opt(Names)], ['query']),
     admin_names_check: IDL.Func([], [Names], []),
     admin_create_mailbox: IDL.Func([NewMailbox], [], []),

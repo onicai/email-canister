@@ -6,6 +6,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "allowlist.h"
 #include "api.h"
@@ -14,6 +15,7 @@
 #include "dkim_keys.h"
 #include "domain_names.h"
 #include "ic_api.h"
+#include "ic_async.h"
 #include "ingest.h"
 #include "ingest_limits.h"
 #include "mail_store.h"
@@ -34,6 +36,62 @@ const uint64_t k_default_quota_bytes = 2ULL * 1024 * 1024 * 1024;
 // still fits in one call: the Inbox's index of step 4 builds about 7.7 GB
 const uint64_t k_max_quota_bytes = 4ULL * 1024 * 1024 * 1024;
 
+// Whether the webmail takes a look from this canister, `self`: one that was
+// installed with this backend and a mail domain does, and an asset canister has
+// no such method
+IC_Task<bool> takes_a_look(CandidTypePrincipal webmail, std::string self) {
+  IC_CallResult<IC_CallReply> reply =
+      co_await IC_Call::bounded_wait(webmail, "info");
+  if (!reply) {
+    const IC_CallError &error = reply.error();
+    if (error.reject_message.find("has no ") != std::string::npos)
+      co_return false;
+    IC_API::trap(error.to_string());
+  }
+  std::string backend;
+  std::optional<std::string> mail_domain;
+  CandidTypeRecord info;
+  info.append("backend", CandidTypePrincipal{&backend});
+  info.append("mail_domain", CandidTypeOptText{&mail_domain});
+  reply->decode(info);
+  co_return mail_domain.has_value() && backend == self;
+}
+
+// The webmail as one wasm keeps its look itself and checks it. This canister
+// says who may change it, and passes on what it was given without reading it.
+IC_Async admin_look_async() {
+  IC_API ic_api(CanisterUpdate{"admin_look"}, false);
+  require_admin(ic_api);
+  const CandidTypeVecNat8 none{std::vector<uint8_t>{}};
+  const std::string webmail = db::setting("webmail");
+  if (webmail.empty() ||
+      !co_await takes_a_look(CandidTypePrincipal{webmail},
+                             ic_api.get_canister_self().get_text())) {
+    ic_api.to_wire(CandidTypeOptOf(none));
+    co_return;
+  }
+  IC_CallResult<IC_CallReply> reply =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail}, "look");
+  if (!reply) IC_API::trap(reply.error().to_string());
+  ic_api.to_wire(
+      CandidTypeOptOf(none, CandidTypeVecNat8{reply->bytes.vec_uint8_t()}));
+}
+
+IC_Async admin_set_look_async() {
+  IC_API ic_api(CanisterUpdate{"admin_set_look"}, false);
+  require_admin(ic_api);
+  std::vector<uint8_t> look;
+  ic_api.from_wire(CandidTypeVecNat8{&look});
+  const std::string webmail = db::setting("webmail");
+  if (webmail.empty())
+    IC_API::trap("this deployment was not told the id of its webmail");
+  IC_CallResult<IC_CallReply> reply =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail}, "set_look")
+          .with_raw_args(look);
+  if (!reply) IC_API::trap(reply.error().to_string());
+  ic_api.to_wire();
+}
+
 } // namespace
 
 int64_t ingest_mailbox_cap() { return g_mailbox_cap; }
@@ -51,6 +109,9 @@ void admin_set_domain() {
   if (other) names::begin();
   ic_api.to_wire();
 }
+
+void admin_look() { admin_look_async(); }
+void admin_set_look() { admin_set_look_async(); }
 
 // Controllers only: the bridge sees all that is sent, from every mailbox
 void admin_set_bridge() {

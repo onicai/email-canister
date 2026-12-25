@@ -75,6 +75,15 @@ void set_look() {
   ic_api.to_wire();
 }
 
+// The look in force, for whoever changes a part of it
+void look() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  const settings::Settings s =
+      settings::read(ic_api.get_canister_self().get_text());
+  if (!s.look) settings::fail("a bare domain has no look");
+  ic_api.to_wire(settings::to_candid(*s.look));
+}
+
 void info() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   CandidTypeRecord r;

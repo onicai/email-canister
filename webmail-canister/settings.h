@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "ic_api.h"
 #include "vec_bytes.h"
 
 namespace settings {
@@ -69,6 +70,9 @@ std::string content_type(const std::string &file);
 void keep_first(const VecBytes &argument);
 void keep_domains(const VecBytes &argument);
 void keep_look(const VecBytes &argument);
+
+// A look as set_look takes it
+CandidTypeRecord to_candid(const Look &look);
 
 // The settings in force. Fails when one is missing or wrong, so that the
 // installation, change or upgrade that asks for it fails.

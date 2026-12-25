@@ -16,6 +16,7 @@ import type {
   Summary,
 } from '../src/api'
 import type { Session } from '../src/auth'
+import { encodeLook, type Look } from '../src/look'
 
 const now = BigInt(Date.now()) * 1_000_000n
 const day = 86_400n * 1_000_000_000n
@@ -222,6 +223,21 @@ const names: Names = {
   checked_ns: [1n],
 }
 
+const plainLook: Look = {
+  name: 'example.com',
+  label: 'Mail',
+  tagline: '',
+  dark: true,
+  roles: [],
+  families: [],
+  fonts: [],
+  logo: [],
+  background: [],
+  icons: [],
+  apple_touch: [],
+  files: [],
+}
+
 const answers: Partial<Backend> = {
   // As the backend: whoever has a name, a role or a mailbox, and the caller
   admin_people: async () =>
@@ -284,6 +300,9 @@ const answers: Partial<Backend> = {
   // A deployment whose names are not all set up yet, with ?names
   admin_names: async () => (query.has('names') ? [names] : []),
   admin_names_check: async () => names,
+  // A look to change, with ?look. A change is not kept.
+  admin_look: async () => (query.has('look') ? [encodeLook(plainLook)] : []),
+  admin_set_look: async () => {},
   admin_storage_totals: async () => ({
     mailboxes: BigInt(entries.length),
     messages: entries.reduce((sum, e) => sum + e.message_count, 0n),
