@@ -96,6 +96,8 @@ const char *const k_not_told =
 std::string g_self;
 Found g_found;
 uint64_t g_running_since = 0; // 0: none runs
+uint64_t g_began_ns = 0;      // the last one
+uint64_t g_check = 0;         // its number; one that is not the last is void
 uint64_t g_timer = 0;
 // When each name was last given to the service, for one that keeps failing
 std::map<std::string, uint64_t> g_registered_ns;
@@ -356,8 +358,8 @@ IC_Task<std::optional<std::vector<std::string>>> addresses() {
 
 // One check of everything. Only one runs at a time.
 IC_Task<void> check() {
-  const uint64_t began = IC_API::time();
-  g_running_since = began;
+  const uint64_t mine = ++g_check;
+  g_running_since = g_began_ns = IC_API::time();
   Found found;
   const std::string domain = store::domain();
   if (dns::valid_name(domain)) {
@@ -375,8 +377,8 @@ IC_Task<void> check() {
   found.mx_found = co_await hosts_of(domain);
   found.mx_wanted = co_await gateway_hosts(found.mx_found);
   found.checked_ns = IC_API::time();
-  // Another began meanwhile, as this one took very long
-  if (g_running_since != began) co_return;
+  // Another began meanwhile, as this one took very long, or the domain changed
+  if (mine != g_check) co_return;
   g_found = std::move(found);
   g_running_since = 0;
   // All works: nothing to look for any more
@@ -454,7 +456,9 @@ IC_Async admin_names_check_async() {
   if (webmail().empty()) IC_API::trap(k_not_told);
   // Not "busy:", which the webmail tries again only for some seconds
   if (running()) IC_API::trap("checking: a check is running");
-  if (IC_API::time() - g_found.checked_ns >= k_apart_ns) co_await check();
+  if (IC_API::time() - g_began_ns >= k_apart_ns) co_await check();
+  else if (g_found.checked_ns == 0)
+    IC_API::trap("checking: a check began just now, for another domain");
   ic_api.to_wire(record());
 }
 
@@ -472,6 +476,7 @@ void begin() {
   // What was found, or is being asked, may be about another domain
   g_found = Found{};
   g_running_since = 0;
+  ++g_check;
   if (webmail().empty()) return;
   if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())))
     IC_API::trap("could not begin the checks of the domain's records");
@@ -535,7 +540,7 @@ void dev_names_real() {
 void dev_names_tick() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
-  g_found.checked_ns = 0;
+  g_began_ns = 0;
   tick();
   ic_api.to_wire(CandidTypeBool{since() != 0});
 }

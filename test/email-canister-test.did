@@ -372,9 +372,10 @@ service : () -> {
     "admin_set_bridge" : (principal) -> ();
     "admin_settings" : () -> (Settings) query;
     // Null when the deployment was not told its webmail's id, and so checks
-    // nothing. After the one-time link was used it checks by itself, for four
-    // weeks or until everything works, and it registers a name with the IC's
-    // custom-domain service once the name's DNS records are right.
+    // nothing. Once the one-time link is used, or an admin changes the mail
+    // domain, it checks by itself, for four weeks or until everything works.
+    // It registers a name with the IC's custom-domain service once the name's
+    // DNS records are right.
     "admin_names" : () -> (opt Names) query;
     // Checks now, which takes some seconds; within 15 seconds of the last
     // check it replies what that found, and while another runs it refuses

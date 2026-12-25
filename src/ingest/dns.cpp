@@ -191,7 +191,8 @@ IC_Task<Answer> ask(std::string query, std::string transform,
         co_await fetch(std::string(k_resolvers[i]) + "?dns=" + query,
                        std::move(headers), transform, context);
     if (i == 0) first = answer;
-    if (answer.status != first.status || answer.text != first.text)
+    if (answer.status == 502 || answer.status != first.status ||
+        answer.text != first.text)
       co_return Answer{};
   }
   co_return first;

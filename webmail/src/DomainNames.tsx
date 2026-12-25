@@ -98,26 +98,26 @@ function MailRecords({ found, domain }: { found: Names; domain: string }) {
       <p className="status">
         Mail: {now ? 'MX records are missing or wrong' : stateOf('unknown')}
       </p>
+      <p className="hint">
+        Change these last, once {domain} works above. From then on, mail for{' '}
+        {domain} arrives here, and no longer at the mail service that the domain
+        has today. Each value is a priority and a host: some providers have a
+        field for each.
+      </p>
+      {missing.length > 0 && (
+        <Records
+          records={missing.map((value) => ({
+            name: domain,
+            type: 'MX',
+            value,
+          }))}
+        />
+      )}
       {extra.length > 0 && (
         <p className="warning">
-          Remove these MX records, or mail keeps going there: {extra.join(', ')}
+          Remove these MX records too, or mail keeps going there:{' '}
+          {extra.join(', ')}
         </p>
-      )}
-      {missing.length > 0 && (
-        <>
-          <p className="hint">
-            Set these last. From then on, mail for {domain} arrives here, and no
-            longer at the mail service that the domain has today. Each value is
-            a priority and a host: some providers have a field for each.
-          </p>
-          <Records
-            records={missing.map((value) => ({
-              name: domain,
-              type: 'MX',
-              value,
-            }))}
-          />
-        </>
       )}
     </>
   )

@@ -46,6 +46,9 @@ async function follow(browser: Browser, link: string, seed?: string) {
   return { context, page }
 }
 
+// What the page says of the link; the update banner is an empty status there
+const notice = (page: Page) => page.getByRole('status').filter({ hasText: /./ })
+
 const refusal = (page: Page) =>
   page.getByRole('heading', { name: 'This link does not work' })
 
@@ -63,9 +66,7 @@ test('the link makes who signs in the administrator, once', async ({
   browser,
 }) => {
   const { context, page } = await follow(browser, `#claim=${CODE}`)
-  await expect(page.getByRole('status')).toContainText(
-    'makes you the administrator'
-  )
+  await expect(notice(page)).toContainText('makes you the administrator')
   // Not in the address, where a history or a screenshot would keep it
   expect(page.url()).not.toContain(CODE)
   await signInAgain(page, USER_A)
@@ -101,10 +102,9 @@ test('the link is still there when the webmail could not load at first', async (
   expect(page.url()).not.toContain(CODE)
   // It loads again by itself
   failing = false
-  await expect(page.getByRole('status')).toContainText(
-    'makes you the administrator',
-    { timeout: 20_000 }
-  )
+  await expect(notice(page)).toContainText('makes you the administrator', {
+    timeout: 20_000,
+  })
   expect(page.url()).not.toContain(CODE)
   await context.close()
 })
