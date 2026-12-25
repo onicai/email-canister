@@ -186,7 +186,7 @@ test('the page shows the look there is, and holds still while it saves', async (
     if (!holding) return route.continue()
     held.push(() => route.continue())
   })
-  await look.getByLabel('Main colour').fill('#0055aa')
+  await look.getByLabel('Main colour').fill('#aa5500')
   await look.getByRole('button', { name: 'Save the look' }).click()
   await expect.poll(() => held.length).toBeGreaterThan(0)
   await expect(tagline).toBeDisabled()
@@ -195,7 +195,7 @@ test('the page shows the look there is, and holds still while it saves', async (
   for (const go of held) await go()
   await loaded
   await expect(tagline).toHaveValue('Newer', { timeout: 30_000 })
-  await expect(look.getByLabel('Main colour')).toHaveValue('#0055aa')
+  await expect(look.getByLabel('Main colour')).toHaveValue('#aa5500')
   await page.unrouteAll({ behavior: 'ignoreErrors' })
   await context.close()
 })
