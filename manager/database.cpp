@@ -126,7 +126,7 @@ CREATE TABLE deployments(
 ) WITHOUT ROWID;
 CREATE TABLE parts( -- the canisters of the deployments: jobs.h
   canister TEXT PRIMARY KEY,
-  deployment TEXT NOT NULL,
+  deployment TEXT NOT NULL, -- its backend; empty once it is no part any more
   part INTEGER NOT NULL,
   -- Its own freezing threshold in seconds, while the manager lowered it, and
   -- when to try to put it back
@@ -167,6 +167,7 @@ CREATE TABLE job_parts( -- what a job does to each canister
   snapshots_before TEXT NOT NULL DEFAULT '',
   delete_ns INTEGER NOT NULL DEFAULT 0, -- when to delete the snapshot
   deleted INTEGER NOT NULL DEFAULT 0, -- 1 once that is done
+  undone INTEGER NOT NULL DEFAULT 0, -- 1 when this part went back by itself
   PRIMARY KEY(job, part)
 ) WITHOUT ROWID;
 CREATE INDEX jobs_open ON jobs(id) WHERE ended_ns = 0;

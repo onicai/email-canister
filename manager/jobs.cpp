@@ -102,18 +102,6 @@ const char *among_text(jobs::Among among) {
   return "";
 }
 
-// Replies the job's part in hand from its row
-void read_part(jobs::Job &job) {
-  Query row("SELECT target, old_sha256, snapshot, snapshots_before FROM "
-            "job_parts WHERE job = ? AND part = ?",
-            job.id, job.part);
-  if (!row.next()) IC_API::trap("the job has no such part");
-  job.on = row.text(0);
-  job.old_sha256 = row.text(1);
-  job.snapshot = row.text(2);
-  job.snapshots_before = row.text(3);
-}
-
 // Whether an upgrade may begin now. In the last group, many deployments follow
 // each other: there it does not wait for the last look at the ones before.
 bool may_begin(const jobs::Job &job) {
@@ -146,22 +134,25 @@ Job add(const Job &job) {
       job.proposal, job.of, now());
   const int64_t id = db::last_insert_id(database::connection());
   if (job.kind == k_restore)
-    // A part that this upgrade did not come to, but a later one did, goes back
-    // too, to what it was before that: else the backend and the webmail would
-    // be of two releases. A snapshot whose deletion was under way when people
-    // decided is gone by now: the job then says so.
+    // To before this upgrade. A part that it did not change, or that went back
+    // by itself, goes back to before the next upgrade that did change it: else
+    // the backend and the webmail would be of two releases. Only what is part
+    // of the deployment still. A snapshot whose deletion was under way when
+    // people decided is gone by now: the job then says so.
     run("INSERT INTO job_parts(job, part, target, old_sha256, snapshot) "
-        "SELECT ?1, p.part, target, old_sha256, snapshot FROM job_parts p "
+        "SELECT ?1, p.part, p.target, p.old_sha256, p.snapshot "
+        "FROM job_parts p JOIN parts s ON s.canister = p.target AND "
+        "s.part = p.part AND s.deployment = ?3 "
         "WHERE p.job = (SELECT min(q.job) FROM job_parts q JOIN jobs u "
-        "ON u.id = q.job WHERE q.part = p.part AND q.job >= ?2 AND "
-        "u.canister = ?3 AND u.kind = 'upgrade' AND "
-        "(q.snapshot != '' OR q.deleted != 0))",
+        "ON u.id = q.job WHERE q.target = p.target AND q.part = p.part AND "
+        "q.job >= ?2 AND u.canister = ?3 AND u.kind = 'upgrade' AND "
+        "q.undone = 0 AND (q.snapshot != '' OR q.deleted != 0))",
         id, job.of, job.canister);
   else
     run("INSERT INTO job_parts(job, part, target) SELECT ?, part, canister "
         "FROM parts WHERE deployment = ?",
         id, job.canister);
-  if (job.kind != k_upgrade)
+  if (job.kind == k_hand_back)
     run("UPDATE jobs SET part = (SELECT max(part) FROM job_parts WHERE "
         "job = ?1) WHERE id = ?1",
         id);
@@ -180,7 +171,8 @@ std::string restorable(int64_t upgrade) {
              "snapshot != ''",
              upgrade) == 0)
     IC_API::trap("the upgrade has no snapshot of the backend");
-  if (number("SELECT count(*) FROM job_parts WHERE job = ? AND deleted != 0",
+  if (number("SELECT count(*) FROM job_parts WHERE job = ? AND deleted != 0 "
+             "AND undone = 0",
              upgrade) != 0)
     IC_API::trap("the upgrade has no snapshot of all its parts any more");
   return job->canister;
@@ -277,9 +269,10 @@ int64_t part_before(const Job &job, int64_t part, Among among) {
 
 void turn_to(Job &job, int64_t part, const std::string &step) {
   save(job);
-  job.part = part;
-  job.sent = 0;
-  read_part(job);
+  run("UPDATE jobs SET part = ?, sent = 0 WHERE id = ?", part, job.id);
+  const std::optional<Job> turned = one("WHERE id = ?", job.id);
+  if (!turned) IC_API::trap("the job has no such part");
+  job = *turned;
   go(job, step);
 }
 
@@ -366,16 +359,25 @@ void snapshot_deleted(const Snapshot &old) {
               old.canister);
 }
 
+void went_back(const Job &job) {
+  keep_snapshot(job.id, job.part,
+                static_cast<int64_t>(rules::present().keep_seconds));
+  // The backend's snapshot can still be wanted, for its mail
+  if (job.part != k_backend)
+    run("UPDATE job_parts SET undone = 1 WHERE job = ? AND part = ?", job.id,
+        job.part);
+}
+
 void keep_snapshot(int64_t job, int64_t part, int64_t seconds) {
   run("UPDATE job_parts SET delete_ns = ? WHERE job = ? AND part = ?",
       now() + seconds * k_second_ns, job, part);
 }
 
 std::optional<Reserve> lowered(int64_t settled_ns) {
-  Query row("SELECT s.canister, reserve FROM parts s JOIN deployments d "
-            "ON d.canister = s.deployment WHERE reserve != 0 "
-            "AND reserve_next_ns <= ?1 AND d.ended_ns = 0 AND NOT EXISTS "
-            "(SELECT 1 FROM jobs j WHERE j.canister = d.canister AND "
+  // Also of a deployment that ended, as the manager can lack only one part
+  Query row("SELECT s.canister, reserve FROM parts s WHERE reserve != 0 "
+            "AND reserve_next_ns <= ?1 AND NOT EXISTS "
+            "(SELECT 1 FROM jobs j WHERE j.canister = s.deployment AND "
             "(j.ended_ns = 0 OR j.ended_ns > ?2)) AND NOT EXISTS "
             "(SELECT 1 FROM job_parts p JOIN jobs u ON u.id = p.job WHERE "
             "p.target = s.canister AND p.snapshot != '' AND "

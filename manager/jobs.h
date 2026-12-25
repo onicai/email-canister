@@ -64,8 +64,8 @@ struct Job {
 };
 
 // Queues the job, and replies it with its id and its first part in hand. A
-// restore and a hand-back begin with the last part, so that the backend, whose
-// id names the deployment, is the last one.
+// hand-back begins with the last part, so that the backend, whose id names the
+// deployment, is the last one.
 Job add(const Job &job);
 // A proposal that took effect
 void add_restore(int64_t proposal, int64_t upgrade);
@@ -119,6 +119,9 @@ std::vector<Snapshot> kept_snapshots(const std::string &canister);
 std::vector<Snapshot> snapshots_of(int64_t job);
 void snapshot_deleted(const Snapshot &old);
 void keep_snapshot(int64_t job, int64_t part, int64_t seconds);
+// The part in hand runs again what it ran before the upgrade: its snapshot is
+// past its use after a while, and a restore of the upgrade does without it
+void went_back(const Job &job);
 
 // A canister's own freezing threshold, while the manager lowered it
 struct Reserve {

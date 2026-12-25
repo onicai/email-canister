@@ -187,11 +187,13 @@ rules::Settings load(int64_t id) {
   return s;
 }
 
-// Whether the canister is part of another deployment than this one. Also of one
-// that gets no more releases: it can still be handed back.
+// Whether the canister is part of another deployment than this one. A webmail
+// can go to another backend once its own deployment ended, but a backend names
+// its deployment until it is handed back.
 bool taken(const std::string &canister, const std::string &deployment) {
-  return number("SELECT count(*) FROM parts WHERE canister = ? AND "
-                "deployment != ?",
+  return number("SELECT count(*) FROM parts p JOIN deployments d ON "
+                "d.canister = p.deployment WHERE p.canister = ? AND "
+                "d.canister != ? AND (d.ended_ns = 0 OR p.part = 0)",
                 canister, deployment) != 0;
 }
 
@@ -211,13 +213,16 @@ void add_deployment(const rules::Deployment &added) {
           "ended_ns = 0 WHERE ended_ns != 0",
           added.backend, now()) == 0)
     return; // it has it already
-  run("DELETE FROM parts WHERE deployment = ? AND canister NOT IN (?, ?, ?)",
+  // One that is no part any more is kept until it has its own reserve again
+  run("UPDATE parts SET deployment = '' WHERE deployment = ? AND "
+      "canister NOT IN (?, ?, ?)",
       added.backend, added.backend, added.webmail, added.domain);
-  // One that stays keeps the reserve that is still to be put back
+  run("DELETE FROM parts WHERE deployment = '' AND reserve = 0");
   for (size_t part = 0; part < parts.size(); ++part)
     if (!parts[part].empty())
       run("INSERT INTO parts(canister, deployment, part) VALUES(?, ?, ?) "
-          "ON CONFLICT(canister) DO UPDATE SET part = excluded.part",
+          "ON CONFLICT(canister) DO UPDATE SET part = excluded.part, "
+          "deployment = excluded.deployment",
           parts[part], added.backend, part);
 }
 

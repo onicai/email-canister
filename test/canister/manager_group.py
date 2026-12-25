@@ -24,7 +24,7 @@ from .fake_backend import (
     webmail_settings,
 )
 from .support import ROOT, number, outer, records, text, wait_until
-from .test_manager import level, new_id, settings
+from .test_manager import deployment, level, new_id, release_action, settings
 from .toolchain import call_canister_api
 
 MIB = 1 << 20
@@ -125,12 +125,7 @@ class Group:  # pylint: disable=too-many-public-methods
 
     def deployment(self, canister: str) -> str:
         """The action that adds it"""
-        backend_id, webmail, *domain = (self.ids[part] for part in PARTS[canister])
-        last = f'opt principal "{domain[0]}"' if domain else "null"
-        return (
-            f'add_deployment = record {{ backend = principal "{backend_id}"; '
-            f'webmail = principal "{webmail}"; domain = {last} }}'
-        )
+        return deployment(*(self.ids[part] for part in PARTS[canister]))
 
     def add(self, canister: str) -> None:
         """Gives the manager control of all parts, and adds the deployment"""
@@ -233,11 +228,7 @@ class Group:  # pylint: disable=too-many-public-methods
         webmail = webmail or webmail_module(version)
         self.upload("backend", wasm)
         self.upload("webmail", webmail)
-        self.settle(
-            f'release = record {{ version = "{version}"; '
-            f'backend_sha256 = "{sha(wasm)}"; webmail_sha256 = "{sha(webmail)}"; '
-            "urgent = false }"
-        )
+        self.settle(release_action(version, sha(wasm), sha(webmail)))
 
     def next_version(self) -> str:
         self.releases += 1

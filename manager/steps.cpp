@@ -64,6 +64,7 @@ int64_t g_run_ns = 400 * k_second_ns;
 const int64_t k_margin_ns = 120 * k_second_ns;
 // What it leaves for stopping the canister before that
 const int64_t k_stopping_ns = 120 * k_second_ns;
+const int64_t k_way_back_ns = k_margin_ns + k_stopping_ns;
 
 const int64_t k_max_tries = 5;
 // Of a step back to the snapshot, 10 seconds apart: after a big install, the IC
@@ -148,6 +149,11 @@ int64_t soon(int64_t seconds) {
   return std::min(seconds, g_grace_ns / k_second_ns);
 }
 
+// For how long the backend refuses mail
+int64_t hold_ns() {
+  return static_cast<int64_t>(rules::present().hold_seconds) * k_second_ns;
+}
+
 // What the timers run, each time in a call of its own: when it traps, the
 // timers go on
 IC_Async work();
@@ -191,7 +197,7 @@ IC_Task<IC_CallResult<T>> made(std::string step,
     IC_API::set_timer(0, on_timer);
   }
 #endif
-  if (step != "health") go_on(); // that one has less
+  if (step != "health" && step != "info") go_on(); // those have less
   IC_CallResult<T> result = co_await std::move(call);
 #ifdef MANAGER_TEST_HOOKS
   if (injected(step, "trap")) {
@@ -421,24 +427,34 @@ IC_Task<IC_CallResult<IC_CallReply>> info_call(std::string canister) {
       .change_timeout(k_health_seconds);
 }
 
-// Asks the deployment how it is. Nothing when it gives no answer; an answer
-// that is no health record traps, and the next run tries again.
-IC_Task<std::optional<Health>> ask_health(Job &job, uint64_t run) {
+// Asks a part how it is. Nothing when it gives no answer, and `none` then
+// replies whether it has no such method, or refuses. An answer that cannot be
+// decoded traps, and the next run tries again.
+IC_Task<std::optional<IC_CallReply>>
+answer_of(Job &job, uint64_t run, std::string method,
+          IC_Task<IC_CallResult<IC_CallReply>> call, bool *none = nullptr) {
   // Counted before the call, as a trap undoes what follows it
   ++job.tries;
   jobs::save(job);
   // So that a trap costs less of the time for which mail is refused
   g_run_until = now() + std::min<int64_t>(g_run_ns, 90 * k_second_ns);
   IC_CallResult<IC_CallReply> reply =
-      co_await made("health", health_call(job.canister));
+      co_await made(std::move(method), std::move(call));
   if (gone(run)) co_return std::nullopt;
-  if (!reply) {
-    // The IC says so, not the version: the check has a limit of its own
-    if (job.step == "check" && !refused(reply.error())) --job.tries;
-    job.note = plain(job.step + ": " + reply.error().to_string());
-    jobs::save(job);
-    co_return std::nullopt;
-  }
+  if (reply) co_return std::move(*reply);
+  const bool refuses = refused(reply.error());
+  if (none) *none = refuses;
+  // The IC says so, not the version: the check has a limit of its own
+  if (job.step == "check" && !refuses) --job.tries;
+  job.note = plain(job.step + ": " + reply.error().to_string());
+  jobs::save(job);
+  co_return std::nullopt;
+}
+
+IC_Task<std::optional<Health>> ask_health(Job &job, uint64_t run) {
+  std::optional<IC_CallReply> reply =
+      co_await answer_of(job, run, "health", health_call(job.canister));
+  if (!reply) co_return std::nullopt;
   Health health;
   uint64_t mailboxes = 0;
   uint64_t need_repair = 0;
@@ -469,20 +485,11 @@ struct Info {
   std::optional<std::string> website; // only a bare domain's has one
 };
 
-// As ask_health. `none` replies whether it has no such method, or refuses.
-IC_Task<std::optional<Info>> ask_info(Job &job, uint64_t run, bool &none) {
-  ++job.tries;
-  jobs::save(job);
-  g_run_until = now() + std::min<int64_t>(g_run_ns, 90 * k_second_ns);
-  IC_CallResult<IC_CallReply> reply = co_await made("info", info_call(job.on));
-  if (gone(run)) co_return std::nullopt;
-  if (!reply) {
-    none = refused(reply.error());
-    if (job.step == "check" && !none) --job.tries;
-    job.note = plain(job.step + ": " + reply.error().to_string());
-    jobs::save(job);
-    co_return std::nullopt;
-  }
+IC_Task<std::optional<Info>> ask_info(Job &job, uint64_t run,
+                                      bool *none = nullptr) {
+  std::optional<IC_CallReply> reply =
+      co_await answer_of(job, run, "info", info_call(job.on), none);
+  if (!reply) co_return std::nullopt;
   Info info;
   std::string network;
   std::vector<std::string> domains;
@@ -554,16 +561,20 @@ IC_Task<bool> look(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   if (job.part != jobs::k_backend) {
-    bool none = false;
-    const std::optional<Info> info = co_await ask_info(job, run, none);
-    if (gone(run)) co_return false;
-    if (!info && !none && job.tries < k_max_tries) {
+    // Before it asks once more: an answer that traps never gets further
+    bool none = job.tries >= k_max_tries;
+    std::optional<Info> info;
+    if (!none) {
+      info = co_await ask_info(job, run, &none);
+      if (gone(run)) co_return false;
+    }
+    if (!info && !none) {
       jobs::again(job, soon(30));
       co_return false;
     }
     job.note = info ? misplaced(job, *info)
                     : plain(subject(job) +
-                            " says nothing of itself, as an "
+                            " says nothing of itself that can be read, as an "
                             "asset canister: " +
                             job.note);
     if (!job.note.empty()) {
@@ -851,13 +862,18 @@ void settled(Job &job, const std::string &present) {
   const bool undone = job.step == "undo_start";
   const bool old = present == job.old_sha256;
   // It runs what it ran before, so there is nothing to go back from
-  if (upgrade && old && !job.snapshot.empty())
-    jobs::keep_snapshot(job.id, job.part,
-                        static_cast<int64_t>(rules::present().keep_seconds));
+  if (upgrade && old && !job.snapshot.empty()) jobs::went_back(job);
   // When this one could not go back, the others stay as well
   const int64_t before = jobs::part_before(job, job.part, jobs::Among::Kept);
   if (before >= 0 && (undone || (upgrade && old))) {
     jobs::turn_to(job, before, "undo_stop");
+    return;
+  }
+  // The backend passed its check and stays new, so mail comes in: only the last
+  // look ends the job then
+  if (upgrade && before >= 0 && job.held_until_ns > now()) {
+    rules::halt(job.on + " cannot go back: " + job.note);
+    jobs::turn_to(job, jobs::k_backend, "finish");
     return;
   }
   // A release that people withdrew halfway is no failure
@@ -911,9 +927,8 @@ void checked(Job &job) {
     return;
   }
   // A backend that had the release already refuses no mail
-  const bool held =
-      jobs::part_after(job, -1, jobs::Among::Changed) == jobs::k_backend;
-  jobs::turn_to(job, jobs::k_backend, held ? "finish" : "watch");
+  jobs::turn_to(job, jobs::k_backend,
+                job.held_until_ns != 0 ? "finish" : "watch");
 }
 
 IC_Task<bool> check_webmail(Job job, uint64_t run) {
@@ -921,18 +936,15 @@ IC_Task<bool> check_webmail(Job job, uint64_t run) {
   if (first) job.asked_ns = now(); // since when it asks
   // The IC can be slow, so it has as long as a hold, but not longer than the
   // backend can still go back with it. It is asked at least once.
-  int64_t until =
-      job.asked_ns +
-      static_cast<int64_t>(rules::present().hold_seconds) * k_second_ns;
+  int64_t until = job.asked_ns + hold_ns();
   if (job.held_until_ns != 0)
-    until = std::min(until, job.held_until_ns - k_margin_ns - k_stopping_ns);
+    until = std::min(until, job.held_until_ns - k_way_back_ns);
   if (job.tries >= k_max_tries || (!first && now() >= until)) {
     job.note = plain(subject(job) + " gives no answer: " + job.note);
     jobs::go(job, "undo_stop");
     co_return true;
   }
-  bool none = false;
-  const std::optional<Info> info = co_await ask_info(job, run, none);
+  const std::optional<Info> info = co_await ask_info(job, run);
   if (gone(run)) co_return false;
   if (!info) {
     jobs::again(job, soon(10));
@@ -948,12 +960,8 @@ IC_Task<bool> check(Job job, uint64_t run) {
   if (job.asked_ns == 0) job.asked_ns = now(); // since when it asks
   // Until when there is time to go back before mail comes in
   const int64_t until =
-      (job.held_until_ns != 0
-           ? job.held_until_ns
-           : job.asked_ns +
-                 static_cast<int64_t>(rules::present().hold_seconds) *
-                     k_second_ns) -
-      k_margin_ns - k_stopping_ns;
+      (job.held_until_ns != 0 ? job.held_until_ns : job.asked_ns + hold_ns()) -
+      k_way_back_ns;
   const bool enough = job.tries >= k_max_tries || now() >= until;
   if (enough && job.held_until_ns != 0) {
     job.note = plain("the new version gives no answer any more: " + job.note);
@@ -985,10 +993,8 @@ IC_Task<bool> check(Job job, uint64_t run) {
   // The first time only: a hold does not get longer, nor is it longer than
   // what the manager asked for
   if (job.held_until_ns == 0)
-    job.held_until_ns =
-        std::min(static_cast<int64_t>(*health->held_until_ns),
-                 now() + static_cast<int64_t>(rules::present().hold_seconds) *
-                             k_second_ns);
+    job.held_until_ns = std::min(static_cast<int64_t>(*health->held_until_ns),
+                                 now() + hold_ns());
   if (!job.note.empty()) {
     jobs::go(job, "undo_stop");
     co_return true;
@@ -996,8 +1002,7 @@ IC_Task<bool> check(Job job, uint64_t run) {
   if (health->waiting != 0) {
     // When there is no more time, the next look at `until` would only say that
     // it gives no answer
-    if (now() + 5 * k_second_ns <
-        job.held_until_ns - k_margin_ns - k_stopping_ns) {
+    if (now() + 5 * k_second_ns < job.held_until_ns - k_way_back_ns) {
       jobs::again(job, 5);
       co_return false;
     }
@@ -1079,8 +1084,7 @@ IC_Task<bool> finish(Job job, uint64_t run) {
 IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
   bool silent = false;
   if (job.tries < k_max_tries && job.part != jobs::k_backend) {
-    bool none = false;
-    const std::optional<Info> info = co_await ask_info(job, run, none);
+    const std::optional<Info> info = co_await ask_info(job, run);
     if (gone(run)) co_return false;
     if (!info) {
       jobs::again(job, soon(20));
@@ -1152,16 +1156,14 @@ IC_Task<bool> look_back(Job job, uint64_t run) {
   }
   job.note.clear();
   // Each of them, before the first one is stopped
-  if (const int64_t before = jobs::part_before(job, job.part, jobs::Among::All);
-      before >= 0) {
-    jobs::turn_to(job, before, "look_back");
+  if (const int64_t next = jobs::part_after(job, job.part, jobs::Among::All);
+      next >= 0) {
+    jobs::turn_to(job, next, "look_back");
     co_return true;
   }
   // An upgrade can be undone before its last look
   jobs::end_watch(job.canister);
-  jobs::turn_to(job,
-                jobs::part_before(job, jobs::k_domain + 1, jobs::Among::All),
-                "undo_stop");
+  jobs::go(job, "undo_stop"); // from the last part on
   co_return true;
 }
 
@@ -1278,10 +1280,8 @@ IC_Task<bool> step(uint64_t run) {
       status ? !contains_text(status->settings.controllers, g_self)
              : not_ours(status.error());
   if (!status || dismissed) {
-    // A hand-back whose answer was lost took effect. A webmail that is not the
-    // manager's any more cannot keep the backend from being handed back.
-    if (job.step == "hand_back" && dismissed &&
-        (job.asked_ns > 1 || job.part != jobs::k_backend)) {
+    // A hand-back whose answer was lost took effect
+    if (job.step == "hand_back" && dismissed && job.asked_ns > 1) {
       given(job);
       co_return true;
     }
@@ -1292,6 +1292,14 @@ IC_Task<bool> step(uint64_t run) {
     const bool untouched = before_stop(job) || job.step == "look_back" ||
                            job.step == "hand_back" || job.step == "watch";
     if (++job.unseen >= k_max_tries && (untouched || dismissed)) {
+      // A webmail that is not the manager's any more cannot keep the backend
+      // from being handed back
+      if (job.step == "hand_back" && dismissed && job.part != jobs::k_backend) {
+        database::log("", job.on + " is not handed back: " + plain(why));
+        job.unseen = 0;
+        given(job);
+        co_return true;
+      }
       if (!job.note.starts_with("its status: "))
         job.note = plain(why + "; " + job.note);
       if (dismissed)

@@ -15,13 +15,14 @@ from typing import Dict, Optional, Tuple
 
 import pytest
 
-from .fake_backend import webmail_module, webmail_settings
+from .fake_backend import module, webmail_module, webmail_settings
 from .manager_group import (
     DOMAIN_OF,
     FAR,
     MANAGER,
     NEAR,
     PARTS,
+    SLEEPER,
     WEBMAIL,
     WEBSITE,
     Group,
@@ -32,6 +33,7 @@ from .manager_group import (
     sha,
 )
 from .support import ROOT, text, wait_until
+from .test_manager import deployment, new_id
 from .test_webmail_canister import look
 
 WEB, DOMAIN = WEBMAIL[FAR], DOMAIN_OF[FAR]
@@ -95,22 +97,27 @@ def test__all_parts_get_the_release(group: Group) -> None:
     assert order == sorted(order, reverse=True)  # newest first
 
 
-@pytest.mark.parametrize("part", [WEB, DOMAIN])
 @pytest.mark.parametrize(
-    "step, how, ends",
+    "part, step, how, ends",
     [
-        ("stop", "refuse", "restored"),
-        ("snapshot", "vanish", "restored"),
-        ("install", "refuse", "restored"),
-        ("install", "vanish", "restored"),
-        ("stop", "lose", "done"),
-        ("snapshot", "lose", "done"),
-        ("install", "lose", "done"),
-        ("start", "refuse", "done"),
-        ("info", "refuse", "failed"),
-        ("info", "vanish", "done"),
-        ("snapshot", "trap", "done"),
-        ("install", "trap", "done"),
+        # At the last part, so that all three go back
+        (DOMAIN, "stop", "refuse", "restored"),
+        (DOMAIN, "snapshot", "vanish", "restored"),
+        (DOMAIN, "install", "refuse", "restored"),
+        (DOMAIN, "install", "vanish", "restored"),
+        (DOMAIN, "stop", "lose", "done"),
+        (DOMAIN, "snapshot", "lose", "done"),
+        (DOMAIN, "install", "lose", "done"),
+        (DOMAIN, "start", "refuse", "done"),
+        (DOMAIN, "info", "refuse", "failed"),
+        (DOMAIN, "info", "vanish", "done"),
+        (DOMAIN, "snapshot", "trap", "done"),
+        (DOMAIN, "install", "trap", "done"),
+        # In the middle, where it goes on to the next part, or back from it
+        (WEB, "install", "vanish", "restored"),
+        (WEB, "install", "lose", "done"),
+        (WEB, "install", "trap", "done"),
+        (WEB, "info", "refuse", "failed"),
     ],
 )
 def test__all_parts_have_the_same_version_after_a_failure(
@@ -191,6 +198,58 @@ def test__a_webmail_that_stays_silent_is_not_waited_for_too_long(
     assert hashes(group) == old
 
 
+def test__a_webmail_with_an_unreadable_answer_goes_back_in_time(
+    group: Group,
+) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    version = f"2.0.{group.releases + 1}"
+    until = time.time_ns() + 390 * 10**9
+    group.fail("", "", grace=5, run=400)
+    # Reading it traps, and only a run that is over is tried again
+    release(
+        group,
+        backend=backend(version, held_until_ns=until),
+        webmail=module(f"unreadable {version}", {"info": b"DIDL\0\1\x71\2no"}),
+    )
+    group.went("restored")
+    assert hashes(group) == old
+
+
+def test__a_webmail_with_an_unreadable_answer_holds_nobody_up(group: Group) -> None:
+    put_old(group, FAR)
+    version = group.next_version()
+    known = module(f"unreadable {version}", {"info": b"DIDL\0\1\x71\2no"})
+    group.approve(backend(version), version, known)
+    group.withdraw()
+    group.install(WEB, known)
+    group.fail("", "", grace=5, run=5)
+    release(group)
+    group.went("failed")
+    assert "says nothing of itself that can be read" in group.note()
+    assert group.paused() and not group.snapshots(FAR)
+
+
+def test__mail_comes_in_when_only_the_webmail_cannot_go_back(group: Group) -> None:
+    put_old(group, FAR)
+    group.fail(f"start {group.ids[WEB]}", "vanish", grace=60)
+    wanted = release(group)
+
+    def starts() -> bool:
+        job = group.job()
+        return text(job, "step") == "start" and text(job, "part") == "webmail"
+
+    wait_until(starts, "the webmail's start", 240)
+    theirs = webmail_module("9.9.6")
+    group.upgrade_by_hand(theirs, WEB)
+    group.went("failed")
+    # It ended the hold, and did not leave that to the time
+    job = f"job {group.newest()}, upgrade of {group.ids[FAR]}"
+    assert f"{job}: finish" in group.events() and group.paused()
+    ran = hashes(group)
+    assert ran[FAR] == wanted[FAR] and ran[WEB] == sha(theirs)
+
+
 def test__a_release_withdrawn_halfway_goes_back(group: Group) -> None:
     put_old(group, FAR)
     old = hashes(group)
@@ -219,8 +278,14 @@ def test__too_late_only_the_webmail_goes_back(group: Group) -> None:
     group.went("failed")
     assert "too late to restore by itself" in group.note() and group.paused()
     assert hashes(group) == {**old, FAR: wanted[FAR]}
-    # Until people decide: to go back
-    group.settle(f"restore = {group.newest()} : nat64")
+    # A second try is no better, and takes the first one's webmail snapshot
+    undone = group.newest()
+    group.settle("resume")
+    group.try_again(FAR)
+    group.went("restored")
+    assert hashes(group) == {**old, FAR: wanted[FAR]}
+    # Until people decide: to go back, for which the backend's is enough
+    group.settle(f"restore = {undone} : nat64")
     group.went("restored")
     assert hashes(group) == old
 
@@ -345,11 +410,22 @@ def test__a_part_that_is_not_the_deployments_stops_it(
     assert not group.snapshots(FAR)
 
 
+def hand_back(group: Group) -> None:
+    group.settle(
+        f'hand_back = record {{ canister = principal "{group.ids[FAR]}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }}'
+    )
+    group.went("done")
+
+
 def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     group: Group,
 ) -> None:
     put_old(group, FAR)
     old = hashes(group)
+    group.change(keep=1)
+    for part in (FAR, DOMAIN):
+        group.set_reserve(part, 90)
     group.fail(f"stop {group.ids[WEB]}", "vanish", grace=60)
     release(group)
 
@@ -360,14 +436,66 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     wait_until(there, "the webmail's stop", 240)
     controllers = ("canister", "settings", "update", WEB)
     group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
-    group.fail("", "", grace=5)
+    group.fail("raise", " ".join(["refuse"] * 500), grace=5)
     group.went("restored")
     assert "no controller of its webmail" in group.events()
     assert hashes(group) == old and group.ended_at(FAR)
     group.withdraw()  # or it would get the release again
+
+    # That webmail can go to another backend now, but this backend cannot
+    def said(*parts: str) -> str:
+        ids = (group.ids[part] for part in parts)
+        return group.call(MANAGER, "propose", f"(variant {{ {deployment(*ids)} }})")
+
+    assert "part of another deployment" in said(SLEEPER, FAR)
+    group.ask("cancel", f"({new_id(said(SLEEPER, WEB))} : nat64)")
+
+    # The other two get their reserve back all the same, also the one that is no
+    # part any more
+    assert group.reserve(DOMAIN) == 30 * DAY
+    group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
     group.settle("resume")
-    group.add(FAR)
+    group.settle(deployment(group.ids[FAR], group.ids[WEB]))
     assert not group.ended_at(FAR)
+    group.fail("", "", grace=5)
+    for part in (FAR, DOMAIN):
+
+        def raised(part: str = part) -> bool:
+            group.ask("wake")
+            return group.reserve(part) == 90 * DAY
+
+        wait_until(raised, f"the reserve of {part}", 240)
+
+    # One refusal does not leave a part out of a hand-back
+    group.fail(f"status {group.ids[WEB]}", "refuse", grace=5)
+    hand_back(group)
+    assert group.ids[MANAGER] not in group.runs(WEB)
+    group.change(keep=3600)
+    group.add(FAR)
+
+
+def test__a_restore_leaves_out_what_is_no_part_any_more(group: Group) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    wanted = release(group)
+    group.went("done")
+    undone = group.newest()
+    # The manager loses the domain canister, and it is added again without it
+    controllers = ("canister", "settings", "update", DOMAIN)
+    group.run(*controllers, "--remove-controller", group.ids[MANAGER], "-f")
+    group.fail("", "", grace=5)
+    release(group)
+    group.went("failed")
+    assert group.ended_at(FAR)
+    group.withdraw()
+    group.settle("resume")
+    group.settle(deployment(group.ids[FAR], group.ids[WEB]))
+    group.settle(f"restore = {undone} : nat64")
+    group.went("restored")
+    assert hashes(group) == {**old, DOMAIN: wanted[DOMAIN]}
+    group.settle("resume")
+    hand_back(group)
+    group.add(FAR)
 
 
 def test__the_real_webmail_keeps_its_settings(group: Group) -> None:
