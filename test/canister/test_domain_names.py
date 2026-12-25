@@ -299,13 +299,14 @@ def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
     assert call("admin_set_domain", f'("{DOMAIN}")') == "()"
     assert "null" not in call("admin_names").split("checked_ns")[1]
     assert not deployment.still
-    assert call("admin_set_domain", '("example.org")') == "()"
-    told = call("admin_names")
-    assert " ready = false" in told and DOMAIN not in told
     # Not at once, however often it changes
+    deployment.check()
     asked()
+    assert call("admin_set_domain", '("example.org")') == "()"
     assert "checking: " in call("admin_names_check")
     assert not asked()
+    told = call("admin_names")
+    assert " ready = false" in told and DOMAIN not in told
     deployment.unknown("example.org")
     deployment.valid("example.org", DOMAIN_CANISTER)
     told = deployment.check()

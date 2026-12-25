@@ -456,7 +456,8 @@ IC_Async admin_names_check_async() {
   if (webmail().empty()) IC_API::trap(k_not_told);
   // Not "busy:", which the webmail tries again only for some seconds
   if (running()) IC_API::trap("checking: a check is running");
-  if (IC_API::time() - g_began_ns >= k_apart_ns) co_await check();
+  if (IC_API::time() - std::max(g_began_ns, g_found.checked_ns) >= k_apart_ns)
+    co_await check();
   else if (g_found.checked_ns == 0)
     IC_API::trap("checking: a check began just now, for another domain");
   ic_api.to_wire(record());
@@ -540,7 +541,7 @@ void dev_names_real() {
 void dev_names_tick() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
-  g_began_ns = 0;
+  g_began_ns = g_found.checked_ns = 0;
   tick();
   ic_api.to_wire(CandidTypeBool{since() != 0});
 }
