@@ -564,9 +564,11 @@ std::string wrong(const Job &job, const Info &info) {
   return misplaced(job, info);
 }
 
+const std::string k_still_wait =
+    "mailboxes that still wait for their conversion: ";
+
 std::string still_wait(const Health &health) {
-  return "mailboxes that still wait for their conversion: " +
-         std::to_string(health.waiting);
+  return k_still_wait + std::to_string(health.waiting);
 }
 
 // The steps of a job. Each replies whether to go on at once.
@@ -1049,7 +1051,9 @@ IC_Task<bool> check(Job job, uint64_t run) {
       k_way_back_ns;
   const bool enough = job.tries >= k_max_tries || now() >= until;
   if (enough && job.held_until_ns != 0) {
-    job.note = plain("the new version gives no answer any more: " + job.note);
+    // Unless the last look had an answer: mailboxes that wait
+    if (job.tries != 0 || !job.note.starts_with(k_still_wait))
+      job.note = plain("the new version gives no answer any more: " + job.note);
     jobs::go(job, "undo_stop");
     co_return true;
   }
@@ -1085,13 +1089,12 @@ IC_Task<bool> check(Job job, uint64_t run) {
     co_return true;
   }
   if (health->waiting != 0) {
-    // When there is no more time, the next look at `until` would only say that
-    // it gives no answer
+    // Also for the next look, when there is no more time then
+    job.note = still_wait(*health);
     if (now() + 5 * k_second_ns < job.held_until_ns - k_way_back_ns) {
       jobs::again(job, 5);
       co_return false;
     }
-    job.note = still_wait(*health);
     jobs::go(job, "undo_stop");
     co_return true;
   }
