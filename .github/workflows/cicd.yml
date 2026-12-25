@@ -297,9 +297,9 @@ jobs:
           - part: what the manager lets pass
             tests: test/canister/test_manager_passed.py
           - part: the parts of a deployment
-            tests: test/canister/test_manager_parts.py -k "not (after_a_failure or not_well or withdrawn)"
+            tests: test/canister/test_manager_parts.py -k "not (after_a_failure or not_well or withdrawn or too_late)"
           - part: the parts of a deployment, steps that fail
-            tests: test/canister/test_manager_parts.py -k "after_a_failure or not_well or withdrawn"
+            tests: test/canister/test_manager_parts.py -k "after_a_failure or not_well or withdrawn or too_late"
           - part: the other modules
             tests: >-
               test/canister --ignore=test/canister/test_outbox.py
