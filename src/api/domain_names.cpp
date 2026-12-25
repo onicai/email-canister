@@ -585,6 +585,8 @@ IC_Async admin_address_async(std::string method, bool add) {
   if (!present->ours(address))
     IC_API::trap("give an address under " + *present->mail_domain);
   const std::vector<std::string> &all = present->domains;
+  if (add && address == store::domain())
+    IC_API::trap("the mail domain cannot be a web address too");
   if (add && in(all, address))
     IC_API::trap("the webmail has this address already");
   if (add && all.size() >= k_max_addresses)

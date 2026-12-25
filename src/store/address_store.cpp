@@ -34,6 +34,12 @@ bool address_removed(const std::string &address, int64_t now_ns) {
   return gone && gone.integer(1, now_ns).text(2, address).done();
 }
 
+bool is_address(const std::string &name) {
+  db::Stmt select(db::control(), "SELECT 1 FROM addresses WHERE address = ? "
+                                 "AND removed_ns = 0");
+  return select && select.text(1, name).row();
+}
+
 bool see_addresses(const std::vector<std::string> &addresses, int64_t now_ns) {
   const bool first = db::setting(k_seen).empty();
   std::vector<std::string> before;

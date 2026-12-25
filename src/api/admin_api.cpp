@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 
+#include "address_store.h"
 #include "allowlist.h"
 #include "api.h"
 #include "db.h"
@@ -47,6 +48,11 @@ void admin_set_domain() {
   ic_api.from_wire(CandidTypeText{&domain});
   domain = lower(domain);
   const bool other = domain != store::domain();
+  // Its CNAME record leaves no place for MX records. A deployment set up by
+  // hand is its controllers' to judge.
+  if (other && setup::managed() && store::is_address(domain))
+    IC_API::trap("this is a web address of the webmail, and cannot be the mail "
+                 "domain too");
   if (!store::set_domain(domain)) IC_API::trap("could not store the domain");
   if (other) names::begin();
   ic_api.to_wire();
