@@ -492,7 +492,13 @@ export function AdminPanel({
         </p>
       )}
 
-      {settings && <DomainNames backend={backend} domain={settings.domain} />}
+      {settings && (
+        <DomainNames
+          key={settings.domain}
+          backend={backend}
+          domain={settings.domain}
+        />
+      )}
 
       {totals && stats && (
         <dl className="stats" data-testid="totals">

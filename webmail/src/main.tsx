@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 
 import { App } from './App'
 import { IconButton } from './Buttons'
+import { loadAgain } from './claim'
 import {
   fetchSettings,
   loadSettings,
@@ -43,7 +44,7 @@ function NotLoaded() {
       if (asking || document.visibilityState !== 'visible') return
       asking = true
       Promise.all([fetchPage(), fetchSettings('no-store')])
-        .then(() => window.location.reload())
+        .then(() => loadAgain())
         .catch(() => {})
         .finally(() => {
           asking = false

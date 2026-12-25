@@ -12,6 +12,7 @@
 #include "db.h"
 #include "dev_hooks.h"
 #include "dkim_keys.h"
+#include "domain_names.h"
 #include "ic_api.h"
 #include "ingest.h"
 #include "ingest_limits.h"
@@ -44,8 +45,10 @@ void admin_set_domain() {
   require_admin(ic_api);
   std::string domain;
   ic_api.from_wire(CandidTypeText{&domain});
-  if (!store::set_domain(lower(domain)))
-    IC_API::trap("could not store the domain");
+  domain = lower(domain);
+  const bool other = domain != store::domain();
+  if (!store::set_domain(domain)) IC_API::trap("could not store the domain");
+  if (other) names::begin();
   ic_api.to_wire();
 }
 

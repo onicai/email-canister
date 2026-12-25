@@ -57,7 +57,8 @@ std::string hex(const std::vector<uint8_t> &bytes) {
   return text;
 }
 
-// What both arguments can set; what is null or left out stays as it is
+// What both arguments can set; what is null or left out stays as it is, but
+// for a domain_canister that is left out beside a webmail
 struct Common {
   std::optional<bool> managed;
   // The canister that sends the mail; the webmail; and the one that answers
@@ -75,8 +76,9 @@ struct Common {
     if ((managed && !db::set_setting("managed", *managed ? "1" : "")) ||
         (bridge && !store::set_bridge(*bridge)) ||
         (webmail && !db::set_setting("webmail", *webmail)) ||
-        (domain_canister &&
-         !db::set_setting("domain_canister", *domain_canister)))
+        // The two are told together, so none here is none there
+        ((webmail || domain_canister) &&
+         !db::set_setting("domain_canister", domain_canister.value_or(""))))
       IC_API::trap("could not store the settings");
   }
 };

@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { IconButton } from './Buttons'
+import { linkInAddress, loadAgain } from './claim'
 import { ANSWER_MS, fetchSettings, settingsText } from './settings'
 
 // The webmail's release, from package.json at build time
@@ -17,18 +18,28 @@ export const setUnsaved = (value: boolean) => {
   unsaved = value
 }
 
-// The page again from the server, after asking when that loses work
-export function reload(): void {
+// The page again from the server, after asking when that loses work. Returns
+// whether it does so.
+export function reload(): boolean {
   if (
     unsaved &&
     !window.confirm(
       'Reload the webmail? The message being written, or the copy downloading, is lost.'
     )
   ) {
-    return
+    return false
   }
-  window.location.reload()
+  loadAgain()
+  return true
 }
+
+// A one-time link opened over a page of the webmail changes the address alone.
+// Before any other listener, which would take it for a mailbox.
+window.addEventListener('hashchange', (event) => {
+  if (!linkInAddress()) return
+  event.stopImmediatePropagation()
+  if (!reload()) window.history.replaceState(null, '', event.oldURL)
+})
 
 // The webmail's own files, on its own origin; anything else on the page, such
 // as a browser extension's style sheet, is not part of a deploy

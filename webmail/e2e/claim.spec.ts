@@ -85,6 +85,30 @@ test('the link makes who signs in the administrator, once', async ({
   expect(backend('admin_people')).not.toContain(principalOf(USER_C))
 })
 
+test('the link is still there when the webmail could not load at first', async ({
+  browser,
+}) => {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  let failing = true
+  await page.route('**/settings.json', (route) =>
+    failing ? route.fulfill({ status: 503 }) : route.fallback()
+  )
+  await page.goto(`${env.url}/#claim=${CODE}`)
+  await expect(
+    page.getByRole('heading', { name: 'The webmail could not load' })
+  ).toBeVisible()
+  expect(page.url()).not.toContain(CODE)
+  // It loads again by itself
+  failing = false
+  await expect(page.getByRole('status')).toContainText(
+    'makes you the administrator',
+    { timeout: 20_000 }
+  )
+  expect(page.url()).not.toContain(CODE)
+  await context.close()
+})
+
 test('a link opened over the webmail works too, also when the answer is lost', async ({
   browser,
 }) => {

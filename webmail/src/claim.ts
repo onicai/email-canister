@@ -1,7 +1,8 @@
 // The one-time link that makes its first user the admin of a new deployment:
 // this page with #claim=<code>. The code is taken out of the address as this
-// module loads, before anything else reads it, and is kept in memory only: a
-// reload forgets it, and the link opened again brings it back.
+// module loads, before anything else reads it, and is kept in memory only:
+// the browser's own reload forgets it, and the link opened again brings it
+// back.
 
 import { errorText, type Backend, type Me } from './api'
 
@@ -20,13 +21,14 @@ function take(): string | null {
 
 let code = take()
 
-// Opened over a page of the webmail, the link changes the address alone. Before
-// any other listener, which would take it for a mailbox.
-window.addEventListener('hashchange', (event) => {
-  if (!window.location.hash.startsWith(PREFIX)) return
-  event.stopImmediatePropagation()
+export const linkInAddress = () => window.location.hash.startsWith(PREFIX)
+
+// Loads the page again, with the link if it was not used yet
+export function loadAgain(): void {
+  if (code !== null && !linkInAddress())
+    window.history.replaceState(null, '', PREFIX + code)
   window.location.reload()
-})
+}
 
 export const linkWaits = () => code !== null
 

@@ -217,8 +217,13 @@ def test__a_name_is_registered_once_its_records_are_right(
     assert state_of(deployment.check(), MAIL) == "registering: "
     # One that failed is asked for again, but not at every check
     deployment.registered(MAIL, deployment.webmail, "An unexpected error occurred")
-    assert state_of(deployment.check(), MAIL) == "registering: "
+    told = state_of(deployment.check(), MAIL)
+    assert told == "failed: An unexpected error occurred"
     assert not [each for each in asked() if "POST" in each]
+    # The service did not take the registration at all
+    deployment.unknown(MAIL)
+    told = state_of(deployment.check(), MAIL)
+    assert told.startswith("failed: ") and "did not take" in told
     deployment.registered(MAIL, deployment.webmail)
     assert state_of(deployment.check(), MAIL) == "ready: "
 
@@ -241,6 +246,9 @@ def test__a_website_elsewhere_names_the_mail_server(built: Deployment) -> None:
     built.registered(DOMAIN, OTHER)
     built.answer(f"GET {FILE}", 404, b"<html>")
     assert "does not answer with" in state_of(built.check(), DOMAIN)
+    # Too long to read, such as a page of the website, is no answer at all
+    built.answer(f"GET {FILE}", 500, b"")
+    assert "website: " in state_of(built.check(), DOMAIN)
     built.answer(f"GET {FILE}", 200, OTHER.encode())
     assert "another mail server: " + OTHER in state_of(built.check(), DOMAIN)
     built.answer(f"GET {FILE}", 200, f"{built.backend}\n".encode())
@@ -275,6 +283,43 @@ def test__the_mx_records_are_the_gateways(
     assert "mx_ready = false" in told
     found = told.split("mx_found")[1].split("mx_ready")[0]
     assert re.findall(r'"([^"]*)"', found) == [host.rstrip(".") for host in hosts]
+
+
+def test__the_priority_of_an_mx_record_is_the_domains_own(
+    deployment: Deployment,
+) -> None:
+    other = ["5 mx2.gateway.example.", "5 mx1.gateway.example."]
+    deployment.hosts(f"MX {DOMAIN}", other)
+    told = deployment.check()
+    assert "mx_ready = true" in told and " ready = true" in told
+
+
+def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
+    assert " ready = true" in deployment.check()
+    assert call("admin_set_domain", f'("{DOMAIN}")') == "()"
+    assert "null" not in call("admin_names").split("checked_ns")[1]
+    assert not deployment.still
+    assert call("admin_set_domain", '("example.org")') == "()"
+    told = call("admin_names")
+    assert " ready = false" in told and DOMAIN not in told
+    deployment.unknown("example.org")
+    deployment.valid("example.org", DOMAIN_CANISTER)
+    told = deployment.check()
+    assert deployment.still
+    assert state_of(told, "example.org") == "registering: "
+
+
+def test__an_upgrade_can_take_the_domain_canister_away(
+    deployment: Deployment,
+) -> None:
+    webmail = f'opt principal "{deployment.webmail}"'
+    argument = f"(record {{ hold_seconds = 0 : nat64; webmail = {webmail} }})"
+    assert upgrade(deployment.identity, args=argument, args_format="candid") == ""
+    deployment.all_ready()
+    deployment.answer(f"GET {FILE}", 200, deployment.backend.encode())
+    told = deployment.check()
+    assert DOMAIN_CANISTER not in told
+    assert state_of(told, DOMAIN) == "ready: "
 
 
 def test__the_link_starts_the_checks_and_they_end(deployment: Deployment) -> None:

@@ -42,6 +42,7 @@ function recordsOf({ name, canister }: NameState, domain: string): DnsRecord[] {
 const STATES: Record<string, string> = {
   ready: 'Works',
   registering: 'Almost there: this takes some minutes',
+  failed: 'Not registered yet: it is asked for again every hour',
   records: 'DNS records are missing or wrong',
   website: 'The website does not lead to this mail server',
 }
@@ -78,6 +79,11 @@ function Records({ records }: { records: DnsRecord[] }) {
   )
 }
 
+// Without its priority, which is the domain's own choice
+const hostOf = (record: string) => record.split(' ').pop()
+const without = (some: string[], others: string[]) =>
+  some.filter((one) => !others.some((other) => hostOf(other) === hostOf(one)))
+
 // The gateway's hosts, for the mail to arrive
 function MailRecords({ found, domain }: { found: Names; domain: string }) {
   const [wanted] = found.mx_wanted
@@ -85,25 +91,34 @@ function MailRecords({ found, domain }: { found: Names; domain: string }) {
   if (found.mx_ready) return <p className="status">Mail: Works</p>
   if (!wanted)
     return <p className="status">Mail: The needed records are not known yet</p>
-  const extra = (now ?? []).filter((host) => !wanted.includes(host))
+  const extra = without(now ?? [], wanted)
+  const missing = without(wanted, now ?? [])
   return (
     <>
       <p className="status">
         Mail: {now ? 'MX records are missing or wrong' : stateOf('unknown')}
-      </p>
-      <p className="hint">
-        Set these last. From then on, mail for {domain} arrives here, and no
-        longer at the mail service that the domain has today. Each value is a
-        priority and a host: some providers have a field for each.
       </p>
       {extra.length > 0 && (
         <p className="warning">
           Remove these MX records, or mail keeps going there: {extra.join(', ')}
         </p>
       )}
-      <Records
-        records={wanted.map((value) => ({ name: domain, type: 'MX', value }))}
-      />
+      {missing.length > 0 && (
+        <>
+          <p className="hint">
+            Set these last. From then on, mail for {domain} arrives here, and no
+            longer at the mail service that the domain has today. Each value is
+            a priority and a host: some providers have a field for each.
+          </p>
+          <Records
+            records={missing.map((value) => ({
+              name: domain,
+              type: 'MX',
+              value,
+            }))}
+          />
+        </>
+      )}
     </>
   )
 }

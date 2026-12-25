@@ -19,7 +19,8 @@ namespace names {
 void start(const std::string &self);
 
 // From now on they run by themselves: often at first, then rarer, until every
-// name works, for four weeks at most
+// name works, for four weeks at most. When the one-time link is used, and when
+// the mail domain changes.
 void begin();
 
 } // namespace names

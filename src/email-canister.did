@@ -215,7 +215,8 @@ type Names = record {
 };
 // canister: which one must answer on the name; null for a website that is not
 // on a canister of the deployment. state: "ready"; "registering", which takes
-// some minutes; "records", a DNS record is missing or wrong; "website", the
+// some minutes; "failed", the service did not register it, and is asked again
+// every hour; "records", a DNS record is missing or wrong; "website", the
 // website does not name this mail server; "unknown", there was no answer.
 // problem: what is wrong, or empty.
 type NameState = record {
@@ -320,7 +321,8 @@ service : () -> {
     //   (record { hold_seconds : nat64; managed : opt bool;
     //             bridge : opt principal; webmail : opt principal;
     //             domain_canister : opt principal })
-    // stores the others unless they are null or left out, and with
+    // stores the others unless they are null or left out, but a webmail without
+    // a domain_canister means that there is none; and with
     // hold_seconds above 0, at most 1800, holds the
     // deployment: it answers mail with 451 and every change with "busy:", and
     // sends nothing, so that a snapshot from before the upgrade can still be

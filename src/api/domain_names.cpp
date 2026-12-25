@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -46,6 +47,7 @@ const char *const k_gateway_name = "boundary.dfinity.network";
 // How far a name is
 const char *const k_ready = "ready";             // it works
 const char *const k_registering = "registering"; // the service is at it
+const char *const k_failed = "failed";           // it refused, or gave up
 const char *const k_records = "records";         // a DNS record is missing
 const char *const k_website = "website";         // its website does not name us
 const char *const k_unknown = "unknown";         // no answer; asked again later
@@ -57,6 +59,19 @@ struct Name {
   std::string problem;
 };
 
+using Hosts = std::vector<std::string>; // as "<priority> <host>"
+
+// The priority is the domain's own choice: some providers fix it
+bool same_hosts(const Hosts &a, const Hosts &b) {
+  const auto names = [](const Hosts &hosts) {
+    std::set<std::string> out;
+    for (const std::string &host : hosts)
+      out.insert(host.substr(host.find(' ') + 1));
+    return out;
+  };
+  return names(a) == names(b);
+}
+
 struct Found {
   std::vector<Name> names;
   std::optional<std::vector<std::string>> mx_wanted; // none: no answer
@@ -65,7 +80,8 @@ struct Found {
   uint64_t checked_ns = 0;
 
   [[nodiscard]] bool mx_ready() const {
-    return mx_wanted && !mx_wanted->empty() && mx_wanted == mx_found;
+    return mx_wanted && mx_found && !mx_wanted->empty() &&
+           same_hosts(*mx_wanted, *mx_found);
   }
   [[nodiscard]] bool ready() const {
     return problem.empty() && mx_ready() &&
@@ -80,6 +96,7 @@ const char *const k_not_told =
 std::string g_self;
 Found g_found;
 uint64_t g_running_since = 0; // 0: none runs
+uint64_t g_timer = 0;
 // When each name was last given to the service, for one that keeps failing
 std::map<std::string, uint64_t> g_registered_ns;
 // The gateway's mail hosts, and when they were read
@@ -196,7 +213,7 @@ IC_Task<std::optional<std::vector<std::string>>> hosts_of(std::string name) {
 // are others
 IC_Task<std::optional<std::vector<std::string>>>
 gateway_hosts(std::optional<std::vector<std::string>> found) {
-  if (g_gateway.empty() || found != g_gateway ||
+  if (g_gateway.empty() || !found || !same_hosts(*found, g_gateway) ||
       IC_API::time() - g_gateway_ns >= k_day_ns) {
     const std::optional<std::vector<std::string>> now =
         co_await hosts_of(k_gateway_name);
@@ -274,7 +291,8 @@ IC_Task<Name> look_at_website(std::string host) {
   } else if (file.status == 200) {
     out.state = k_website;
     out.problem = url + " names another mail server: " + file.text;
-  } else if (file.status == 404) {
+  } else {
+    // No answer is also one too long to read, as a page of the website is
     out.state = k_website;
     out.problem = url + " does not answer with a canister's id.";
   }
@@ -290,6 +308,7 @@ IC_Task<Name> look(std::string host, std::string canister) {
   if (known.status != 200 && known.status != 404) co_return out;
   const bool ours = known.canister == canister;
   if (ours && known.state == "registered") {
+    g_registered_ns.erase(host);
     out.state = k_ready;
     co_return out;
   }
@@ -308,6 +327,14 @@ IC_Task<Name> look(std::string host, std::string canister) {
   } else if (valid.status == 200) {
     out.state = k_registering;
     const auto last = g_registered_ns.find(host);
+    if (ours) {
+      out.state = k_failed;
+      out.problem = known.error.empty() ? known.state : known.error;
+    } else if (last != g_registered_ns.end()) {
+      out.state = k_failed;
+      out.problem = "The Internet Computer's custom-domain service did not "
+                    "take the registration.";
+    }
     if (last == g_registered_ns.end() ||
         IC_API::time() - last->second >= k_retry_ns)
       co_await enter(host, !ours && known.state == "registered");
@@ -333,7 +360,7 @@ IC_Task<void> check() {
   g_running_since = began;
   Found found;
   const std::string domain = store::domain();
-  if (!domain.empty()) {
+  if (dns::valid_name(domain)) {
     const std::string canister = db::setting("domain_canister");
     if (canister.empty())
       found.names.push_back(co_await look_at_website(domain));
@@ -345,7 +372,7 @@ IC_Task<void> check() {
     if (host == domain || !dns::valid_name(host)) continue;
     found.names.push_back(co_await look(host, webmail()));
   }
-  if (!domain.empty()) found.mx_found = co_await hosts_of(domain);
+  found.mx_found = co_await hosts_of(domain);
   found.mx_wanted = co_await gateway_hosts(found.mx_found);
   found.checked_ns = IC_API::time();
   // Another began meanwhile, as this one took very long
@@ -382,9 +409,10 @@ IC_Async tick() {
 
 void arm() {
   const uint64_t began = since();
+  IC_API::cancel_timer(g_timer); // one series of checks, not two
   if (began == 0) return;
   if (const uint64_t wait = pause(IC_API::time() - began))
-    IC_API::set_timer(wait, [] { tick(); });
+    g_timer = IC_API::set_timer(wait, [] { tick(); });
 }
 
 CandidTypeRecord record() {
@@ -436,10 +464,14 @@ namespace names {
 
 void start(const std::string &self) {
   g_self = self;
-  if (since() != 0) IC_API::set_timer(60 * k_second_ns, [] { tick(); });
+  if (since() != 0)
+    g_timer = IC_API::set_timer(60 * k_second_ns, [] { tick(); });
 }
 
 void begin() {
+  // What was found, or is being asked, may be about another domain
+  g_found = Found{};
+  g_running_since = 0;
   if (webmail().empty()) return;
   if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())))
     IC_API::trap("could not begin the checks of the domain's records");
