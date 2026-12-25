@@ -207,12 +207,13 @@ def test__a_restore_calls_off_the_next_try(group: Group) -> None:
     asked_again(group)
     group.settle(f"restore = {undone} : nat64")
     group.went("restored")
+    # This ends FAR's look as well, which NEAR's next try would wait for
+    group.settle(f"restore = {undone + 2} : nat64")
+    group.went("restored")
     group.change(look_again=1)
     group.settle("resume")
     group.nothing_begins()
     assert sha(old) in group.runs(NEAR)
-    group.settle(f"restore = {undone + 2} : nat64")  # FAR's look is far away
-    group.went("restored")
 
 
 def test__a_restore_also_ends_the_look_of_each_day(group: Group) -> None:
