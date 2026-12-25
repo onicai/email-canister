@@ -191,16 +191,11 @@ void decode(const VecBytes &argument, const CandidType &type) {
   CandidDeserialize::decode(argument, args);
 }
 
-// A list, as set_domains gets it
+// A list, as it is kept
 VecBytes encoded(const std::vector<std::string> &names) {
   CandidArgs args;
   args.append(CandidTypeVecText{names});
   return CandidSerialize(args).get_B();
-}
-
-// The backend may change it: one under the mail domain
-bool is_backends(const Settings &s, const std::string &host) {
-  return s.mail_domain && host.ends_with("." + *s.mail_domain);
 }
 
 // ---------------------------------------------------------------------------
@@ -521,8 +516,12 @@ std::string content_type(const std::string &file) {
 }
 
 void keep_first(const VecBytes &argument) { keep(k_first, argument); }
-void keep_domains(const VecBytes &argument) { keep(k_domains, argument); }
-void keep_sign_in(const VecBytes &argument) { keep(k_sign_in, argument); }
+void keep_domains(const std::vector<std::string> &domains) {
+  keep(k_domains, encoded(domains));
+}
+void keep_sign_in(const std::vector<std::string> &domains) {
+  keep(k_sign_in, encoded(domains));
+}
 void keep_look(const VecBytes &argument) { keep(k_look, argument); }
 
 void keep_upgrade(const VecBytes &argument) {
@@ -530,18 +529,15 @@ void keep_upgrade(const VecBytes &argument) {
   const std::vector<uint8_t> &bytes = argument.vec_uint8_t();
   if (bytes.empty() || bytes == std::vector<uint8_t>{'D', 'I', 'D', 'L', 0, 0})
     return;
-  std::vector<std::string> domains, sign_in;
-  bool has_domains = false, has_sign_in = false;
-  const auto list = [](std::vector<std::string> &names, bool &has) {
-    return CandidTypeOptOf(
-        [&names]() -> CandidType { return CandidTypeVecText{&names}; }, &has);
-  };
+  std::vector<std::string> domains;
+  bool given = false;
   CandidTypeRecord r;
-  r.append("replace_domains", list(domains, has_domains));
-  r.append("replace_sign_in", list(sign_in, has_sign_in));
+  r.append(
+      "replace_domains",
+      CandidTypeOptOf(
+          [&]() -> CandidType { return CandidTypeVecText{&domains}; }, &given));
   decode(argument, r);
-  if (has_domains) keep_domains(encoded(domains));
-  if (has_sign_in) keep_sign_in(encoded(sign_in));
+  if (given) keep_domains(domains);
 }
 
 Settings read(const std::string &self) {
@@ -598,14 +594,8 @@ Settings read(const std::string &self) {
   return s;
 }
 
-void forget_removed(const Settings &s) { keep_sign_in(encoded(s.sign_in)); }
-
-std::set<std::string> controllers_domains(const Settings &s) {
-  std::set<std::string> out;
-  for (const std::string &host : s.domains) {
-    if (!is_backends(s, host)) out.insert(host);
-  }
-  return out;
+bool is_backends(const Settings &s, const std::string &host) {
+  return s.mail_domain && host.ends_with("." + *s.mail_domain);
 }
 
 } // namespace settings

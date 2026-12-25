@@ -172,7 +172,7 @@ def test__the_same_wasm_is_each_deployments_webmail(
         )
         install(identity, argument)
         # The one under the mail domain gives no sign-in by itself
-        assert ask("set_sign_in", '(vec { "mail.example.com" })', identity) == "()"
+        assert ask("set_sign_in", '("mail.example.com", true)', identity) == "()"
         browser = Browser(identity)
         origin = f"https://{canister_id(WEBMAIL, identity)}.icp0.io"
         out = tmp_path / f"out{number}"
@@ -295,7 +295,9 @@ def test__the_backend_changes_the_look_and_domains_under_its_own(
         install(identity, argument)
         before = ask("info")
         assert why in by_proxy("set_look", changed)
-        assert why in by_proxy("set_domains", listed("mail.example.com"))
+        for method in ("add_domain", "remove_domain"):
+            assert why in by_proxy(method, '("mail.example.com")')
+        assert why in by_proxy("set_sign_in", '("mail.example.com", true)')
         assert ask("info") == before
 
     argument.write_text(
@@ -305,28 +307,33 @@ def test__the_backend_changes_the_look_and_domains_under_its_own(
     browser = Browser(identity)
     by_proxy("set_look", changed)
     assert json.loads(browser.page("/settings.json"))["brand"]["name"] == "Changed"
-    by_proxy("set_domains", listed("mail.example.com", "a.b.example.com"))
+    for domain in ("mail.example.com", "a.b.example.com"):
+        by_proxy("add_domain", f'("{domain}")')
     kept = "mail.example.com\na.b.example.com\n"
     assert browser.page("/.well-known/ic-domains") == kept
+    refused = "only change domains under example.com"
     for domain in (
         *("example.com", "mail.example.org", "mailexample.com"),
         "example.com.example.org",
     ):
-        output = by_proxy("set_domains", listed("mail.example.com", domain))
-        assert "only add and remove domains under example.com" in output, domain
+        for method in ("add_domain", "remove_domain"):
+            assert refused in by_proxy(method, f'("{domain}")'), domain
+        assert refused in by_proxy("set_sign_in", f'("{domain}", true)'), domain
+    assert "given twice" in by_proxy("add_domain", '("mail.example.com")')
+    assert "does not have" in by_proxy("remove_domain", '("b.example.com")')
+    assert CONTROLLERS_ONLY in by_proxy("set_domains", listed())
     # The same checks as for a controller
     wrong = look(roles=ROLE.format("url(//example.com/x)"))
     assert "role surface" in by_proxy("set_look", f"({wrong})")
-    eleven = listed(*(f"mail{n}.example.com" for n in range(11)))
-    assert "at most 10 domains" in by_proxy("set_domains", eleven)
-    assert browser.page("/.well-known/ic-domains") == kept
+    ten = listed("mail.example.com", *(f"mail{n}.example.com" for n in range(9)))
+    assert ask("set_domains", ten, identity) == "()"
+    assert "at most 10 domains" in by_proxy("add_domain", '("new.example.com")')
     # A controller may choose any, and the backend cannot remove that one
     both = listed("mail.example.com", "mail.example.org")
     assert ask("set_domains", both, identity) == "()"
-    for left in (listed("mail.example.com"), listed()):
-        output = by_proxy("set_domains", left)
-        assert "only add and remove domains under example.com" in output, left
-    by_proxy("set_domains", listed("mail.example.org", "new.example.com"))
+    assert refused in by_proxy("remove_domain", '("mail.example.org")')
+    by_proxy("remove_domain", '("mail.example.com")')
+    by_proxy("add_domain", '("new.example.com")')
     kept = "mail.example.org\nnew.example.com\n"
     assert browser.page("/.well-known/ic-domains") == kept
 
@@ -376,6 +383,10 @@ def test__people_sign_in_only_where_the_backend_says(
         names = "; ".join(f'"{domain}"' for domain in domains)
         assert ask(method, f"(vec {{ {names} }})", identity) == "()"
 
+    def sign_in(domain: str, allowed: bool = True) -> None:
+        argument = f'("{domain}", {str(allowed).lower()})'
+        assert ask("set_sign_in", argument, identity) == "()"
+
     mail, other, theirs = "mail.example.com", "b.example.com", "mail.example.org"
     argument.write_text(
         settings(
@@ -388,7 +399,9 @@ def test__people_sign_in_only_where_the_backend_says(
     assert browser.page("/.well-known/ic-domains") == f"{mail}\n{theirs}\n"
     assert signs_in_at() == [theirs]
     # One that is not on the list is left out, also when it comes later
-    put("set_sign_in", mail, other)
+    sign_in(mail)
+    sign_in(other)
+    sign_in(theirs, False)
     assert signs_in_at() == [mail, theirs]
     put("set_domains", mail, theirs, other)
     assert signs_in_at() == [mail, theirs]
@@ -396,10 +409,10 @@ def test__people_sign_in_only_where_the_backend_says(
     put("set_domains", theirs)
     put("set_domains", mail, theirs)
     assert signs_in_at() == [theirs]
-    put("set_sign_in", mail)
-    put("set_sign_in")
+    sign_in(mail)
+    sign_in(mail, False)
     assert signs_in_at() == [theirs]
-    assert CONTROLLERS_ONLY in ask("set_sign_in", f'(vec {{ "{mail}" }})', USER_A)
+    assert CONTROLLERS_ONLY in ask("set_sign_in", f'("{mail}", true)', USER_A)
 
 
 def test__an_upgrade_of_a_stopped_canister_can_replace_the_domains(
@@ -432,10 +445,6 @@ def test__an_upgrade_of_a_stopped_canister_can_replace_the_domains(
     assert json.loads(browser.page("/settings.json"))["brand"]["name"] == "Kept"
     upgrade(*with_list())
     assert browser.get("/.well-known/ic-domains")[0] == 404
-    # And the domains where people can sign in
-    assert ask("set_domains", '(vec { "mail.example.com" })', identity) == "()"
-    upgrade("--args", "(record { replace_sign_in = opt vec {} })")
-    assert browser.page("/.well-known/ic-domains") == "mail.example.com\n"
 
 
 ROLE = 'vec {{ record {{ name = "surface"; light = "{0}"; dark = "#000" }} }}'

@@ -22,14 +22,14 @@ The settings are the argument of the first installation. An upgrade keeps them. 
 | Setting                                                     | Who changes it later                                                      |
 |-------------------------------------------------------------|---------------------------------------------------------------------------|
 | The backend's id, the network, the mail domain, the website | Nobody. Only a reinstall sets them again                                  |
-| The addresses it answers on, up to 10                       | A controller, with `set_domains`; the backend those under the mail domain |
+| The addresses it answers on, up to 10                       | A controller; the backend those under the mail domain                     |
 | Of these, where people can sign in                          | The same two, with `set_sign_in`; those not under the mail domain always  |
 | The look: names, colours, sizes, fonts, pictures            | A controller, with `set_look`; the backend with a mail domain             |
 | The program, the page, the headers, the sign-in's origin    | Nobody. They are in the wasm                                              |
 
 - **An address on the list is as powerful as the webmail itself**: Internet Identity gives a page there the principals of your users. List only addresses of your own.
 - **With `--mail-domain example.com` in its settings, the backend may change the look too, and add and remove addresses** under that domain, such as `mail.example.com`. It cannot touch the others. Without the option, only controllers change anything.
-- **An address under the mail domain first gives no sign-in**: it only answers, so that its name can be registered. The backend allows the sign-in once the address's DNS records lead to this canister, asks again every hour, and ends it when they lead elsewhere and still do 10 minutes later. That is for a backend that was told this canister's id; with another one, a controller calls `set_sign_in` with all addresses where people sign in.
+- **An address under the mail domain first gives no sign-in**: it only answers, so that its name can be registered. The backend allows the sign-in once the address's DNS records lead to this canister, asks again every hour, and ends it when they lead elsewhere and still do 10 minutes later. That is for a backend that was told this canister's id; with another one, a controller calls `set_sign_in` for each address where people sign in.
 - **Who controls your domain's DNS is as powerful as the webmail.** They can lead an address of the list to a page of their own, and that page can get the principals of users who sign in there until the next check. Remove addresses that you no longer use.
 - The look is data, never a style sheet. A colour or size is one value, and can use `rgb()`, `hsl()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `hwb()`, `color()`, `color-mix()`, `calc()`, `min()`, `max()` and `clamp()`. It cannot load anything.
 - Its files are pictures (`.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.ico`), fonts (`.woff2`, `.woff`) and their licences (`.txt`), 1.5 MB together, with names in which the ending is in lower case. A file opened by itself runs no script.
@@ -83,7 +83,7 @@ icp deploy webmail --environment ic --args-file build/webmail-settings.did
 
   The last command prints the release that runs, and the settings, which are as before.
 
-- **After a snapshot.** Loading one brings back the addresses of that day, also one that you removed since. To keep such an address from answering again, not even for a moment, upgrade the canister before you start it, to the release that the snapshot holds, with all addresses that you have now as the argument: `--args '(record { replace_domains = opt vec { "mail.example.com" } })'`. `replace_sign_in` does the same for the addresses where people can sign in.
+- **After a snapshot.** Loading one brings back the addresses of that day, also one that you removed since. To keep such an address from answering again, not even for a moment, upgrade the canister before you start it, to the release that the snapshot holds, with all addresses that you have now as the argument: `--args '(record { replace_domains = opt vec { "mail.example.com" } })'`.
 
 ## Move from an asset canister
 

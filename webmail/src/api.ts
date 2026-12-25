@@ -415,9 +415,8 @@ export type Backend = Named<Mailbox> & {
   // None when the deployment checks no names
   admin_names(): Promise<[] | [Names]>
   admin_names_check(): Promise<Names>
-  // Why not, or '' when it is done
-  admin_add_address(address: string): Promise<string>
-  admin_remove_address(address: string): Promise<string>
+  admin_add_address(address: string): Promise<void>
+  admin_remove_address(address: string): Promise<void>
   admin_create_mailbox(mailbox: {
     local: string
     quota_bytes: [] | [bigint]

@@ -6,7 +6,6 @@
 #pragma once
 
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,7 +15,7 @@ struct AddressNews {
   std::string address;
   int64_t added_ns;
   std::string added_by; // a principal; empty when no admin did it here
-  std::optional<int64_t> removed_ns;
+  bool removed;
 };
 
 // Compares the webmail's list with the one of before, and notes what came and

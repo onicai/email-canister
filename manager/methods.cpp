@@ -2,7 +2,6 @@
 // caller: the inspection of a call runs on one node, and not for a call from
 // another canister.
 
-#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -103,20 +102,11 @@ IC_Async remove_address_async() {
                        canister) != 0)
     IC_API::trap("a job changes this deployment: try again once it is done");
 
-  IC_CallResult<IC_CallReply> info =
-      co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail}, "info");
-  if (!info) IC_API::trap("info: " + info.error().to_string());
-  std::vector<std::string> domains;
-  CandidTypeRecord r;
-  r.append("domains", CandidTypeVecText{&domains});
-  info->decode(r);
-  if (std::erase(domains, address) == 0)
-    IC_API::trap("the webmail does not have this address");
-  IC_CallResult<IC_CallReply> set =
+  IC_CallResult<IC_CallReply> removed =
       co_await IC_Call::bounded_wait(CandidTypePrincipal{webmail},
-                                     "set_domains")
-          .with_arg(CandidTypeVecText{domains});
-  if (!set) IC_API::trap("set_domains: " + set.error().to_string());
+                                     "remove_domain")
+          .with_arg(CandidTypeText{address});
+  if (!removed) IC_API::trap(removed.error().to_string());
   database::log(who, "removed the address " + address + " of " + canister);
   ic_api.to_wire();
 }

@@ -352,8 +352,8 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     admin_settings: IDL.Func([], [Settings], ['query']),
     admin_names: IDL.Func([], [IDL.Opt(Names)], ['query']),
     admin_names_check: IDL.Func([], [Names], []),
-    admin_add_address: IDL.Func([IDL.Text], [IDL.Text], []),
-    admin_remove_address: IDL.Func([IDL.Text], [IDL.Text], []),
+    admin_add_address: IDL.Func([IDL.Text], [], []),
+    admin_remove_address: IDL.Func([IDL.Text], [], []),
     admin_create_mailbox: IDL.Func([NewMailbox], [], []),
     admin_add_member: IDL.Func(
       [IDL.Text, IDL.Principal, IDL.Opt(IDL.Nat64)],

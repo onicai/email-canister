@@ -454,7 +454,7 @@ def test__an_admin_adds_and_removes_addresses(theirs: Deployment) -> None:
     for method in ("admin_add_address", "admin_remove_address"):
         assert "admins only" in call(method, f'("{more}")', USER_A)
     # In any case, and once
-    assert call("admin_add_address", '("Webmail.example.com")') == '("")'
+    assert call("admin_add_address", '("Webmail.example.com")') == "()"
     assert "already" in call("admin_add_address", f'("{more}")')
     assert theirs.info("domains") == [MAIL, more]
     assert theirs.info("sign_in") == [MAIL], "its records are not looked at yet"
@@ -470,8 +470,11 @@ def test__an_admin_adds_and_removes_addresses(theirs: Deployment) -> None:
     assert theirs.info("sign_in") == [MAIL, more]
 
     for name in (MAIL, more):
-        assert call("admin_remove_address", f'("{name}")') == '("")'
-    assert call("admin_remove_address", f'("{more}")') == '("")', "gone already"
+        assert call("admin_remove_address", f'("{name}")') == "()"
+    assert "does not have" in call("admin_remove_address", f'("{more}")')
+    # Nothing is left of them in what an admin sees
+    told = call("admin_names")
+    assert MAIL not in told and more not in told and DOMAIN in told
     assert theirs.info("domains") == theirs.info("sign_in") == []
     assert news(USER_A) == {more: "Ann (gone)"}
     assert upgrade(theirs.identity) == ""

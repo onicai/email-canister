@@ -42,10 +42,8 @@ bool see_addresses(const std::vector<std::string> &addresses,
   }
   // Those that nobody is told about any more
   db::Stmt old(db::control(), "DELETE FROM addresses WHERE removed_ns != 0 AND "
-                              "removed_ns < ? AND added_ns < ?");
-  if (!old ||
-      !old.integer(1, now_ns - k_news_ns).integer(2, now_ns - k_news_ns).done())
-    return false;
+                              "removed_ns < ?");
+  if (!old || !old.integer(1, now_ns - k_news_ns).done()) return false;
   return !first || db::set_setting(k_seen, "1");
 }
 
@@ -58,11 +56,8 @@ std::vector<AddressNews> address_news(int64_t now_ns) {
   if (!select) return out;
   select.integer(1, std::max<int64_t>(now_ns - k_news_ns, 0));
   while (select.row()) {
-    AddressNews news{select.column_text(0), select.column_integer(1),
-                     select.column_text(2), std::nullopt};
-    if (const int64_t gone = select.column_integer(3); gone != 0)
-      news.removed_ns = gone;
-    out.push_back(news);
+    out.push_back({select.column_text(0), select.column_integer(1),
+                   select.column_text(2), select.column_integer(3) != 0});
   }
   return out;
 }

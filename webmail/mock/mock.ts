@@ -287,18 +287,16 @@ const answers: Partial<Backend> = {
   admin_names_check: async () => names,
   admin_add_address: async (address) => {
     if (names.names.some(({ name }) => name === address))
-      return 'the webmail has this address already'
+      throw new Error('the webmail has this address already')
     names.names.push({
       name: address,
       canister: [me],
       state: 'registering',
       problem: '',
     })
-    return ''
   },
   admin_remove_address: async (address) => {
     names.names = names.names.filter(({ name }) => name !== address)
-    return ''
   },
   admin_storage_totals: async () => ({
     mailboxes: BigInt(entries.length),

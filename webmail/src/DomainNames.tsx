@@ -159,59 +159,57 @@ export function DomainNames({
     setChecking(false)
   }, [backend])
 
+  const load = useCallback(async () => {
+    const [names] = await backend.admin_names()
+    if (!shown.current || !names) return
+    setFound(names)
+    if (names.checked_ns.length === 0) check()
+  }, [backend, check])
+
   useEffect(() => {
     shown.current = true
-    backend.admin_names().then(
-      ([names]) => {
-        if (!shown.current || !names) return
-        setFound(names)
-        if (names.checked_ns.length === 0) check()
-      },
-      () => {} // the page's other calls say so
-    )
+    load().catch(() => {}) // the page's other calls say so
     return () => {
       shown.current = false
     }
-  }, [backend, check])
+  }, [load])
 
   if (!found) return null
   const [checked] = found.checked_ns
   const [under] = found.mail_domain
 
-  // Then checks: what the new address still needs, or that the old one is gone
-  const change = async (
-    method: 'admin_add_address' | 'admin_remove_address',
-    address: string
-  ) => {
-    setError('')
-    try {
-      const refused = await backend[method](address)
-      if (refused) setError(refused)
-      else check()
-      return !refused
-    } catch (e) {
-      setError(errorText(e))
-      return false
-    }
-  }
   const add = async () => {
     const name = added.trim().toLowerCase()
     const address = name.endsWith(`.${under}`) ? name : `${name}.${under}`
     if (
-      window.confirm(
+      !window.confirm(
         `Add ${address} to this webmail? Every user is told. People can sign in there once its DNS records are right. Whoever controls those records could later lead the address to a page of their own, which could read the mail of those who sign in there.`
-      ) &&
-      (await change('admin_add_address', address))
+      )
     )
+      return
+    setError('')
+    try {
+      await backend.admin_add_address(address)
       setAdded('')
+      check() // which records it needs
+    } catch (e) {
+      setError(errorText(e))
+    }
   }
   const remove = async (address: string) => {
     if (
-      window.confirm(
+      !window.confirm(
         `Remove ${address}? The webmail no longer answers there, and nobody can sign in there. Remove its DNS records afterwards.`
       )
     )
-      await change('admin_remove_address', address)
+      return
+    setError('')
+    try {
+      await backend.admin_remove_address(address)
+      await load()
+    } catch (e) {
+      setError(errorText(e))
+    }
   }
   return (
     <section aria-label="Domain" data-testid="domain-names">

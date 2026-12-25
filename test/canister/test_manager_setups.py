@@ -171,7 +171,7 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     webmail = called(group, parts[1], "info")
     assert f'"{kept}"' in webmail and f'"{gone}"' not in webmail
     assert f"removed the address {gone} of {parts[0]}" in group.events()
-    assert "does not have this address" in group.call(MANAGER, "remove_address", where)
+    assert "does not have the domain" in group.call(MANAGER, "remove_address", where)
     where = f'(principal "{parts[1]}", "{kept}")'
     assert "not a deployment" in group.call(MANAGER, "remove_address", where)
     # The number is taken, and so are the canisters

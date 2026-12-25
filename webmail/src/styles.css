@@ -250,7 +250,7 @@ nav.navigation {
 .notices {
   grid-area: notices;
 }
-.notices > p {
+.notices > * {
   margin: 0;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
@@ -260,10 +260,6 @@ nav.navigation {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px;
-  background: var(--surface); /* readable over any background picture */
-  color: var(--ink);
-  border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
 .address-news p {
@@ -2222,7 +2218,7 @@ dialog.event-dialog::backdrop {
 }
 /* A download's progress and error lie on a panel of their own, as the page
    does, so the error keeps its colour on any picture */
-.app.wallpaper .notices > p {
+.app.wallpaper .notices > * {
   margin: 12px 12px 0;
   border: 0;
   border-radius: 16px;
@@ -2297,7 +2293,7 @@ dialog.event-dialog::backdrop {
     filter: none;
   }
   .app.wallpaper .content,
-  .app.wallpaper .notices > p {
+  .app.wallpaper .notices > * {
     margin: 0 8px 8px;
   }
 }

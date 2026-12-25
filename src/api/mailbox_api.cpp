@@ -100,12 +100,6 @@ CandidType mailbox_value(const store::Entry &e, const std::string &domain) {
   return r;
 }
 
-} // namespace
-
-// Open to everyone: this is how a new user learns the principal to hand over,
-// and a member which mailboxes they have
-namespace {
-
 CandidType address_news_value(bool told) {
   const auto value = [](const store::AddressNews &n) -> CandidType {
     CandidTypeRecord r;
@@ -115,7 +109,7 @@ CandidType address_news_value(bool told) {
     if (!n.added_by.empty())
       by = store::name_of(n.added_by).value_or(n.added_by);
     r.append("added_by", CandidTypeOptText{by});
-    r.append("removed", CandidTypeBool{n.removed_ns.has_value()});
+    r.append("removed", CandidTypeBool{n.removed});
     return r;
   };
   std::vector<CandidType> all;
@@ -130,6 +124,8 @@ CandidType address_news_value(bool told) {
 
 } // namespace
 
+// Open to everyone: this is how a new user learns the principal to hand over,
+// and a member which mailboxes they have
 void mail_me() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   const std::string caller = ic_api.get_caller().get_text();

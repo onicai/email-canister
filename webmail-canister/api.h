@@ -10,6 +10,8 @@ void canister_inspect_message()
     WASM_SYMBOL_EXPORTED("canister_inspect_message");
 
 void set_domains() WASM_SYMBOL_EXPORTED("canister_update set_domains");
+void add_domain() WASM_SYMBOL_EXPORTED("canister_update add_domain");
+void remove_domain() WASM_SYMBOL_EXPORTED("canister_update remove_domain");
 void set_sign_in() WASM_SYMBOL_EXPORTED("canister_update set_sign_in");
 void set_look() WASM_SYMBOL_EXPORTED("canister_update set_look");
 
