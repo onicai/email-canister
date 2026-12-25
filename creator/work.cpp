@@ -165,9 +165,7 @@ IC_Task<void> ask(Order order) {
     co_return;
   }
   order.note = "";
-  // Often at first, and then less
-  const int64_t age = (now() - order.created_ns) / k_second_ns;
-  again(order, std::clamp<int64_t>(age / 20, 10, 3600));
+  again(order, 30); // however old it is: it may have waited for long before
 }
 
 void end_silent() {
