@@ -28,7 +28,7 @@ The settings are the argument of the first installation. An upgrade keeps them. 
 
 - **An address on the list is as powerful as the webmail itself**: Internet Identity gives a page there the principals of your users. List only addresses of your own.
 - **With `--mail-domain example.com` in its settings, the backend may change the look too.** Without the option, only controllers do. Only controllers change the addresses.
-- **Whoever controls your domain's DNS is as powerful as the webmail.** They can lead an address of the list to a page of their own. Remove addresses that you no longer use, and all of them before you give up the domain.
+- **Whoever controls your domain's DNS is as powerful as the webmail.** They can lead an address of the list to a page of their own. Remove addresses that you no longer use, and all of them 7 days before you give up the domain: that is how long a sign-in lasts in the browser.
 - The look is data, never a style sheet. A colour or size is one value, and can use `rgb()`, `hsl()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `hwb()`, `color()`, `color-mix()`, `calc()`, `min()`, `max()` and `clamp()`. It cannot load anything.
 - Its files are pictures (`.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.ico`), fonts (`.woff2`, `.woff`) and their licences (`.txt`), 1.5 MB together, with names in which the ending is in lower case. A file opened by itself runs no script.
 - `info` tells everyone the release, the backend's id and the addresses. `webmail.did` has all methods.
