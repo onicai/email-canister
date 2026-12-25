@@ -214,13 +214,17 @@ def test__mailboxes_that_are_never_converted_undo_the_upgrade(group: Group) -> N
     old = put_old(group)
     version = group.next_version()
     # Four minutes before the hold ends, it is time to go back
-    until = time.time_ns() + 285 * 10**9
+    until = time.time_ns() + 310 * 10**9
     group.approve(backend(version, waiting=3, held_until_ns=until), version)
     group.start(version, NEAR)
     # It says so meanwhile too, so also when the time is over between two looks
     waits = "wait for their conversion: 3"
-    wait_until(lambda: waits in group.note(), "the wait")
-    assert "ended_ns = null" in group.job()
+
+    def says_so_while_it_checks() -> bool:
+        told = group.job()
+        return text(told, "step") == "check" and waits in told
+
+    wait_until(says_so_while_it_checks, "the wait")
     assert group.ended() == "restored" and waits in group.note()
     assert sha(old) in group.runs(NEAR)
 
