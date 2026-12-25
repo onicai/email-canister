@@ -917,13 +917,16 @@ void checked(Job &job) {
 }
 
 IC_Task<bool> check_webmail(Job job, uint64_t run) {
-  if (job.asked_ns == 0) job.asked_ns = now(); // since when it asks
-  // The IC can be slow, and it holds no mail: so it has as long as a hold
-  const bool enough =
-      job.tries >= k_max_tries ||
-      now() - job.asked_ns >=
-          static_cast<int64_t>(rules::present().hold_seconds) * k_second_ns;
-  if (enough) {
+  const bool first = job.asked_ns == 0;
+  if (first) job.asked_ns = now(); // since when it asks
+  // The IC can be slow, so it has as long as a hold, but not longer than the
+  // backend can still go back with it. It is asked at least once.
+  int64_t until =
+      job.asked_ns +
+      static_cast<int64_t>(rules::present().hold_seconds) * k_second_ns;
+  if (job.held_until_ns != 0)
+    until = std::min(until, job.held_until_ns - k_margin_ns - k_stopping_ns);
+  if (job.tries >= k_max_tries || (!first && now() >= until)) {
     job.note = plain(subject(job) + " gives no answer: " + job.note);
     jobs::go(job, "undo_stop");
     co_return true;
@@ -1275,8 +1278,8 @@ IC_Task<bool> step(uint64_t run) {
       status ? !contains_text(status->settings.controllers, g_self)
              : not_ours(status.error());
   if (!status || dismissed) {
-    // A hand-back whose answer was lost took effect. A webmail that is not the manager's any more cannot keep the
-    // backend from being handed back.
+    // A hand-back whose answer was lost took effect. A webmail that is not the
+    // manager's any more cannot keep the backend from being handed back.
     if (job.step == "hand_back" && dismissed &&
         (job.asked_ns > 1 || job.part != jobs::k_backend)) {
       given(job);

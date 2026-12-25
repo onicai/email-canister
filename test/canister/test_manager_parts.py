@@ -167,6 +167,29 @@ def test__a_webmail_without_an_answer_takes_all_back(group: Group) -> None:
     assert hashes(group) == old
 
 
+def test__a_webmail_that_stays_silent_is_not_waited_for_too_long(
+    group: Group,
+) -> None:
+    put_old(group, FAR)
+    old = hashes(group)
+    version = f"2.0.{group.releases + 1}"
+    # From four minutes before mail comes in, there is no time left to wait
+    until = time.time_ns() + 390 * 10**9
+    # It answers the look. The start waits, so that the check is what fails.
+    group.fail(f"start {group.ids[WEB]}", "vanish", grace=60)
+    release(group, backend=backend(version, held_until_ns=until))
+
+    def starts() -> bool:
+        job = group.job()
+        return text(job, "step") == "start" and text(job, "part") == "webmail"
+
+    wait_until(starts, "the webmail's start", 240)
+    group.fail(f"info {group.ids[WEB]}", " ".join(["vanish"] * 500), grace=5)
+    group.went("restored")
+    assert "its webmail gives no answer" in group.note()
+    assert hashes(group) == old
+
+
 def test__a_release_withdrawn_halfway_goes_back(group: Group) -> None:
     put_old(group, FAR)
     old = hashes(group)
@@ -330,9 +353,8 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     release(group)
 
     def there() -> bool:
-        return text(group.job(), "step") == "stop" and "webmail" in text(
-            group.job(), "part"
-        )
+        job = group.job()
+        return text(job, "step") == "stop" and text(job, "part") == "webmail"
 
     wait_until(there, "the webmail's stop", 240)
     controllers = ("canister", "settings", "update", WEB)
