@@ -66,8 +66,9 @@ def test__all_parts_get_the_release(group: Group) -> None:
     for part in PARTS[FAR]:
         assert group.snapshots(part) == [group.snapshot(part)]
     told = group.call(WEB, "info")
-    # The settings are the installation's
-    assert group.ids[FAR] in told and "website = null" in told
+    # The settings are the installation's. The fake one has no interface, so its
+    # fields come as numbers: this one is website
+    assert group.ids[FAR] in told and "1_881_020_955 = null" in told
     assert WEBSITE in group.call(DOMAIN, "info")
     # Mail comes in again only once all of them are well
     log = group.events()
@@ -363,6 +364,7 @@ def test__a_webmail_taken_from_the_manager_leaves_the_old_versions(
     group.went("restored")
     assert "no controller of its webmail" in group.events()
     assert hashes(group) == old and group.ended_at(FAR)
+    group.withdraw()  # or it would get the release again
     group.settle("resume")
     group.add(FAR)
     assert not group.ended_at(FAR)
@@ -378,9 +380,10 @@ def test__the_real_webmail_keeps_its_settings(group: Group) -> None:
         assert len(present) == len(version) and build.count(present + b"\0") >= 1
         return build.replace(present + b"\0", version.encode() + b"\0")
 
-    group.approve(backend(first), first, as_version(first))
+    old = backend(first)
+    group.approve(old, first, as_version(first))
     group.withdraw()
-    group.install(FAR, backend(first))
+    group.install(FAR, old)
     for part, shows, domain in (
         (WEB, f"webmail = {look()}", "mail.example.com"),
         (DOMAIN, f'website = "{WEBSITE}"', "example.com"),

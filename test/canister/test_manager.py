@@ -281,7 +281,7 @@ def test__a_release_takes_two_approvals_and_the_wait(identity: str) -> None:
         assert state(wanted) == "open" and not approved()
     wait_for(wanted)
     assert approved()
-    assert number(ask("releases"), "size") == len(WASM)
+    assert number(ask("releases"), "backend_size") == len(WASM)
 
 
 def test__an_approval_names_the_proposals_hash(identity: str) -> None:
