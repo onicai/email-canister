@@ -375,8 +375,9 @@ def test__people_sign_in_only_where_the_backend_says(
         if status == 404:
             return []
         listed: List[str] = json.loads(body)["alternativeOrigins"]
-        told = ask("info").split("sign_in")[1].split("mail_domain")[0]
-        assert re.findall(r'"([^"]+)"', told) == [each[8:] for each in listed]
+        told = re.search(r"\bsign_in = vec \{(.*?)\}", ask("info"), re.S)
+        assert told
+        assert re.findall(r'"([^"]+)"', told[1]) == [each[8:] for each in listed]
         return [each.removeprefix("https://") for each in listed]
 
     def put(method: str, *domains: str) -> None:

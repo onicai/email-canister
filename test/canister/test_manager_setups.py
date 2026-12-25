@@ -149,23 +149,10 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     told = listed(group, parts[2])
     assert all(part in told for part in parts) and "group = 3" in told
     passed(group, parts[0], real("backend", FIRST))
-    given_to_me(group, parts[0])
-    health = called(group, parts[0], "upgrade_health")
-    assert f'version = "{FIRST}"' in health and "held_until_ns = null" in health
-    webmail, domain = (called(group, part, "info") for part in parts[1:])
-    for info in (webmail, domain):
-        assert f'version = "{FIRST}"' in info and parts[0] in info
-    assert all(address in webmail for address in addresses)
-    assert 'mail_domain = opt "example.com"' in webmail and "website = null" in webmail
-    assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
-    # Whoever has the link becomes its admin, once
-    assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
-    # It knows its other canisters, and so checks its own names
-    names = called(group, parts[0], "admin_names_check")
-    assert '"example.com"' in names and parts[2] in names
-    assert all(address in names for address in addresses) and parts[1] in names
     # An approver takes an address off, and the other one stays
     [kept, gone] = addresses
+    webmail = called(group, parts[1], "info")
+    assert all(address in webmail for address in addresses)
     where = f'(principal "{parts[0]}", "{gone}")'
     group.ask("remove_address", where)
     webmail = called(group, parts[1], "info")
@@ -174,6 +161,20 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     assert "does not have the domain" in group.call(MANAGER, "remove_address", where)
     where = f'(principal "{parts[1]}", "{kept}")'
     assert "not a deployment" in group.call(MANAGER, "remove_address", where)
+    given_to_me(group, parts[0])
+    health = called(group, parts[0], "upgrade_health")
+    assert f'version = "{FIRST}"' in health and "held_until_ns = null" in health
+    webmail, domain = (called(group, part, "info") for part in parts[1:])
+    for info in (webmail, domain):
+        assert f'version = "{FIRST}"' in info and parts[0] in info
+    assert 'mail_domain = opt "example.com"' in webmail and "website = null" in webmail
+    assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
+    # Whoever has the link becomes its admin, once
+    assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
+    # It knows its other canisters, and so checks its own names
+    names = called(group, parts[0], "admin_names_check")
+    assert '"example.com"' in names and parts[2] in names
+    assert kept in names and gone not in names and parts[1] in names
     # The number is taken, and so are the canisters
     other = asked(group, 1, parts, mail_domain="example.org")
     assert "this number was for another deployment" in other
