@@ -340,6 +340,13 @@ void carry_out(int64_t id) {
         id);
     rollout::begin(id);
   } else if (kind == "restore") {
+    // An operator's proposal alone did not keep the snapshots
+    if (const std::string why = jobs::not_restorable(row.integer(4));
+        !why.empty()) {
+      log("", name_of(id) + " is void: " + why);
+      end(id, "void");
+      return;
+    }
     jobs::add_restore(id, row.integer(4));
     // The same once more would lose the mail that came in since the first
     run("UPDATE proposals SET state = 'void', ended_ns = ? "

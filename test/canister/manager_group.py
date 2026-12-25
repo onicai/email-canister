@@ -201,10 +201,14 @@ class Group:  # pylint: disable=too-many-public-methods
     def settle(self, action: str) -> int:
         """Proposes and approves: one approval is enough here, without a wait"""
         wanted = new_id(self.ask("propose", f"(variant {{ {action} }})"))
+        self.agree(wanted)
+        return wanted
+
+    def agree(self, wanted: int) -> None:
+        """Approves the proposal, by this test's identity"""
         page = f"(record {{ before = opt ({wanted + 1} : nat64); limit = 1 : nat64 }})"
         told = text(self.ask("proposals", page), "hash")
         self.ask("approve", f'({wanted} : nat64, "{told}")')
-        return wanted
 
     def upload(self, program: str, wasm: bytes) -> None:
         self.ask("upload_start", f'("{program}", {len(wasm)} : nat64)')

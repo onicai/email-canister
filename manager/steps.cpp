@@ -344,11 +344,13 @@ bool enough_cycles(const IC_CanisterStatus &status) {
   return status.cycles >= 2 * frozen + k_trillion;
 }
 
-// Whether it has less than its reserve, so that the IC refuses every call to it
+// Whether it has no more than its reserve, or so little more that the IC refuses
+// a call to it, as that is paid in advance
 bool frozen(const IC_CanisterStatus &status) {
   return status.cycles + status.reserved_cycles <=
          status.idle_cycles_burned_per_day *
-             status.settings.freezing_threshold / 86'400;
+                 status.settings.freezing_threshold / 86'400 +
+             k_trillion / 10;
 }
 
 // Not upgraded now, which stops nobody else: it is looked at again in a day,
@@ -1430,7 +1432,8 @@ IC_Task<bool> try_it(Job job, uint64_t run) {
     answers = info.has_value();
   }
   if (!answers) {
-    if (now() - job.asked_ns >= hold_ns())
+    // The time alone says little, as other jobs can take it
+    if (++job.asked_at >= k_max_tries && now() - job.asked_ns >= hold_ns())
       co_return given_up(job, "it gives no answer: " + job.note);
     later(job, 10);
     co_return false;
@@ -1518,8 +1521,8 @@ IC_Task<bool> step(uint64_t run) {
     ++job.unseen;
     if (job.trouble_ns == 0) job.trouble_ns = now();
     // Its canisters are lost to it, so it waits for one that may only be down
-    if (dismissed ? job.unseen >= k_max_tries
-                  : now() - job.trouble_ns >= hold_ns())
+    if (job.unseen >= k_max_tries &&
+        (dismissed || now() - job.trouble_ns >= hold_ns()))
       co_return given_up(job, job.note);
     later(job, 30);
     co_return false;

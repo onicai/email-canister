@@ -358,7 +358,7 @@ def test__an_approved_restore_can_be_called_off_until_it_begins(group: Group) ->
 def test__an_operators_proposal_keeps_no_snapshot(group: Group) -> None:
     """Else an operator could fill a deployment up with them, unapproved"""
     put_old(group)
-    group.change(keep=30, operators=principals([principal_of(USER_A)]))
+    group.change(keep=60, operators=principals([principal_of(USER_A)]))
     version = group.next_version()
     group.approve(backend(version), version)
     group.start(version, NEAR)
@@ -374,5 +374,9 @@ def test__an_operators_proposal_keeps_no_snapshot(group: Group) -> None:
 
     wait_until(gone, "the end of the snapshot", 180)
     assert group.state(wanted) == "open"
-    group.ask("cancel", f"({wanted} : nat64)")
+    # Too late, and that is no failure that pauses everything
+    before = group.newest()
+    group.agree(wanted)
+    assert group.state(wanted) == "void" and group.newest() == before
+    assert not group.paused()
     group.change(keep=3600, operators="vec {}")

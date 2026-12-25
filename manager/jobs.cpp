@@ -196,22 +196,28 @@ void begin(Job &job) {
                                   : "hand_back");
 }
 
-std::string restorable(int64_t upgrade) {
+std::string not_restorable(int64_t upgrade) {
   const std::optional<Job> job = one("WHERE id = ?", upgrade);
-  if (!job || job->kind != k_upgrade) IC_API::trap("no such upgrade");
+  if (!job || job->kind != k_upgrade) return "no such upgrade";
   if (job->ended_ns == 0 && job->step != "watch")
-    IC_API::trap("the upgrade has not ended yet");
+    return "the upgrade has not ended yet";
   // Else the webmail alone would go back
   if (number("SELECT count(*) FROM job_parts WHERE job = ? AND part = 0 AND "
              "snapshot != ''",
              upgrade) == 0)
-    IC_API::trap("the upgrade has no snapshot of the backend");
+    return "the upgrade has no snapshot of the backend";
   if (number("SELECT count(*) FROM job_parts p JOIN parts s ON "
              "s.canister = p.target AND s.part = p.part WHERE p.job = ? AND "
              "s.deployment = ? AND p.deleted != 0 AND p.undone = 0",
              upgrade, job->canister) != 0)
-    IC_API::trap("the upgrade has no snapshot of all its parts any more");
-  return job->canister;
+    return "the upgrade has no snapshot of all its parts any more";
+  return "";
+}
+
+std::string restorable(int64_t upgrade) {
+  if (const std::string why = not_restorable(upgrade); !why.empty())
+    IC_API::trap(why);
+  return one("WHERE id = ?", upgrade)->canister;
 }
 
 void add_restore(int64_t proposal, int64_t upgrade) {
@@ -251,9 +257,14 @@ std::optional<Job> next() {
           "a.ended_ns = 0)) ORDER BY id"))
     return job;
   if (rules::paused().empty()) {
-    // Somebody waits for it, and there are only so many a day
-    std::optional<Job> setup = one("WHERE ended_ns = 0 AND step = 'queued' "
-                                   "AND kind = 'setup' ORDER BY id");
+    // Somebody waits for it, and there are only so many a day. One after the
+    // other, or an outage would end them all.
+    std::optional<Job> setup =
+        one("WHERE ended_ns = 0 AND step = 'queued' "
+            "AND kind = 'setup' AND NOT EXISTS (SELECT 1 "
+            "FROM jobs s WHERE s.kind = 'setup' AND "
+            "s.ended_ns = 0 AND s.step != 'queued') "
+            "ORDER BY id");
     if (setup && rollout::proven()) return setup;
     const std::optional<Job> job = rollout::due();
     if (job && may_begin(*job)) return job;

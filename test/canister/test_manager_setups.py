@@ -257,13 +257,16 @@ def test__only_new_canisters_of_the_creator(
         ("send", "send refuse"),
         ("try", "health vanish"),
         ("try", "info vanish"),
+        # Longer than a program that refuses would get
+        ("vet", "status" + " vanish" * 6),
+        ("try", "health" + " vanish" * 6),
     ],
 )
 def test__a_step_that_fails_is_done_again(
     group: Group, creator: str, step: str, how: str
 ) -> None:
     parts = made(group), made(group)
-    call, failure = how.split()
+    call, failure = how.split(maxsplit=1)
     # The history is asked for each part, and again before each installation
     skips = "ok ok " if step == "found" and call == "history" else ""
     group.fail(call, skips + failure, grace=5)
@@ -273,20 +276,26 @@ def test__a_step_that_fails_is_done_again(
 
 
 def test__one_in_trouble_lets_the_others_go_first(group: Group, creator: str) -> None:
-    stuck, other = (made(group), made(group)), (made(group), made(group))
-    group.fail(f"send {stuck[0]}", " ".join(["refuse"] * 8))
+    old, stuck, after = ((made(group), made(group)) for _ in range(3))
+    assert asked(group, next(NUMBERS), old) == "queued"
+    assert ended(group, old[0]) == "done"
+    passed(group, old[0], real("backend", FIRST))
+    group.fail(f"send {stuck[0]}", " ".join(["refuse"] * 9))
     assert asked(group, next(NUMBERS), stuck) == "queued"
+    assert asked(group, next(NUMBERS), after) == "queued"
 
     def aside() -> bool:
         group.ask("wake")
         return "aside = true" in job_of(group, stuck[0])
 
     wait_until(aside, "the first refusal")
-    assert asked(group, next(NUMBERS), other) == "queued"
-    assert ended(group, other[0]) == "done"
+    given_to_me(group, old[0])
     assert "ended_ns = null" in job_of(group, stuck[0])
+    # But no other new one, as an outage would end them all
+    assert text(job_of(group, after[0]), "step") == "queued"
     group.fail("", "", grace=5)
     assert ended(group, stuck[0]) == "done"
+    assert ended(group, after[0]) == "done"
 
 
 def test__a_program_that_refuses_its_settings(group: Group, creator: str) -> None:

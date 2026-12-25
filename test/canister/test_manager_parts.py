@@ -359,11 +359,13 @@ def test__a_webmail_without_cycles_pauses_nobody(group: Group) -> None:
         release(group)
         group.went("skipped")
         assert "its webmail has too few cycles" in group.note()
-        assert hashes(group) == old and not group.paused()
+        assert not group.paused()
         group.withdraw()
     finally:
-        group.run(*memory, "0", "-f")
+        # First, as a frozen canister cannot pay for any other call
         group.set_reserve(WEB, 30)
+        group.run(*memory, "0", "-f")
+    assert hashes(group) == old
 
 
 def test__one_part_without_cycles_leaves_all_as_they_are(group: Group) -> None:
