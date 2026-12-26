@@ -19,7 +19,9 @@ namespace database {
 // Opens it, and creates it on a new canister. For canister_init and
 // canister_post_upgrade. The schema has the canister's own tables, without the
 // log's.
-void open(const std::string &file, const char *schema);
+// `steps` change the first schema, each by one version
+void open(const std::string &file, const char *schema,
+          const std::vector<const char *> &steps = {});
 
 sqlite3 *connection();
 

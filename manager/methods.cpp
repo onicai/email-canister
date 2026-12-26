@@ -83,7 +83,7 @@ CandidTypeRecord settings(rules::Settings &s) {
 
 void start(IC_API &ic_api) {
   g_self = ic_api.get_canister_self().get_text();
-  database::open("manager.db", k_schema);
+  database::open("manager.db", k_schema, k_schema_steps);
   steps::start(g_self);
 }
 

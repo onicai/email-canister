@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include <vector>
+
 inline const char *const k_schema = R"sql(
 CREATE TABLE state(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 
@@ -17,8 +19,7 @@ CREATE TABLE settings(
   expire INTEGER NOT NULL, -- seconds, as the others
   hold INTEGER NOT NULL, look_again INTEGER NOT NULL, keep INTEGER NOT NULL,
   creator TEXT NOT NULL, -- the canister that asks for new deployments, or ''
-  new_per_day INTEGER NOT NULL,
-  sender TEXT NOT NULL -- the canister that every deployment sends through, or ''
+  new_per_day INTEGER NOT NULL
 );
 CREATE TABLE approvers(
   settings INTEGER NOT NULL,
@@ -191,3 +192,9 @@ CREATE INDEX jobs_canister ON jobs(canister, id);
 CREATE INDEX jobs_proposal ON jobs(proposal);
 CREATE INDEX job_snapshots ON job_parts(delete_ns) WHERE delete_ns != 0;
 )sql";
+
+// What came after the first release, in order: a new database takes them too
+inline const std::vector<const char *> k_schema_steps = {
+    // The canister that every deployment sends through, or ''
+    "ALTER TABLE settings ADD COLUMN sender TEXT NOT NULL DEFAULT '';",
+};
