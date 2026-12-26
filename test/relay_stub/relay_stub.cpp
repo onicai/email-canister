@@ -32,6 +32,7 @@ uint64_t g_calls = 0;
 uint64_t g_total_sends = 0;
 std::string g_last_from, g_last_key, g_last_subject, g_last_attachment;
 std::string g_last_domain;
+std::optional<uint64_t> g_last_people;
 std::vector<std::string> g_last_to;
 
 void reply_status(IC_API &ic_api, const Status &status) {
@@ -79,7 +80,9 @@ IC_Async relay_send_async() {
                 },
                 [&]() { attachments.push_back(attachment); }));
   std::optional<std::string> domain;
+  std::optional<uint64_t> people;
   in.append("domain", CandidTypeOptText{&domain});
+  in.append("people", CandidTypeOptNat64{&people});
   ic_api.from_wire(in);
 
   if (g_mode == "trap") IC_API::trap("the bridge is out of cycles");
@@ -90,6 +93,7 @@ IC_Async relay_send_async() {
   g_last_to = to;
   g_last_subject = subject;
   g_last_domain = domain.value_or("");
+  g_last_people = people;
   g_last_attachment = attachments.empty() ? "" : attachments[0].base64;
 
   if (g_mode == "garbage") {
@@ -402,6 +406,7 @@ void stub_reset() {
   g_last_from = g_last_key = g_last_subject = g_last_attachment = "";
   g_last_to.clear();
   g_last_domain = "";
+  g_last_people.reset();
   g_domain = {};
   ic_api.to_wire();
 }
@@ -422,5 +427,6 @@ void stub_stats() {
   r.append("last_subject", CandidTypeText{g_last_subject});
   r.append("last_attachment", CandidTypeText{g_last_attachment});
   r.append("last_domain", CandidTypeText{g_last_domain});
+  r.append("last_people", CandidTypeNat64{g_last_people.value_or(0)});
   ic_api.to_wire(r);
 }

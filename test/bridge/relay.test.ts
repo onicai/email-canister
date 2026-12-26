@@ -27,6 +27,7 @@ type RelayRequest = {
   attachments: RelayAttachment[];
   /** Which this bridge does not know, and ignores */
   domain: [] | [string];
+  people: [] | [bigint];
 };
 type RelayStatus = { sending: bigint } | { sent: null } | { rejected: string } | { unknown: string };
 type Service = {
@@ -50,6 +51,7 @@ const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     htmlBody: IDL.Text,
     attachments: IDL.Vec(RelayAttachment),
     domain: IDL.Opt(IDL.Text),
+    people: IDL.Opt(IDL.Nat64),
   });
   const RelayStatus = IDL.Variant({
     sending: IDL.Int,
@@ -99,6 +101,7 @@ function request(fields: Partial<RelayRequest> = {}): RelayRequest {
     htmlBody: "<p>Hello</p>",
     attachments: [],
     domain: ["example.com"],
+    people: [3n],
     ...fields,
   };
 }

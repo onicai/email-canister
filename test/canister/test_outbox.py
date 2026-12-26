@@ -27,6 +27,7 @@ from .support import (
     call,
     canister_id,
     entry_line,
+    fake_principal,
     icp,
     mail,
     number,
@@ -807,6 +808,27 @@ def next_try(message: int) -> int:
 def test__the_bridge_is_told_the_domain() -> None:
     wait_for(send(), SENT)
     assert text(stub("stub_stats"), "last_domain") == DOMAIN
+
+
+def test__the_bridge_is_told_how_many_people_there_are() -> None:
+    def told() -> int:
+        wait_for(send(), SENT)
+        return number(stub("stub_stats"), "last_people")
+
+    before = told()
+    assert before > 0
+    both, stranger = fake_principal(77), fake_principal(78)
+    # Once, also with two mailboxes
+    for who in (USER_A, USER_B):
+        assert "error" not in add_member(MAILBOX[who], both).lower()
+    # Not with a disabled mailbox only
+    assert "error" not in add_mailbox("reeds", stranger).lower()
+    assert told() == before + 2
+    call("admin_set_disabled", '("reeds", true)')
+    assert told() == before + 1
+    for who in (USER_A, USER_B):
+        call("admin_remove_member", f'("{MAILBOX[who]}", principal "{both}")')
+    assert told() == before
 
 
 def test__mail_that_must_wait_says_why_and_is_sent_later() -> None:

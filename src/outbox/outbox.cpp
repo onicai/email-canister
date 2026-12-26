@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "allowlist.h"
 #include "api.h"
 #include "candid_decoder.h"
 #include "candid_type_graph.h"
@@ -135,6 +136,8 @@ CandidType request_value(const store::OutboxRequest &request) {
   r.append("domain", CandidTypeOptText{
                          domain.empty() ? std::nullopt
                                         : std::optional<std::string>{domain}});
+  // Its limit for a day can follow the number of people
+  r.append("people", CandidTypeOptNat64{store::count_people()});
   return r;
 }
 

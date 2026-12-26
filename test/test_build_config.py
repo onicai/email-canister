@@ -105,7 +105,7 @@ def test__the_relay_stub_matches_the_bridge() -> None:
     stub = relay_interface("test/relay_stub/relay_stub.did")
     bridge = relay_interface("test/bridge/bridge.did")
     bridge["RelayStatus"].add("later:record{reason:text}")
-    bridge["RelayRequest"].add("domain:opttext")
+    bridge["RelayRequest"] |= {"domain:opttext", "people:optnat64"}
     assert stub == bridge
 
 

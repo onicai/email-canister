@@ -9,6 +9,7 @@ type RelayRequest = record {
     htmlBody : text;
     attachments : vec RelayAttachment;
     domain : opt text;
+    people : opt nat64;
 };
 type RelayStatus = variant {
     sending : int;
@@ -47,6 +48,7 @@ type Stats = record {
     last_subject : text;
     last_attachment : text;
     last_domain : text; // "" for none
+    last_people : nat64; // 0 for none
 };
 
 // As in manager/manager.did
