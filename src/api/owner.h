@@ -80,6 +80,21 @@ inline std::string lower(std::string s) {
   return s;
 }
 
+// Another canister's text in one line of at most `bytes`, cut between two
+// characters
+inline std::string clip(std::string text, size_t bytes) {
+  if (text.size() > bytes) {
+    while (bytes > 0 &&
+           (static_cast<unsigned char>(text[bytes]) & 0xC0) == 0x80)
+      --bytes;
+    text.resize(bytes);
+  }
+  std::replace_if(
+      text.begin(), text.end(),
+      [](unsigned char c) { return c < 0x20 || c == 0x7f; }, ' ');
+  return text;
+}
+
 // An unknown address and a mailbox the caller is not a member of are refused
 // alike, so that a stranger learns nothing about which addresses exist. Local
 // parts are stored in lower case, so any case names the mailbox.

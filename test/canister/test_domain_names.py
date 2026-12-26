@@ -3,11 +3,11 @@ what they say is missing, and when they register a name. The custom-domain
 service and the DNS resolvers are played by the test, which gives their
 answers; one test asks the real ones.
 
-$ make build-test build-webmail
+$ make build-test build-webmail build-relay-stub
 $ icp network start -d
 $ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_domain_names.py
 
-Reinstalls the email-canister-test and webmail-wasm canisters.
+Reinstalls the email-canister-test, webmail-wasm and relay_stub canisters.
 """
 
 # pylint: disable=missing-function-docstring, redefined-outer-name
@@ -29,9 +29,11 @@ from .support import (
     candid_blob,
     canister_id,
     icp,
+    text,
     transformed,
 )
 from .test_mailbox import USER_A, USER_B, principal_of
+from .test_outbox import STUB, stub
 from .test_storage import upgrade
 from .test_webmail_canister import WEBMAIL, settings
 
@@ -62,6 +64,7 @@ class Deployment:
         webmail: Optional[str] = None,
         mail_domain: str = f'opt "{DOMAIN}"',
         backend: Optional[str] = None,
+        bridge: Optional[str] = None,
     ) -> None:
         icp(
             *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
@@ -75,6 +78,8 @@ class Deployment:
         ids = f'webmail = opt principal "{webmail or self.webmail}"; ' if told else ""
         if domain_canister:
             ids += f'domain_canister = opt principal "{DOMAIN_CANISTER}"; '
+        if bridge:
+            ids += f'bridge = opt principal "{bridge}"; '
         claim_hash = candid_blob(hashlib.sha256(CODE.encode()).digest())
         icp(
             *("deploy", CANISTER_NAME, "--mode", "reinstall", "--yes", "--args"),
@@ -155,6 +160,16 @@ def deployment(built: Deployment) -> Iterator[Deployment]:
     built.install()
     built.all_ready()
     yield built
+
+
+@pytest.fixture(scope="module")
+def stub_id(built: Deployment) -> str:
+    """The stub of the bridge"""
+    icp(
+        *("deploy", STUB, "--mode", "reinstall", "--yes"),
+        identity=built.identity,
+    )
+    return canister_id(STUB, built.identity)
 
 
 def mx_response(hosts: List[str], rcode: dns.rcode.Rcode = dns.rcode.NOERROR) -> bytes:
@@ -359,6 +374,102 @@ def test__the_link_starts_the_checks_and_they_end(deployment: Deployment) -> Non
     deployment.check()
     deployment.check()
     assert not deployment.still
+
+
+CNAME = (
+    'record { name = "key1._domainkey.example.com"; kind = "CNAME"; '
+    'value = "key1.sending.example"; needed = true; found = %s }'
+)
+ADVISED = (
+    'record { name = "_dmarc.example.com"; kind = "TXT"; '
+    'value = "v=DMARC1; p=none"; needed = false; found = false }'
+)
+
+
+def says(state: str, *records: str, ready: bool = False, problem: str = "") -> None:
+    """What the bridge answers about the domain from now on"""
+    argument = (
+        f'(record {{ ready = {str(ready).lower()}; state = "{state}"; '
+        f'problem = "{problem}"; records = vec {{ {"; ".join(records)} }} }})'
+    )
+    assert stub("stub_set_domain", argument) == "()"
+
+
+def test__the_records_for_sending_come_from_the_bridge(
+    built: Deployment, stub_id: str
+) -> None:
+    built.install(bridge=stub_id)
+    built.all_ready()
+    says("records", CNAME % "false", ADVISED, problem="A record is missing.")
+    assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
+    told = built.check()
+    assert text(stub("stub_stats"), "last_domain") == DOMAIN
+    # Everything else works, so this is what the checks go on for
+    assert "mx_ready = true" in told and " ready = true" not in told
+    built.check()
+    assert built.still
+    assert "key1.sending.example" in told and "v=DMARC1; p=none" in told
+    assert 'state = "records"' in told and "A record is missing." in told
+    assert "sending = opt" in call("admin_names")
+    # Without an answer, the last one stays
+    says("trap")
+    assert "A record is missing." in built.check()
+    # An advised record that is missing holds up nothing
+    says("ready", CNAME % "true", ADVISED, ready=True)
+    told = built.check()
+    assert "ready = false" not in told and "v=DMARC1; p=none" in told
+    built.check()
+    assert not built.still
+
+
+def test__a_bridge_that_does_not_answer_is_not_ready(
+    built: Deployment, stub_id: str
+) -> None:
+    built.install(bridge=stub_id)
+    built.all_ready()
+    says("trap")
+    told = built.check()
+    assert "did not answer" in told and 'state = "unknown"' in told
+    assert " ready = true" not in told
+
+
+def test__a_bridge_that_says_nothing_about_records_needs_none(
+    built: Deployment,
+) -> None:
+    # The backend itself, which has no relayDomain, as the bridges of before
+    built.install(bridge=built.backend)
+    built.all_ready()
+    told = built.check()
+    assert "sending = null" in told and " ready = true" in told
+
+
+def test__another_bridge_starts_the_checks_again(
+    built: Deployment, stub_id: str
+) -> None:
+    built.install()
+    built.all_ready()
+    assert " ready = true" in built.check() and not built.still
+    says("records", CNAME % "false")
+    argument = (
+        f'(record {{ hold_seconds = 0 : nat64; bridge = opt principal "{stub_id}" }})'
+    )
+    for goes_on in (True, False):
+        assert upgrade(built.identity, args=argument, args_format="candid") == ""
+        built.all_ready()
+        assert "key1.sending.example" in built.check()
+        # The same bridge again starts nothing
+        assert built.still == goes_on
+        says("ready", ready=True)
+        built.check()
+        built.check()
+        assert not built.still
+        says("records", CNAME % "false")
+    assert call("admin_set_bridge", f'(principal "{built.backend}")') == "()"
+    built.check()
+    assert call("admin_set_bridge", f'(principal "{stub_id}")') == "()"
+    assert "checked_ns = null" in call("admin_names")
+    built.check()
+    assert built.still
 
 
 def test__they_become_rarer_and_stop() -> None:

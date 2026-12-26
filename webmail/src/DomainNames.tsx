@@ -5,7 +5,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { errorText, type Backend, type Names, type NameState } from './api'
+import {
+  errorText,
+  type Backend,
+  type Names,
+  type NameState,
+  type SendingState,
+} from './api'
 import { Spinner } from './Busy'
 import { CopyButton, IconButton } from './Buttons'
 import { deployment } from './settings'
@@ -123,6 +129,44 @@ function MailRecords({ found, domain }: { found: Names; domain: string }) {
   )
 }
 
+const SENDING_STATES: Record<string, string> = {
+  ready: 'Works',
+  preparing: 'Almost there: this takes some minutes',
+  records: 'DNS records are missing or wrong',
+  website: 'The website does not lead to this mail server',
+  paused: 'Paused: mail waits until it can be sent',
+  refused: 'Mail of this domain cannot be sent',
+}
+
+// The records for the mail that leaves, when the canister that sends it says
+// which it needs
+function SendingRecords({ sending }: { sending: SendingState }) {
+  const missing = (needed: boolean) =>
+    sending.records
+      .filter((r) => r.needed === needed && !r.found)
+      .map(({ name, kind, value }) => ({ name, type: kind, value }))
+  const needed = missing(true)
+  const advised = missing(false)
+  return (
+    <div data-testid="sending-records">
+      <p className="status">
+        Sending: {SENDING_STATES[sending.state] ?? stateOf(sending.state)}
+      </p>
+      {sending.problem && <p className="hint">{sending.problem}</p>}
+      {needed.length > 0 && <Records records={needed} />}
+      {advised.length > 0 && (
+        <>
+          <p className="hint">
+            These records are advised too: with them, other mail services trust
+            your mail more.
+          </p>
+          <Records records={advised} />
+        </>
+      )}
+    </div>
+  )
+}
+
 // While another check runs, such as the mail server's own
 const AGAIN_MS = 5_000
 const TRIES = 24
@@ -219,6 +263,9 @@ export function DomainNames({
             </div>
           ))}
           <MailRecords found={found} domain={domain} />
+          {found.sending.map((sending) => (
+            <SendingRecords key="sending" sending={sending} />
+          ))}
         </>
       )}
     </section>

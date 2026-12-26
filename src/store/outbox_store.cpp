@@ -1,6 +1,10 @@
 #include "outbox_store.h"
 
+#include <algorithm>
+#include <charconv>
 #include <limits>
+#include <set>
+#include <system_error>
 
 #include "db.h"
 #include "lines.h"
@@ -13,7 +17,8 @@ const int64_t k_prune_sends = 2;
 
 #define OUTBOX_COLUMNS                                                         \
   "id, state, attempts, created_ns, recipients_to, recipients_cc, "            \
-  "recipients_bcc, subject, attachments, bytes, last_error, sent_by, done_ns, kept"
+  "recipients_bcc, subject, attachments, bytes, last_error, sent_by, "         \
+  "done_ns, kept, iif(state = 0 AND later_ns > 0, next_attempt_ns, NULL)"
 
 store::OutboxSummary read_summary(db::Stmt &row) {
   store::OutboxSummary s;
@@ -31,7 +36,21 @@ store::OutboxSummary read_summary(db::Stmt &row) {
   s.sent_by = row.column_text(11);
   s.done_ns = row.column_integer(12);
   s.kept = row.column_integer(13) != 0;
+  if (!row.column_is_null(14)) s.retry_ns = row.column_integer(14);
   return s;
+}
+
+bool read_failures(sqlite3 *file_db, store::OutboxSummary &s) {
+  db::Stmt select(file_db,
+                  "SELECT address, kind, reason, at_ns FROM outbox_failures "
+                  "WHERE outbox_id = ? ORDER BY address, kind");
+  if (!select) return false;
+  select.integer(1, s.id);
+  while (select.row()) {
+    s.failures.push_back({select.column_text(0), select.column_text(1),
+                          select.column_text(2), select.column_integer(3)});
+  }
+  return !select.failed();
 }
 
 size_t base64_size(size_t bytes) { return (bytes + 2) / 3 * 4; }
@@ -73,13 +92,19 @@ int64_t payload_bytes(const store::NewOutbox &m) {
   return static_cast<int64_t>(bytes);
 }
 
+bool forget_failures(sqlite3 *file_db, int64_t id) {
+  db::Stmt failures(file_db, "DELETE FROM outbox_failures WHERE outbox_id = ?");
+  return failures && failures.integer(1, id).done();
+}
+
 bool delete_rows(sqlite3 *file_db, int64_t id) {
   db::Stmt outbox(file_db, "DELETE FROM outbox WHERE id = ?");
   db::Stmt body(file_db, "DELETE FROM outbox_bodies WHERE id = ?");
   db::Stmt attachments(file_db,
                        "DELETE FROM outbox_attachments WHERE outbox_id = ?");
   return outbox && body && attachments && outbox.integer(1, id).done() &&
-         body.integer(1, id).done() && attachments.integer(1, id).done();
+         body.integer(1, id).done() && attachments.integer(1, id).done() &&
+         forget_failures(file_db, id);
 }
 
 // Copies when the mailbox's next message is due into the registry, which is
@@ -91,6 +116,64 @@ bool refresh_due(int64_t mailbox, sqlite3 *file_db) {
                   "UPDATE mailboxes SET outbox_due_ns = ? WHERE id = ?");
   return due && update && due.row() &&
          update.integer(1, due.column_integer(0)).integer(2, mailbox).done();
+}
+
+// The mailbox, message and generation that a key names. False for a key that
+// this deployment did not make.
+bool parse_key(const std::string &key, int64_t &mailbox, int64_t &id,
+               int64_t &generation) {
+  const std::string prefix = db::setting("outbox_prefix") + "-";
+  if (!key.starts_with(prefix)) return false;
+  const char *at = key.data() + prefix.size();
+  const char *const end = key.data() + key.size();
+  for (int64_t *part : {&mailbox, &id, &generation}) {
+    if (part != &mailbox && (at == end || *at++ != '-')) return false;
+    const auto [next, error] = std::from_chars(at, end, *part);
+    if (error != std::errc{} || *part < 0) return false;
+    at = next;
+  }
+  return at == end;
+}
+
+std::string lower(std::string s) {
+  for (char &c : s) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  return s;
+}
+
+// Keeps the failure for each recipient of the message that the report names.
+// The latest report of an address counts.
+bool add_failures(sqlite3 *file_db, int64_t id,
+                  const store::OutboxReport &report) {
+  std::vector<std::string> recipients;
+  {
+    db::Stmt select(file_db, "SELECT recipients_to, recipients_cc, "
+                             "recipients_bcc FROM outbox WHERE id = ?");
+    if (!select || !select.integer(1, id).row()) return false;
+    for (int i = 0; i < 3; ++i) {
+      for (std::string &address : split_lines(select.column_text(i)))
+        recipients.push_back(std::move(address));
+    }
+  }
+  std::set<std::string> named;
+  for (const std::string &address : report.recipients)
+    named.insert(lower(address));
+  db::Stmt add(file_db, "INSERT OR REPLACE INTO outbox_failures(outbox_id, "
+                        "address, kind, reason, at_ns) VALUES(?, ?, ?, ?, ?)");
+  if (!add) return false;
+  for (const std::string &address : recipients) {
+    if (!named.contains(lower(address))) continue;
+    add.reset();
+    if (!add.integer(1, id)
+             .text(2, address)
+             .text(3, report.kind)
+             .text(4, report.reason)
+             .integer(5, report.at_ns)
+             .done())
+      return false;
+  }
+  return true;
 }
 
 enum class Removed { Done, Missing, Sending, Failed };
@@ -134,7 +217,15 @@ namespace store {
 std::string bridge() { return db::setting("bridge"); }
 
 bool set_bridge(const std::string &principal) {
-  return db::set_setting("bridge", principal);
+  const std::string before = bridge();
+  return (before.empty() || before == principal ||
+          db::set_setting("previous_bridge", before)) &&
+         db::set_setting("bridge", principal);
+}
+
+bool known_bridge(const std::string &principal) {
+  return !principal.empty() &&
+         (principal == bridge() || principal == db::setting("previous_bridge"));
 }
 
 size_t outbox_encoded_size(const NewOutbox &m) {
@@ -313,7 +404,8 @@ Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
     db::Stmt due(
         file_db,
         "SELECT id, generation, key_prefix, recipients_to, recipients_cc, "
-        "recipients_bcc, subject, state = 1 AND ?1 - first_attempt_ns >= ?2 "
+        "recipients_bcc, subject, state = 1 AND ?1 - first_attempt_ns >= ?2, "
+        "bridge, state, attempts + 1 "
         "FROM outbox WHERE state IN (0, 1) AND next_attempt_ns <= ?1 "
         "ORDER BY next_attempt_ns LIMIT 1");
     if (!due) return Claim::Failed;
@@ -328,6 +420,13 @@ Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
       r.bcc = split_lines(due.column_text(5));
       r.subject = due.column_text(6);
       abandoned = due.column_integer(7) != 0;
+      r.bridge = due.column_text(8);
+      // In doubt since before the file knew its bridge: an upgrade that gave
+      // the deployment another one leaves the message with the one before
+      if (r.bridge.empty() && due.column_integer(9) == OutSending)
+        r.bridge = db::setting("previous_bridge");
+      if (r.bridge.empty()) r.bridge = bridge();
+      r.attempts = due.column_integer(10);
     }
   }
   if (!found || abandoned) {
@@ -363,12 +462,13 @@ Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
       file_db,
       "UPDATE outbox SET state = 1, attempts = attempts + 1, "
       "next_attempt_ns = ?1, "
-      "first_attempt_ns = iif(first_attempt_ns = 0, ?2, first_attempt_ns) "
-      "WHERE id = ?3");
+      "first_attempt_ns = iif(first_attempt_ns = 0, ?2, first_attempt_ns), "
+      "bridge = ?4 WHERE id = ?3");
   return lease &&
                  lease.integer(1, now_ns + lease_ns)
                      .integer(2, now_ns)
                      .integer(3, r.id)
+                     .text(4, r.bridge)
                      .done() &&
                  refresh_due(r.mailbox, file_db) && write.commit()
              ? Claim::Claimed
@@ -400,39 +500,147 @@ bool outbox_next_due(int64_t &at_ns, bool &failed) {
 
 void outbox_apply(const OutboxRequest &request, Outcome outcome,
                   const std::string &detail, int64_t now_ns,
-                  int64_t deadline_ns) {
+                  const OutboxTiming &timing) {
   MailboxWrite write(request.mailbox);
   // Purged, or the file cannot be opened: then the lease runs out, and the next
   // claim asks the bridge again under the same key
   if (!write) return;
   sqlite3 *file_db = write.file();
-  // A late Sent or Rejected is the truth, and corrects an earlier Unknown.
-  // A retry is still undecided: the lease from the claim schedules it.
-  const int64_t state = outcome == Outcome::Sent       ? OutSent
-                        : outcome == Outcome::Rejected ? OutRejected
-                                                       : OutUnknown;
+  int64_t state = 0;
+  int64_t attempts = 0;
+  int64_t tried_ns = 0; // since the first call, or the first after a wait
+  int64_t later_ns = 0;
+  std::string bridge;
+  {
+    db::Stmt select(file_db, "SELECT state, attempts, ?1 - first_attempt_ns, "
+                             "later_ns, bridge "
+                             "FROM outbox WHERE id = ?2 AND generation = ?3");
+    if (!select || !select.integer(1, now_ns)
+                        .integer(2, request.id)
+                        .integer(3, request.generation)
+                        .row())
+      return;
+    state = select.column_integer(0);
+    attempts = select.column_integer(1);
+    tried_ns = select.column_integer(2);
+    later_ns = select.column_integer(3);
+    bridge = select.column_text(4);
+  }
+  const bool settled = outcome == Outcome::Sent || outcome == Outcome::Rejected;
+  // A late Sent or Rejected is the truth, and corrects an earlier Unknown. It
+  // can also come from a call that a later one overtook, which was told to
+  // wait. Everything else counts only while the message is being sent, and from
+  // the bridge that has it.
+  if (settled ? state == OutSent || state == OutRejected
+              : state != OutSending || bridge != request.bridge)
+    return;
+  if (outcome == Outcome::Later && attempts != request.attempts) return;
+
+  // A retry is still undecided: the lease from the claim schedules it
+  std::optional<int64_t> next_ns;
+  std::string error = detail;
+  if (settled) bridge = request.bridge;
+  switch (outcome) {
+  case Outcome::Sent:
+    state = OutSent;
+    break;
+  case Outcome::Rejected:
+    state = OutRejected;
+    break;
+  case Outcome::Unknown:
+    state = OutUnknown;
+    break;
+  case Outcome::Retry:
+    if (tried_ns >= timing.deadline_ns) state = OutUnknown;
+    break;
+  case Outcome::Sending:
+    if (tried_ns >= timing.sending_ns) state = OutUnknown;
+    else if (tried_ns >= timing.deadline_ns)
+      next_ns = now_ns + timing.deadline_ns;
+    break;
+  case Outcome::Later: {
+    bridge.clear();
+    if (later_ns == 0) later_ns = now_ns;
+    const int64_t waited = now_ns - later_ns;
+    if (waited >= timing.later_give_up_ns) {
+      state = OutRejected;
+      error = "it had to wait too long: " + detail;
+      break;
+    }
+    state = OutQueued;
+    next_ns =
+        std::min(now_ns + std::max(timing.later_first_ns,
+                                   std::min(timing.later_most_ns, waited)),
+                 later_ns + timing.later_give_up_ns);
+    break;
+  }
+  }
   db::Stmt update(
-      file_db,
-      outcome == Outcome::Retry
-          ? "UPDATE outbox SET last_error = ?2, state = iif(?5 - first_attempt_ns >= ?6, 4, 1), "
-            "done_ns = iif(?5 - first_attempt_ns >= ?6, ?5, done_ns) "
-            "WHERE id = ?3 AND generation = ?4 AND state = 1"
-      : outcome == Outcome::Unknown
-          ? "UPDATE outbox SET state = ?1, last_error = ?2, done_ns = ?5 "
-            "WHERE id = ?3 AND generation = ?4 AND state = 1"
-          : "UPDATE outbox SET state = ?1, last_error = ?2, done_ns = ?5 "
-            "WHERE id = ?3 AND generation = ?4 AND state IN (1, 4)");
+      file_db, "UPDATE outbox SET state = ?1, last_error = ?2, "
+               // It starts the sent window, so that mail done with late is not
+               // deleted before a member can resend it
+               "done_ns = iif(?1 IN (0, 1), done_ns, ?4), later_ns = ?5, "
+               "next_attempt_ns = coalesce(?6, next_attempt_ns), "
+               "bridge = ?7, "
+               "first_attempt_ns = iif(?8, 0, first_attempt_ns) "
+               "WHERE id = ?3");
   if (!update) return;
-  // done_ns starts the sent window, so that mail done with late is not
-  // deleted before a member can resend it
-  update
-      .integer(1, state) // unused by a retry, which leaves the state alone
-      .text(2, detail)
+  update.integer(1, state)
+      .text(2, error)
       .integer(3, request.id)
-      .integer(4, request.generation)
-      .integer(5, now_ns);
-  if (outcome == Outcome::Retry) update.integer(6, deadline_ns);
+      .integer(4, now_ns)
+      .integer(5, later_ns)
+      .text(7, bridge)
+      .integer(8, outcome == Outcome::Later ? 1 : 0);
+  if (next_ns) update.integer(6, *next_ns);
   if (update.done() && refresh_due(request.mailbox, file_db)) write.commit();
+}
+
+bool outbox_report(const std::string &bridge, const OutboxReport &report,
+                   int64_t now_ns) {
+  const bool sent = report.kind == "sent";
+  const bool rejected = report.kind == "rejected";
+  if (!sent && !rejected && report.kind != k_bounced &&
+      report.kind != k_complained)
+    return true;
+  int64_t mailbox = 0;
+  int64_t id = 0;
+  int64_t generation = 0;
+  if (!parse_key(report.key, mailbox, id, generation)) return true;
+  {
+    db::Stmt gone(db::control(), "SELECT 1 FROM mailboxes WHERE id = ? AND "
+                                 "purging = 0 AND vacant = 0");
+    if (!gone) return false;
+    if (!gone.integer(1, mailbox).row()) return !gone.failed();
+  }
+  MailboxWrite write(mailbox);
+  if (!write) return false;
+  sqlite3 *file_db = write.file();
+  int64_t state = 0;
+  {
+    db::Stmt select(file_db, "SELECT state FROM outbox WHERE id = ? AND "
+                             "generation = ? AND bridge = ?");
+    if (!select) return false;
+    if (!select.integer(1, id).integer(2, generation).text(3, bridge).row())
+      return !select.failed();
+    state = select.column_integer(0);
+  }
+  if (sent || rejected) {
+    // Rejected comes after Sent when the message was accepted, and then found
+    // to be one that cannot go out
+    if (state == OutRejected || (sent && state == OutSent)) return true;
+    db::Stmt update(file_db, "UPDATE outbox SET state = ?, last_error = ?, "
+                             "done_ns = ? WHERE id = ?");
+    if (!update || !update.integer(1, sent ? OutSent : OutRejected)
+                        .text(2, sent ? "" : report.reason)
+                        .integer(3, now_ns)
+                        .integer(4, id)
+                        .done())
+      return false;
+  } else if (!add_failures(file_db, id, report)) {
+    return false;
+  }
+  return refresh_due(mailbox, file_db) && write.commit();
 }
 
 OutboxPage outbox_list(const Mailbox &box, std::optional<int64_t> cursor,
@@ -449,6 +657,7 @@ OutboxPage outbox_list(const Mailbox &box, std::optional<int64_t> cursor,
       break;
     }
     page.items.push_back(read_summary(select));
+    if (!read_failures(box.file, page.items.back())) return page;
   }
   return page;
 }
@@ -462,6 +671,7 @@ bool outbox_get(const Mailbox &box, int64_t id, OutboxSummary &summary,
     if (!select || !select.integer(1, id).row()) return false;
     summary = read_summary(select);
   }
+  if (!read_failures(box.file, summary)) return false;
   db::Stmt body(box.file, "SELECT html FROM outbox_bodies WHERE id = ?");
   if (!body || !body.integer(1, id).row()) return false;
   html_body = body.column_text(0);
@@ -487,13 +697,14 @@ std::string outbox_resend(const Mailbox &box, int64_t id, int64_t now_ns) {
   db::Stmt update(box.file,
                   "UPDATE outbox SET state = 0, generation = generation + 1, "
                   "attempts = 0, first_attempt_ns = 0, next_attempt_ns = ?1, "
-                  "created_ns = ?1, last_error = '' "
+                  "created_ns = ?1, last_error = '', bridge = '', later_ns = 0 "
                   "WHERE id = ?2 AND state IN (3, 4)");
   if (!update || !update.integer(1, now_ns).integer(2, id).done()) {
     return "the resend failed";
   }
   if (db::changes(box.file) != 1)
     return "only rejected or unknown mail can be resent";
+  if (!forget_failures(box.file, id)) return "the resend failed";
   return refresh_due(box.id, box.file) && write.commit() ? ""
                                                          : "the resend failed";
 }

@@ -67,6 +67,8 @@ RULES = {
     "upgrade_finish": CONTROLLERS,
     "smtp_request": "unauthorized",
     "smtp_request_validate": "unauthorized",
+    # Called by the bridge's canister, whose calls are not inspected
+    "relay_report": CONTROLLERS,
     "outbox_pump": INTERNAL,
     "ingest_pump": INTERNAL,
     "ingest_move": INTERNAL,

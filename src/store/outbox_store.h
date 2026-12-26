@@ -4,7 +4,13 @@
 //
 // Sending means a call may have reached the bridge. Retries reuse the same
 // key, and the bridge reports the first outcome, so a retry never sends twice.
-// Only the owner can start a new attempt, which gets a new key.
+// For the same reason they go to the bridge that had the first call, also when
+// the deployment has another one meanwhile. A bridge that cannot send the
+// message yet says "later": it is then Queued again, and free to go to another
+// bridge. Only the owner can start a new attempt, which gets a new key.
+//
+// A bridge may also report by itself: an outcome that it did not know when it
+// was asked, and the addresses a sent message did not reach.
 
 #pragma once
 
@@ -43,6 +49,18 @@ struct NewOutbox {
   std::vector<OutboxAttachment> attachments;
 };
 
+// An address that a sent message did not reach, or whose owner marked it as
+// spam
+struct OutboxFailure {
+  std::string address;
+  std::string kind; // k_bounced or k_complained
+  std::string reason;
+  int64_t at_ns{0};
+};
+
+inline const char *const k_bounced = "bounced";
+inline const char *const k_complained = "complained";
+
 struct OutboxSummary {
   int64_t id{0};
   int64_t state{0};
@@ -58,6 +76,9 @@ struct OutboxSummary {
   std::string sent_by;
   int64_t done_ns{0}; // when it was sent, rejected or became unknown
   bool kept{false};   // a member keeps it for ever
+  // When it is tried again, of a message that a bridge said must wait
+  std::optional<int64_t> retry_ns;
+  std::vector<OutboxFailure> failures;
 };
 
 // Finds up to `limit` messages, neither queued nor being sent, written and
@@ -77,6 +98,8 @@ struct OutboxRequest {
   int64_t mailbox{0};
   int64_t id{0};
   int64_t generation{0};
+  int64_t attempts{0}; // this call's number in the generation
+  std::string bridge;  // that gets the call, or empty when there is none
   std::string key;
   std::string from_username;
   std::vector<std::string> to;
@@ -88,7 +111,10 @@ struct OutboxRequest {
 };
 
 std::string bridge();
+// Remembers the one before it, which may still have an outcome to tell
 bool set_bridge(const std::string &principal);
+// Whether the principal is the bridge, or the one before it
+bool known_bridge(const std::string &principal);
 
 // The size of the request the bridge will receive and post: text as escaped
 // in JSON, attachments in base64
@@ -127,14 +153,43 @@ bool outbox_defer(int64_t mailbox, int64_t due_ns);
 // `failed` set, when that cannot be read
 bool outbox_next_due(int64_t &at_ns, bool &failed);
 
-enum class Outcome { Sent, Rejected, Unknown, Retry };
+// Sending: the bridge is still at it. Later: it sent nothing, and nothing
+// is under way. Retry: no answer that can be read.
+enum class Outcome { Sent, Rejected, Unknown, Sending, Later, Retry };
+
+struct OutboxTiming {
+  // Retries go on for so long; after that the message is Unknown, or while
+  // the bridge says that it is still sending, asked for only this often
+  int64_t deadline_ns;
+  int64_t sending_ns; // then it is Unknown too
+  // A message told to wait is tried after as long as it has waited so far,
+  // but between these two, and given up as not sent after the third
+  int64_t later_first_ns;
+  int64_t later_most_ns;
+  int64_t later_give_up_ns;
+};
 
 // Ignored when the owner has started a new attempt since this one, or deleted
-// the message, or the mailbox is purged. An attempt that keeps needing a
-// retry past the deadline becomes Unknown.
+// the message, or the mailbox is purged; Later also when another call is out
+// since, which may have sent it.
 void outbox_apply(const OutboxRequest &request, Outcome outcome,
                   const std::string &detail, int64_t now_ns,
-                  int64_t deadline_ns);
+                  const OutboxTiming &timing);
+
+// What a bridge tells by itself about one attempt
+struct OutboxReport {
+  std::string key;
+  std::string kind; // sent, rejected, k_bounced or k_complained
+  std::vector<std::string> recipients;
+  std::string reason;
+  int64_t at_ns{0};
+};
+// Takes a report of `bridge`, once: the same one again changes nothing. One
+// about a message that is gone, or was sent through another bridge, or of an
+// unknown kind, is dealt with too. False when the mailbox cannot be written to
+// now, so that the bridge has to bring it again.
+bool outbox_report(const std::string &bridge, const OutboxReport &report,
+                   int64_t now_ns);
 
 OutboxPage outbox_list(const Mailbox &box, std::optional<int64_t> cursor,
                        int64_t limit);

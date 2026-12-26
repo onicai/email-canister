@@ -81,7 +81,9 @@ def relay_interface(did: str) -> dict[str, set[str]]:
     text = re.sub(r"//[^\n]*", "", (ROOT / did).read_text())
     found: dict[str, set[str]] = {}
     for name in ("RelayStatus", "RelayRequest", "RelayAttachment"):
-        body = re.search(rf"type {name}\s*=\s*(\w+)\s*\{{(.*?)\}};", text, re.S)
+        body = re.search(
+            rf"type {name}\s*=\s*(\w+)\s*\{{(.*?)\}};\s*(?=type|service)", text, re.S
+        )
         assert body, f"no {name} in {did}"
         found[name] = {body.group(1)} | {
             re.sub(r"\s+", "", field) for field in body.group(2).split(";")
@@ -98,10 +100,13 @@ def relay_interface(did: str) -> dict[str, set[str]]:
 
 def test__the_relay_stub_matches_the_bridge() -> None:
     # The replica tests send through the stub; the bridge's own .did is built
-    # from its Motoko (test/bridge/build.sh)
-    assert relay_interface("test/relay_stub/relay_stub.did") == relay_interface(
-        "test/bridge/bridge.did"
-    )
+    # from its Motoko (test/bridge/build.sh). The stub also plays a bridge that
+    # knows the rest of the interface (docs/design.md).
+    stub = relay_interface("test/relay_stub/relay_stub.did")
+    bridge = relay_interface("test/bridge/bridge.did")
+    bridge["RelayStatus"].add("later:record{reason:text}")
+    bridge["RelayRequest"].add("domain:opttext")
+    assert stub == bridge
 
 
 def test__no_vendored_code_is_compiled_into_the_canister() -> None:

@@ -5,6 +5,7 @@
 #include "relay_stub.h"
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@ std::map<std::string, uint64_t> g_sends;
 uint64_t g_calls = 0;
 uint64_t g_total_sends = 0;
 std::string g_last_from, g_last_key, g_last_subject, g_last_attachment;
+std::string g_last_domain;
 std::vector<std::string> g_last_to;
 
 void reply_status(IC_API &ic_api, const Status &status) {
@@ -37,6 +39,10 @@ void reply_status(IC_API &ic_api, const Status &status) {
     ic_api.to_wire(CandidTypeVariant{"sending", CandidTypeInt{__int128_t{1}}});
   } else if (status.kind == "sent") {
     ic_api.to_wire(CandidTypeVariant{"sent"});
+  } else if (status.kind == "later") {
+    CandidTypeRecord why;
+    why.append("reason", CandidTypeText{status.detail});
+    ic_api.to_wire(CandidTypeVariant{"later", why});
   } else {
     ic_api.to_wire(
         CandidTypeVariant{status.kind, CandidTypeText{status.detail}});
@@ -72,6 +78,8 @@ IC_Async relay_send_async() {
                   return r;
                 },
                 [&]() { attachments.push_back(attachment); }));
+  std::optional<std::string> domain;
+  in.append("domain", CandidTypeOptText{&domain});
   ic_api.from_wire(in);
 
   if (g_mode == "trap") IC_API::trap("the bridge is out of cycles");
@@ -81,6 +89,7 @@ IC_Async relay_send_async() {
   g_last_from = from;
   g_last_to = to;
   g_last_subject = subject;
+  g_last_domain = domain.value_or("");
   g_last_attachment = attachments.empty() ? "" : attachments[0].base64;
 
   if (g_mode == "garbage") {
@@ -95,6 +104,10 @@ IC_Async relay_send_async() {
     co_return;
   }
 
+  if (g_mode == "later") { // which it does not keep: the next call may send it
+    reply_status(ic_api, {"later", "the domain is not ready"});
+    co_return;
+  }
   if (g_mode == "rejected") {
     g_results[key] = {"rejected", "HTTP 400: bad request"};
   } else if (g_mode == "unknown") {
@@ -122,6 +135,129 @@ IC_Async relay_send_async() {
 } // namespace
 
 void relaySend() { relay_send_async(); }
+
+namespace {
+
+struct Record {
+  std::string name, kind, value;
+  bool needed = false;
+  bool found = false;
+};
+struct Domain {
+  bool ready = true;
+  std::string state = "ready";
+  std::string problem;
+  std::vector<Record> records;
+};
+Domain g_domain;
+
+CandidType record_value(const Record &record) {
+  CandidTypeRecord r;
+  r.append("name", CandidTypeText{record.name});
+  r.append("kind", CandidTypeText{record.kind});
+  r.append("value", CandidTypeText{record.value});
+  r.append("needed", CandidTypeBool{record.needed});
+  r.append("found", CandidTypeBool{record.found});
+  return r;
+}
+
+struct Report {
+  std::string key, kind, reason;
+  std::vector<std::string> recipients;
+  uint64_t at_ns = 0;
+};
+
+CandidType report_value(const Report &report) {
+  CandidTypeRecord r;
+  r.append("outboxId", CandidTypeText{report.key});
+  r.append("kind", CandidTypeText{report.kind});
+  r.append("recipients", CandidTypeVecText{report.recipients});
+  r.append("reason", CandidTypeText{report.reason});
+  r.append("at_ns", CandidTypeNat64{report.at_ns});
+  return r;
+}
+
+IC_Async stub_report_async() {
+  IC_API ic_api(CanisterUpdate{"stub_report"}, false);
+  std::string canister;
+  Report report;
+  std::vector<CandidType> reports;
+  CandidArgs args;
+  args.append(CandidTypePrincipal{&canister});
+  args.append(CandidTypeVecOf(
+      [&]() -> CandidType {
+        report = {};
+        CandidTypeRecord r;
+        r.append("outboxId", CandidTypeText{&report.key});
+        r.append("kind", CandidTypeText{&report.kind});
+        r.append("recipients", CandidTypeVecText{&report.recipients});
+        r.append("reason", CandidTypeText{&report.reason});
+        r.append("at_ns", CandidTypeNat64{&report.at_ns});
+        return r;
+      },
+      [&]() { reports.push_back(report_value(report)); }));
+  ic_api.from_wire(args);
+  IC_CallResult<IC_CallReply> result =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{canister},
+                                     "relay_report")
+          .with_arg(CandidTypeVecOf(report_value(Report{}), reports));
+  std::string answer;
+  if (result) {
+    std::vector<uint64_t> again;
+    result->decode(CandidTypeVecNat64{&again});
+    for (const uint64_t i : again)
+      answer += (answer.empty() ? "" : " ") + std::to_string(i);
+  } else {
+    answer = result.error().to_string();
+  }
+  ic_api.to_wire(CandidTypeText{answer});
+}
+
+} // namespace
+
+void stub_report() { stub_report_async(); }
+
+void relayDomain() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  CandidTypeRecord in;
+  in.append("domain", CandidTypeText{&g_last_domain});
+  ic_api.from_wire(in);
+  if (g_domain.state == "trap") IC_API::trap("the bridge is out of cycles");
+  std::vector<CandidType> records;
+  for (const Record &record : g_domain.records)
+    records.push_back(record_value(record));
+  CandidTypeRecord r;
+  r.append("ready", CandidTypeBool{g_domain.ready});
+  r.append("state", CandidTypeText{g_domain.state});
+  r.append("problem", CandidTypeText{g_domain.problem});
+  r.append("records", CandidTypeVecOf(record_value(Record{}), records));
+  ic_api.to_wire(r);
+}
+
+void stub_set_domain() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  Domain domain;
+  Record record;
+  CandidTypeRecord in;
+  in.append("ready", CandidTypeBool{&domain.ready});
+  in.append("state", CandidTypeText{&domain.state});
+  in.append("problem", CandidTypeText{&domain.problem});
+  in.append("records", CandidTypeVecOf(
+                           [&]() -> CandidType {
+                             record = {};
+                             CandidTypeRecord r;
+                             r.append("name", CandidTypeText{&record.name});
+                             r.append("kind", CandidTypeText{&record.kind});
+                             r.append("value", CandidTypeText{&record.value});
+                             r.append("needed", CandidTypeBool{&record.needed});
+                             r.append("found", CandidTypeBool{&record.found});
+                             return r;
+                           },
+                           [&]() { domain.records.push_back(record); }));
+  ic_api.from_wire(in);
+  g_domain = domain;
+  ic_api.to_wire();
+}
 
 void stub_commit() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
@@ -265,6 +401,8 @@ void stub_reset() {
   g_total_sends = 0;
   g_last_from = g_last_key = g_last_subject = g_last_attachment = "";
   g_last_to.clear();
+  g_last_domain = "";
+  g_domain = {};
   ic_api.to_wire();
 }
 
@@ -283,5 +421,6 @@ void stub_stats() {
   r.append("last_to", CandidTypeVecText{g_last_to});
   r.append("last_subject", CandidTypeText{g_last_subject});
   r.append("last_attachment", CandidTypeText{g_last_attachment});
+  r.append("last_domain", CandidTypeText{g_last_domain});
   ic_api.to_wire(r);
 }

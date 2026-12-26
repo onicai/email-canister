@@ -490,7 +490,7 @@ td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font
         <ul>
           <li>The sender address is always the address of the mailbox the member sends from, never one from the request. Each sent message records which member sent it.</li>
           <li>For 7 days from the first send, a retry never goes out twice from two mailboxes: a send's id is kept per sender, and a retry from another of their mailboxes is refused.</li>
-          <li>SENT means the mail gateway accepted the message. Bounces never reach the canister, so the webmail says "accepted for delivery", never "delivered".</li>
+          <li>SENT means the mail gateway accepted the message. It reports no bounces, so the webmail says "accepted for delivery", never "delivered".</li>
           <li>Measured on mainnet: outbound mail passed DKIM, SPF and DMARC at a large mail provider, a repeated key returned the stored result and only one copy arrived, and a 1,400,000-byte attachment arrived intact.</li>
           <li>The gateway sends HTML only, adds an open-tracking pixel, and replaces the <code>Message-ID</code>, so replies may not thread in the recipient's mail program.</li>
         </ul>
