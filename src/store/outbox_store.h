@@ -140,11 +140,12 @@ Enqueue outbox_enqueue(const Mailbox &box, const NewOutbox &message,
 // until now + lease. Again means the pump can go on at once: the mailbox had
 // nothing due after all, or its message has been Sending for `abandon_ns`
 // and becomes Unknown without a call, since the bridge may have forgotten its
-// key by the time a retry would reach it, or that the mailbox's file cannot
-// be opened, which holds the mailbox until now + lease. On Failed,
+// key by the time a retry would reach it, or it has waited for `give_up_ns`
+// and becomes Rejected, or that the mailbox's file cannot be opened, which
+// holds the mailbox until now + lease. On Failed,
 // `request.mailbox` names the mailbox when one was picked.
 Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
-                   OutboxRequest &request);
+                   int64_t give_up_ns, OutboxRequest &request);
 
 // Makes a mailbox's outbox due again only at `due_ns`, so that one whose claim
 // failed holds up no other. Its next own write makes it due as before.

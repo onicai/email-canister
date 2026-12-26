@@ -153,7 +153,8 @@ IC_Async outbox_pump_async() {
   store::OutboxRequest request;
   const store::Claim claim = store::outbox_claim(
       static_cast<int64_t>(IC_API::time()), static_cast<int64_t>(g_retry_ns),
-      static_cast<int64_t>(g_abandon_ns), request);
+      static_cast<int64_t>(g_abandon_ns),
+      static_cast<int64_t>(g_later_give_up_ns), request);
   if (claim != store::Claim::Claimed) {
     // Retried at once, a failure would repeat again and again. Deferring the
     // failed mailbox lets the others go first.

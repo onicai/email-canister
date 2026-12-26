@@ -282,6 +282,15 @@ test('the new administrator sees which DNS records are missing', async ({
     sending.getByRole('row', { name: `key1._domainkey.${DOMAIN}` })
   ).toContainText('key1.sending.example')
 
+  // A state that the page does not know, and that every object has
+  sends(false, '__proto__')
+  await expect(async () => {
+    await section.getByRole('button', { name: 'Check again' }).click()
+    await expect(sending).toContainText('Sending: No answer yet', {
+      timeout: 3_000,
+    })
+  }).toPass({ timeout: 60_000 })
+
   // Once they are there, the page says so
   says(service, 200, {
     status: 'success',

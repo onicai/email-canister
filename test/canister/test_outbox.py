@@ -890,6 +890,20 @@ def test__mail_that_waited_too_long_is_not_sent() -> None:
     wait_for(message, SENT)
 
 
+def test__mail_whose_time_ran_out_meanwhile_is_not_sent() -> None:
+    """As in a mailbox that was disabled while its mail waited"""
+    stub("stub_set_mode", '("later")')
+    later(5 * RETRY_NS, 5 * RETRY_NS)
+    message = send()
+    wait_until(lambda: last_error(message) != "", "the answer to wait")
+    calls = stats()["calls"]
+    stub("stub_set_mode", '("sent")')
+    later(5 * RETRY_NS, 5 * RETRY_NS, 1)
+    wait_for(message, REJECTED)
+    assert last_error(message) == "it had to wait too long: the domain is not ready"
+    assert stats()["sends"] == 0 and stats()["calls"] == calls
+
+
 def test__mail_stays_with_the_bridge_it_started_with(identity: str) -> None:
     stub("stub_set_mode", '("sending")')
     message = send()
@@ -985,10 +999,25 @@ def test__mail_in_doubt_from_before_goes_to_the_bridge_of_then(identity: str) ->
     assert stats()["sends"] == 1
 
 
+def test__a_report_reaches_mail_from_before(identity: str) -> None:
+    """Mail whose file does not say which bridge sent it"""
+    message = send()
+    wait_for(message, SENT)
+    call(
+        "dev_file_exec",
+        f'("alice", "UPDATE outbox SET bridge = \'\' WHERE id = {message}")',
+    )
+    set_bridge(another_bridge(identity))
+    bounced = report(sent_key(), "bounced", "friend@example.org", reason="gone")
+    assert bring(identity, bounced) == ""
+    assert 'reason = "gone"' in get(message)
+
+
 def test__a_bridge_that_is_still_sending_is_asked_past_the_deadline() -> None:
     timing(500_000_000, 2_000_000_000)
     stub("stub_set_mode", '("sending")')
     message = send()
+    wait_for_sends(1)
     time.sleep(4)
     assert state(message) == SENDING
     # But not for ever

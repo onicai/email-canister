@@ -104,16 +104,20 @@ function stateLabel(state: bigint): string {
 
 const failuresOf = (m: OutboxSummary) => m.failures[0] ?? []
 
+// As the mail server compares addresses: only the case of A to Z is ignored
+const folded = (address: string) =>
+  address.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+
 // The state, and that a message accepted for delivery did not reach everyone
 function statusOf(m: OutboxSummary): string {
   const bounced = new Set(
     failuresOf(m)
       .filter((f) => f.kind === 'bounced')
-      .map((f) => f.address.toLowerCase())
+      .map((f) => folded(f.address))
   )
   if (m.state !== OUTBOX_ACCEPTED || bounced.size === 0)
     return stateLabel(m.state)
-  return [...m.to, ...m.cc, ...m.bcc].every((a) => bounced.has(a.toLowerCase()))
+  return [...m.to, ...m.cc, ...m.bcc].every((a) => bounced.has(folded(a)))
     ? 'Not delivered'
     : 'Not delivered to everyone'
 }

@@ -236,6 +236,15 @@ Removed remove_message(const store::Mailbox &box, int64_t id, int64_t &bytes) {
   return Removed::Done;
 }
 
+// The bridge of a message that was sent before the files knew it: the one of
+// then, whatever replaced that
+std::string bridge_of_before() {
+  const std::string first = db::setting("first_bridge");
+  return first.empty() ? store::bridge() : first;
+}
+
+const std::string k_waited_too_long = "it had to wait too long: ";
+
 } // namespace
 
 namespace store {
@@ -408,7 +417,7 @@ Enqueue outbox_enqueue(const Mailbox &box, const NewOutbox &m, int64_t now_ns,
 }
 
 Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
-                   OutboxRequest &r) {
+                   int64_t give_up_ns, OutboxRequest &r) {
   {
     // A purge sets outbox_due_ns to 0
     db::Stmt due(db::control(),
@@ -432,16 +441,22 @@ Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
 
   bool found = false;
   bool abandoned = false;
+  bool expired = false; // it waited too long, also while the mailbox was off
+  std::string last_error;
   {
     db::Stmt due(
         file_db,
         "SELECT id, generation, key_prefix, recipients_to, recipients_cc, "
         "recipients_bcc, subject, state = 1 AND ?1 - first_attempt_ns >= ?2, "
-        "bridge, state, attempts + 1 "
+        "bridge, state, attempts + 1, "
+        "state = 0 AND later_ns != 0 AND ?1 - later_ns >= ?3, last_error "
         "FROM outbox WHERE state IN (0, 1) AND next_attempt_ns <= ?1 "
         "ORDER BY next_attempt_ns LIMIT 1");
     if (!due) return Claim::Failed;
-    found = due.integer(1, now_ns).integer(2, abandon_ns).row();
+    found = due.integer(1, now_ns)
+                .integer(2, abandon_ns)
+                .integer(3, give_up_ns)
+                .row();
     if (!found && due.failed()) return Claim::Failed;
     if (found) {
       r.id = due.column_integer(0);
@@ -453,22 +468,26 @@ Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
       r.subject = due.column_text(6);
       abandoned = due.column_integer(7) != 0;
       r.bridge = due.column_text(8);
-      // In doubt since before the file knew its bridge: it stays with the one
-      // of then, whatever replaced that
       r.first = due.column_integer(9) == OutQueued;
-      if (r.bridge.empty() && !r.first) r.bridge = db::setting("first_bridge");
-      if (r.bridge.empty()) r.bridge = bridge();
+      if (r.bridge.empty()) r.bridge = r.first ? bridge() : bridge_of_before();
       r.attempts = due.column_integer(10);
+      expired = due.column_integer(11) != 0;
+      last_error = due.column_text(12);
     }
   }
-  if (!found || abandoned) {
+  if (!found || abandoned || expired) {
     // done_ns, as outbox_apply sets it, starts the sent window
-    db::Stmt unknown(
-        file_db, "UPDATE outbox SET state = 4, done_ns = ?2, last_error = "
-                 "'no outcome for a day: it may have been sent' WHERE id = ?1");
+    db::Stmt end(file_db, "UPDATE outbox SET state = ?3, done_ns = ?2, "
+                          "last_error = ?4 WHERE id = ?1");
     const bool ok =
         !found ||
-        (unknown && unknown.integer(1, r.id).integer(2, now_ns).done());
+        (end &&
+         end.integer(1, r.id)
+             .integer(2, now_ns)
+             .integer(3, expired ? OutRejected : OutUnknown)
+             .text(4, expired ? k_waited_too_long + last_error
+                              : "no outcome for a day: it may have been sent")
+             .done());
     return ok && refresh_due(r.mailbox, file_db) && write.commit()
                ? Claim::Again
                : Claim::Failed;
@@ -599,7 +618,7 @@ void outbox_apply(const OutboxRequest &request, Outcome outcome,
     const int64_t waited = now_ns - later_ns;
     if (waited >= timing.later_give_up_ns) {
       state = OutRejected;
-      error = "it had to wait too long: " + detail;
+      error = k_waited_too_long + detail;
       break;
     }
     state = OutQueued;
@@ -653,12 +672,17 @@ bool outbox_report(const std::string &bridge, const OutboxReport &report,
   sqlite3 *file_db = write.file();
   int64_t state = 0;
   {
-    db::Stmt select(file_db, "SELECT state FROM outbox WHERE id = ? AND "
-                             "generation = ? AND bridge = ?");
+    db::Stmt select(file_db, "SELECT state, bridge, later_ns FROM outbox "
+                             "WHERE id = ? AND generation = ?");
     if (!select) return false;
-    if (!select.integer(1, id).integer(2, generation).text(3, bridge).row())
+    if (!select.integer(1, id).integer(2, generation).row())
       return !select.failed();
     state = select.column_integer(0);
+    std::string owner = select.column_text(1);
+    // Mail that waits, or did so to the end, has no bridge
+    if (owner.empty() && state != OutQueued && select.column_integer(2) == 0)
+      owner = bridge_of_before();
+    if (owner != bridge) return true;
   }
   if (sent || rejected) {
     // Rejected comes after Sent when the message was accepted, and then found
