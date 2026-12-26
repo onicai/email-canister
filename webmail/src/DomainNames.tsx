@@ -130,10 +130,7 @@ function MailRecords({ found, domain }: { found: Names; domain: string }) {
 }
 
 const SENDING_STATES: Record<string, string> = {
-  ready: 'Works',
   preparing: 'Almost there: this takes some minutes',
-  records: 'DNS records are missing or wrong',
-  website: 'The website does not lead to this mail server',
   paused: 'Paused: mail waits until it can be sent',
   refused: 'Mail of this domain cannot be sent',
 }

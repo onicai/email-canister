@@ -15,6 +15,7 @@
 #include "allowlist.h"
 #include "hold.h"
 #include "ic_api.h"
+#include "ic_async.h"
 #include "mail_store.h"
 #include "outbox_store.h"
 
@@ -71,6 +72,11 @@ inline std::string mail_domain(IC_API &ic_api) {
   if (domain.empty())
     domain = ic_api.get_canister_self().get_text() + ".icp0.io";
   return domain;
+}
+
+// Whether the canister answered that it has no such method
+inline bool has_no_method(const IC_CallError &error) {
+  return error.reject_message.find("has no ") != std::string::npos;
 }
 
 inline std::string lower(std::string s) {

@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "db.h"
+#include "invitation.h"
 #include "lines.h"
 #include "mail_store.h"
 
@@ -40,15 +41,25 @@ store::OutboxSummary read_summary(db::Stmt &row) {
   return s;
 }
 
-bool read_failures(sqlite3 *file_db, store::OutboxSummary &s) {
+// Of these messages, the newest first
+bool read_failures(sqlite3 *file_db, std::vector<store::OutboxSummary> &items) {
+  if (items.empty()) return true;
   db::Stmt select(file_db,
-                  "SELECT address, kind, reason, at_ns FROM outbox_failures "
-                  "WHERE outbox_id = ? ORDER BY address, kind");
+                  "SELECT address, kind, reason, at_ns, outbox_id FROM "
+                  "outbox_failures WHERE outbox_id BETWEEN ? AND ? "
+                  "ORDER BY outbox_id DESC, address, kind");
   if (!select) return false;
-  select.integer(1, s.id);
+  select.integer(1, items.back().id).integer(2, items.front().id);
+  auto item = items.begin();
   while (select.row()) {
-    s.failures.push_back({select.column_text(0), select.column_text(1),
-                          select.column_text(2), select.column_integer(3)});
+    const int64_t id = select.column_integer(4);
+    while (item != items.end() && item->id > id)
+      ++item;
+    if (item == items.end()) break;
+    if (item->id == id)
+      item->failures.push_back({select.column_text(0), select.column_text(1),
+                                select.column_text(2),
+                                select.column_integer(3)});
   }
   return !select.failed();
 }
@@ -135,13 +146,6 @@ bool parse_key(const std::string &key, int64_t &mailbox, int64_t &id,
   return at == end;
 }
 
-std::string lower(std::string s) {
-  for (char &c : s) {
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-  }
-  return s;
-}
-
 // Keeps the failure for each recipient of the message that the report names.
 // The latest report of an address counts.
 bool add_failures(sqlite3 *file_db, int64_t id,
@@ -158,12 +162,12 @@ bool add_failures(sqlite3 *file_db, int64_t id,
   }
   std::set<std::string> named;
   for (const std::string &address : report.recipients)
-    named.insert(lower(address));
+    named.insert(ingest::lower_ascii(address));
   db::Stmt add(file_db, "INSERT OR REPLACE INTO outbox_failures(outbox_id, "
                         "address, kind, reason, at_ns) VALUES(?, ?, ?, ?, ?)");
   if (!add) return false;
   for (const std::string &address : recipients) {
-    if (!named.contains(lower(address))) continue;
+    if (!named.contains(ingest::lower_ascii(address))) continue;
     add.reset();
     if (!add.integer(1, id)
              .text(2, address)
@@ -508,23 +512,23 @@ void outbox_apply(const OutboxRequest &request, Outcome outcome,
   sqlite3 *file_db = write.file();
   int64_t state = 0;
   int64_t attempts = 0;
-  int64_t tried_ns = 0; // since the first call, or the first after a wait
+  int64_t first_ns = 0; // the first call, or the first after a wait
+  int64_t next_ns = 0;
   int64_t later_ns = 0;
   std::string bridge;
   {
-    db::Stmt select(file_db, "SELECT state, attempts, ?1 - first_attempt_ns, "
-                             "later_ns, bridge "
-                             "FROM outbox WHERE id = ?2 AND generation = ?3");
-    if (!select || !select.integer(1, now_ns)
-                        .integer(2, request.id)
-                        .integer(3, request.generation)
-                        .row())
+    db::Stmt select(file_db, "SELECT state, attempts, first_attempt_ns, "
+                             "later_ns, bridge, next_attempt_ns "
+                             "FROM outbox WHERE id = ? AND generation = ?");
+    if (!select ||
+        !select.integer(1, request.id).integer(2, request.generation).row())
       return;
     state = select.column_integer(0);
     attempts = select.column_integer(1);
-    tried_ns = select.column_integer(2);
+    first_ns = select.column_integer(2);
     later_ns = select.column_integer(3);
     bridge = select.column_text(4);
+    next_ns = select.column_integer(5);
   }
   const bool settled = outcome == Outcome::Sent || outcome == Outcome::Rejected;
   // A late Sent or Rejected is the truth, and corrects an earlier Unknown. It
@@ -537,8 +541,8 @@ void outbox_apply(const OutboxRequest &request, Outcome outcome,
   if (outcome == Outcome::Later && attempts != request.attempts) return;
 
   // A retry is still undecided: the lease from the claim schedules it
-  std::optional<int64_t> next_ns;
   std::string error = detail;
+  const int64_t tried_ns = now_ns - first_ns;
   if (settled) bridge = request.bridge;
   switch (outcome) {
   case Outcome::Sent:
@@ -560,6 +564,7 @@ void outbox_apply(const OutboxRequest &request, Outcome outcome,
     break;
   case Outcome::Later: {
     bridge.clear();
+    first_ns = 0;
     if (later_ns == 0) later_ns = now_ns;
     const int64_t waited = now_ns - later_ns;
     if (waited >= timing.later_give_up_ns) {
@@ -580,9 +585,9 @@ void outbox_apply(const OutboxRequest &request, Outcome outcome,
                // It starts the sent window, so that mail done with late is not
                // deleted before a member can resend it
                "done_ns = iif(?1 IN (0, 1), done_ns, ?4), later_ns = ?5, "
-               "next_attempt_ns = coalesce(?6, next_attempt_ns), "
+               "next_attempt_ns = ?6, "
                "bridge = ?7, "
-               "first_attempt_ns = iif(?8, 0, first_attempt_ns) "
+               "first_attempt_ns = ?8 "
                "WHERE id = ?3");
   if (!update) return;
   update.integer(1, state)
@@ -590,9 +595,9 @@ void outbox_apply(const OutboxRequest &request, Outcome outcome,
       .integer(3, request.id)
       .integer(4, now_ns)
       .integer(5, later_ns)
+      .integer(6, next_ns)
       .text(7, bridge)
-      .integer(8, outcome == Outcome::Later ? 1 : 0);
-  if (next_ns) update.integer(6, *next_ns);
+      .integer(8, first_ns);
   if (update.done() && refresh_due(request.mailbox, file_db)) write.commit();
 }
 
@@ -637,10 +642,9 @@ bool outbox_report(const std::string &bridge, const OutboxReport &report,
                         .integer(4, id)
                         .done())
       return false;
-  } else if (!add_failures(file_db, id, report)) {
-    return false;
+    return refresh_due(mailbox, file_db) && write.commit();
   }
-  return refresh_due(mailbox, file_db) && write.commit();
+  return add_failures(file_db, id, report) && write.commit();
 }
 
 OutboxPage outbox_list(const Mailbox &box, std::optional<int64_t> cursor,
@@ -657,8 +661,8 @@ OutboxPage outbox_list(const Mailbox &box, std::optional<int64_t> cursor,
       break;
     }
     page.items.push_back(read_summary(select));
-    if (!read_failures(box.file, page.items.back())) return page;
   }
+  read_failures(box.file, page.items);
   return page;
 }
 
@@ -669,9 +673,10 @@ bool outbox_get(const Mailbox &box, int64_t id, OutboxSummary &summary,
     db::Stmt select(box.file,
                     "SELECT " OUTBOX_COLUMNS " FROM outbox WHERE id = ?");
     if (!select || !select.integer(1, id).row()) return false;
-    summary = read_summary(select);
+    std::vector<OutboxSummary> found = {read_summary(select)};
+    if (!read_failures(box.file, found)) return false;
+    summary = std::move(found.front());
   }
-  if (!read_failures(box.file, summary)) return false;
   db::Stmt body(box.file, "SELECT html FROM outbox_bodies WHERE id = ?");
   if (!body || !body.integer(1, id).row()) return false;
   html_body = body.column_text(0);

@@ -44,8 +44,7 @@ IC_Task<bool> takes_a_look(CandidTypePrincipal webmail, std::string self) {
       co_await IC_Call::bounded_wait(webmail, "info");
   if (!reply) {
     const IC_CallError &error = reply.error();
-    if (error.reject_message.find("has no ") != std::string::npos)
-      co_return false;
+    if (has_no_method(error)) co_return false;
     IC_API::trap(error.to_string());
   }
   std::string backend;

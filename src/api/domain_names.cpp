@@ -433,7 +433,7 @@ IC_Task<std::optional<Sending>> ask_bridge(std::string domain) {
     const IC_CallError &error = reply.error();
     if (error.kind == IC_CallError::Kind::CallRejected &&
         (error.reject_code == IC_RejectCode::DestinationInvalid ||
-         error.reject_message.find("has no ") != std::string::npos))
+         has_no_method(error)))
       co_return std::nullopt;
   }
   if (said) co_return said;
