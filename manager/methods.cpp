@@ -77,12 +77,13 @@ CandidTypeRecord settings(rules::Settings &s) {
   r.append("operators", CandidTypeVecPrincipal{&s.operators});
   r.append("creator", CandidTypeOptPrincipal{&s.creator});
   r.append("new_per_day", CandidTypeNat64{&s.new_per_day});
+  r.append("sender", CandidTypeOptPrincipal{&s.sender});
   return r;
 }
 
 void start(IC_API &ic_api) {
   g_self = ic_api.get_canister_self().get_text();
-  database::open("manager.db", k_schema);
+  database::open("manager.db", k_schema, k_schema_steps);
   steps::start(g_self);
 }
 

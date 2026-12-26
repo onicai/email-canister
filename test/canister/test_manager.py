@@ -39,9 +39,15 @@ from .support import (
     wait_until,
 )
 from .test_mailbox import NOBODY, USER_A, USER_B, USER_C, principal_of
+from .test_release_upgrade import download
 from .toolchain import call_canister_api
 
 MANAGER, STUB = "manager", "relay_stub"
+# The first release with a manager
+FIRST_MANAGER = (
+    "v1.3.0rc1",
+    "0e73a6d71cb7dfcbea0e91f6cb83e723853709542e66b75709f31943a6bb98a1",
+)
 APPROVERS_ONLY = "approvers only"
 MEMBERS_ONLY = "approvers and operators only"
 MIB = 1 << 20
@@ -100,6 +106,7 @@ def settings(approvers: List[str], **changed: Any) -> str:
         "operators": "vec {}",
         "creator": "null",
         "new_per_day": "0 : nat64",
+        "sender": "null",
         **changed,
     }
     who = "; ".join(f'principal "{approver}"' for approver in approvers)
@@ -279,9 +286,13 @@ def test__only_approvers_may_use_it(identity: str) -> None:
 
 def test__operators_prepare_and_decide_nothing(four: Dict[str, str]) -> None:
     operator, everyone = principal_of(NOBODY), list(four.values())
-    ready = settings(everyone, operators=principals([operator]))
+    sender = fake_principal(257)
+    ready = settings(
+        everyone, operators=principals([operator]), sender=f'opt principal "{sender}"'
+    )
     wanted = propose(f"settings = {ready}")
     assert f"; operators: {operator}; creator: none; " in proposal(wanted)
+    assert f"; sending canister: {sender}; group 1: " in proposal(wanted)
     approve(wanted, USER_A, USER_B, USER_C)
     wait_for(wanted)
     for method, argument in APPROVER_CALLS.items():
@@ -642,6 +653,7 @@ def test__settings_that_would_lock_everyone_out_are_refused(
 ) -> None:
     everyone = list(four.values())
     one = f'principal "{everyone[0]}"'
+    canister = f'opt principal "{fake_principal(257)}"'
     wrong = {
         settings([]): "1 to 20 approvers",
         settings(everyone + everyone[:1]): "is named twice",
@@ -670,6 +682,13 @@ def test__settings_that_would_lock_everyone_out_are_refused(
         settings(everyone, operators=principals(["2vxsx-fae"])): "be an operator",
         settings(everyone, creator=f"opt {one}"): "cannot be the creator",
         settings(everyone, new_per_day="101 : nat64"): "at most 100 new",
+        settings(everyone, sender=f"opt {one}"): "cannot be the sending canister",
+        settings(
+            everyone, sender='opt principal "aaaaa-aa"'
+        ): "cannot be the sending canister",
+        settings(
+            everyone, creator=canister, sender=canister
+        ): "cannot be the sending canister",
     }
     for argument, why in wrong.items():
         action = f"(variant {{ settings = {argument} }})"
@@ -716,6 +735,32 @@ def test__an_approver_has_at_most_five_open() -> None:
     sixth = f"(variant {{ {deployment(fake_principal(30))} }})"
     assert "5 proposals open" in ask("propose", sixth, USER_A)
     new_id(ask("propose", sixth, USER_B))
+
+
+def test__the_first_releases_manager_can_be_upgraded(
+    identity: str, four: Dict[str, str], tmp_path: Path
+) -> None:
+    wasm = download(tmp_path, FIRST_MANAGER, "manager.wasm")
+    argument = settings(list(four.values()))
+    before = argument.replace("; sender = null", "")
+    assert before != argument
+    icp(
+        *("canister", "install", MANAGER, "--mode", "reinstall", "--yes"),
+        *("--wasm", str(wasm), "--args", f"({before})"),
+        identity=identity,
+    )
+    added = propose(deployment(fake_principal(8)))
+    icp("canister", "stop", MANAGER, identity=identity)
+    icp("deploy", MANAGER, "--mode", "upgrade", "--yes", identity=identity)
+    icp("canister", "start", MANAGER, identity=identity)
+    assert "sender = null" in ask("status") and state(added) == "open"
+    # And the new setting can be stored
+    sender = fake_principal(257)
+    ready = settings(list(four.values()), sender=f'opt principal "{sender}"')
+    wanted = propose(f"settings = {ready}")
+    approve(wanted, USER_A, USER_B, USER_C)
+    wait_for(wanted)
+    assert sender in ask("status")
 
 
 def test__the_timer_carries_out_what_is_due(identity: str) -> None:

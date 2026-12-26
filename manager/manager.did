@@ -29,6 +29,10 @@ type Settings = record {
   operators : vec principal;
   creator : opt principal; // the canister that may call set_up
   new_per_day : nat64; // how many new deployments it may ask for, up to 100
+  // The canister that every deployment sends its mail through: a new one gets it
+  // at once, and the others with their next upgrade, in place of the bridge they
+  // have. With null, each keeps its own.
+  sender : opt principal;
 };
 
 type Action = variant {

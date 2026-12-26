@@ -36,6 +36,9 @@ struct Settings {
   std::vector<std::string> operators;
   std::optional<std::string> creator; // asks for new deployments: setups.h
   uint64_t new_per_day{0};            // at most so many of them
+  // Every deployment sends its mail through it: given to new ones, and with
+  // each upgrade. Without one, each keeps the bridge it has.
+  std::optional<std::string> sender;
 };
 
 // The first settings, those of the installation. `self` is this canister.

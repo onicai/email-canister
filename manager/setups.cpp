@@ -119,7 +119,7 @@ std::vector<uint8_t> argument(const Setup &setup, int64_t part) {
     r.append("domain", CandidTypeText{setup.mail_domain});
     r.append("claim_hash", CandidTypeVecNat8{setup.claim_hash});
     r.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
-    r.append("bridge", CandidTypeOptPrincipal{std::optional<std::string>{}});
+    r.append("bridge", CandidTypeOptPrincipal{rules::present().sender});
     // For the checks of its own names
     std::optional<std::string> domain;
     if (!setup.domain.empty()) domain = setup.domain;
