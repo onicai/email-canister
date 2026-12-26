@@ -427,7 +427,8 @@ Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
       r.bridge = due.column_text(8);
       // In doubt since before the file knew its bridge: an upgrade that gave
       // the deployment another one leaves the message with the one before
-      if (r.bridge.empty() && due.column_integer(9) == OutSending)
+      r.first = due.column_integer(9) == OutQueued;
+      if (r.bridge.empty() && !r.first)
         r.bridge = db::setting("previous_bridge");
       if (r.bridge.empty()) r.bridge = bridge();
       r.attempts = due.column_integer(10);
@@ -538,7 +539,9 @@ void outbox_apply(const OutboxRequest &request, Outcome outcome,
   if (settled ? state == OutSent || state == OutRejected
               : state != OutSending || bridge != request.bridge)
     return;
-  if (outcome == Outcome::Later && attempts != request.attempts) return;
+  // A later call may still send it
+  if (outcome == Outcome::Later && attempts != request.attempts)
+    outcome = Outcome::Retry;
 
   // A retry is still undecided: the lease from the claim schedules it
   std::string error = detail;

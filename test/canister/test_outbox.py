@@ -905,6 +905,35 @@ def test__mail_stays_with_the_bridge_it_started_with(identity: str) -> None:
     assert stats()["sends"] == 1
 
 
+def wait_for_try(message: int) -> None:
+    wait_until(lambda: last_error(message) != "", "the call that fails")
+
+
+def test__mail_given_to_a_wrong_bridge_goes_out_once_that_is_put_right(
+    identity: str,
+) -> None:
+    """A call that cannot have run leaves nobody in doubt"""
+    right = canister_id(STUB, identity)
+    for wrong in (another_bridge(identity), fake_principal(257)):
+        set_bridge(wrong)
+        message = send()
+        wait_for_try(message)
+        wait_for(message, QUEUED)
+        set_bridge(right)
+        wait_for(message, SENT)
+    assert stats()["max_sends_per_key"] == 1
+
+
+def test__an_answer_to_wait_that_comes_too_late_is_no_outcome() -> None:
+    """The next call is under way by then, and may send it: such mail is given
+    up like any other without an outcome"""
+    stub("stub_set_mode", '("slow later")')
+    timing(1, 1)
+    message = send()
+    wait_for(message, UNKNOWN)
+    assert last_error(message) == "the domain is not ready"
+
+
 def test__mail_that_must_wait_moves_to_a_new_bridge(identity: str) -> None:
     stub("stub_set_mode", '("later")')
     message = send()
@@ -1059,7 +1088,7 @@ def test__only_a_bridge_reports_and_only_about_its_own_mail(identity: str) -> No
     wait_until(lambda: "relaySend" in last_error(newer), "the call that fails")
     prefix = key.rsplit("-", 2)[0]
     assert bring(identity, report(f"{prefix}-{newer}-0", "sent")) == ""
-    assert state(newer) == SENDING
+    assert state(newer) == QUEUED
     # And not once it is neither of the two
     set_bridge("aaaaa-aa")
     assert "only the bridge" in bring(identity, report(key, "sent"))

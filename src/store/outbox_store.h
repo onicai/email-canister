@@ -100,6 +100,7 @@ struct OutboxRequest {
   int64_t generation{0};
   int64_t attempts{0}; // this call's number in the generation
   std::string bridge;  // that gets the call, or empty when there is none
+  bool first{false};   // no bridge can have it from an earlier call
   std::string key;
   std::string from_username;
   std::vector<std::string> to;

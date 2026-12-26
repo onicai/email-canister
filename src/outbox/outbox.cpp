@@ -14,6 +14,7 @@
 #include "ic_async.h"
 #include "mail_store.h"
 #include "outbox_store.h"
+#include "owner.h"
 
 namespace {
 
@@ -189,6 +190,10 @@ IC_Async outbox_pump_async() {
       outcome = read_status(result->bytes, detail);
     } else {
       detail = result.error().to_string();
+      // Certainly not sent, so it can go through another bridge once a
+      // controller sets one
+      if (request.first && never_ran(result.error(), "relaySend"))
+        outcome = store::Outcome::Later;
     }
   }
   const uint64_t now = IC_API::time();

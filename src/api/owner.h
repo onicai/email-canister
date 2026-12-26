@@ -74,9 +74,15 @@ inline std::string mail_domain(IC_API &ic_api) {
   return domain;
 }
 
-// Whether the canister answered that it has no such method
-inline bool has_no_method(const IC_CallError &error) {
-  return error.reject_message.find("has no ") != std::string::npos;
+// Whether the call certainly did not run, as the canister does not exist or has
+// no such method. The IC's words for the latter name the method in quotes, which
+// a canister's own message would not.
+inline bool never_ran(const IC_CallError &error, const std::string &method) {
+  return error.kind == IC_CallError::Kind::CallRejected &&
+         (error.reject_code == IC_RejectCode::DestinationInvalid ||
+          (error.reject_message.find("has no ") != std::string::npos &&
+           error.reject_message.find("method '" + method + "'") !=
+               std::string::npos));
 }
 
 inline std::string lower(std::string s) {

@@ -108,6 +108,12 @@ IC_Async relay_send_async() {
     co_return;
   }
 
+  if (g_mode == "slow later") {
+    for (int round = 0; round < 3; ++round)
+      (void)co_await IC_Management::raw_rand();
+    reply_status(ic_api, {"later", "the domain is not ready"});
+    co_return;
+  }
   if (g_mode == "later") { // which it does not keep: the next call may send it
     reply_status(ic_api, {"later", "the domain is not ready"});
     co_return;
@@ -226,7 +232,7 @@ void relayDomain() {
   CandidTypeRecord in;
   in.append("domain", CandidTypeText{&g_last_domain});
   ic_api.from_wire(in);
-  if (g_domain.state == "trap") IC_API::trap("the bridge is out of cycles");
+  if (g_domain.state == "trap") IC_API::trap("the bridge has no cycles left");
   std::vector<CandidType> records;
   for (const Record &record : g_domain.records)
     records.push_back(record_value(record));

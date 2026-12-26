@@ -430,11 +430,7 @@ IC_Task<std::optional<Sending>> ask_bridge(std::string domain) {
   if (reply) {
     said = read_sending(reply->bytes);
   } else {
-    const IC_CallError &error = reply.error();
-    if (error.kind == IC_CallError::Kind::CallRejected &&
-        (error.reject_code == IC_RejectCode::DestinationInvalid ||
-         has_no_method(error)))
-      co_return std::nullopt;
+    if (never_ran(reply.error(), "relayDomain")) co_return std::nullopt;
   }
   if (said) co_return said;
   // No answer changes nothing in what it said before

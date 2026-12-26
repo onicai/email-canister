@@ -17,7 +17,7 @@
 namespace {
 
 const size_t k_max_reports = 50;
-const size_t k_max_reason = 1000; // bytes
+const size_t k_max_reason = 300; // bytes
 
 } // namespace
 
