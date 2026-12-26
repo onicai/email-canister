@@ -188,18 +188,22 @@ Removed remove_message(const store::Mailbox &box, int64_t id, int64_t &bytes) {
   int64_t size = 0;
   bool untried = false;
   {
-    db::Stmt select(box.file,
-                    "SELECT state, bytes, attempts, generation FROM outbox "
-                    "WHERE id = ?");
+    db::Stmt select(
+        box.file,
+        "SELECT state, bytes, attempts, generation, later_ns FROM outbox "
+        "WHERE id = ?");
     if (!select) return Removed::Failed;
     if (!select.integer(1, id).row()) {
       return select.failed() ? Removed::Failed : Removed::Missing;
     }
     if (select.column_integer(0) == store::OutSending) return Removed::Sending;
     size = select.column_integer(1);
-    // A resend starts its attempts again, but the first try may have gone out
-    untried = select.column_integer(0) == store::OutQueued &&
-              select.column_integer(2) == 0 && select.column_integer(3) == 0;
+    // A resend starts its attempts again, but the first try may have gone out.
+    // What a bridge told to wait certainly did not.
+    untried =
+        select.column_integer(0) == store::OutQueued &&
+        (select.column_integer(2) == 0 || select.column_integer(4) != 0) &&
+        select.column_integer(3) == 0;
   }
   if (!delete_rows(box.file, id)) return Removed::Failed;
   // Mail that never left frees its client_id: a retry sends it once

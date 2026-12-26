@@ -934,6 +934,21 @@ def test__an_answer_to_wait_that_comes_too_late_is_no_outcome() -> None:
     assert last_error(message) == "the domain is not ready"
 
 
+def test__mail_deleted_while_it_waits_can_be_sent_again() -> None:
+    """The compose window that never saw its answer sends the same once more"""
+    stub("stub_set_mode", '("later")')
+    later(60 * RETRY_NS, 60 * RETRY_NS)
+    cid = client_id()
+    message = send(cid=cid)
+    wait_until(lambda: last_error(message) != "", "the answer to wait")
+    mail("mail_outbox_delete", MAILBOX[USER_A], f"({message} : nat64)", USER_A)
+    assert "no such message" in get(message)
+    stub("stub_set_mode", '("sent")')
+    again = send(cid=cid)
+    assert again != message
+    wait_for(again, SENT)
+
+
 def test__mail_that_must_wait_moves_to_a_new_bridge(identity: str) -> None:
     stub("stub_set_mode", '("later")')
     message = send()

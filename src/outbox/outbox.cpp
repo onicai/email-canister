@@ -12,6 +12,7 @@
 #include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
+#include "ingest.h"
 #include "mail_store.h"
 #include "outbox_store.h"
 #include "owner.h"
@@ -178,6 +179,7 @@ IC_Async outbox_pump_async() {
   // committed here: from now on the message counts as possibly sent.
   store::Outcome outcome = store::Outcome::Retry;
   std::string detail;
+  uint64_t later_first_ns = g_later_first_ns;
   if (request.bridge.empty()) {
     detail = "no bridge is configured";
   } else {
@@ -192,8 +194,12 @@ IC_Async outbox_pump_async() {
       detail = result.error().to_string();
       // Certainly not sent, so it can go through another bridge once a
       // controller sets one
-      if (request.first && never_ran(result.error(), "relaySend"))
+      const IC_CallError &error = result.error();
+      if (request.first && (!ingest::may_have_run(error, true) ||
+                            never_ran(error, "relaySend"))) {
         outcome = store::Outcome::Later;
+        later_first_ns = g_retry_ns; // this may be over soon
+      }
     }
   }
   const uint64_t now = IC_API::time();
@@ -206,7 +212,7 @@ IC_Async outbox_pump_async() {
       request, outcome, detail, static_cast<int64_t>(now),
       {.deadline_ns = waited ? INT64_MAX : deadline,
        .sending_ns = waited ? INT64_MAX : k_sending_deadlines * deadline,
-       .later_first_ns = static_cast<int64_t>(g_later_first_ns),
+       .later_first_ns = static_cast<int64_t>(later_first_ns),
        .later_most_ns = static_cast<int64_t>(g_later_most_ns),
        .later_give_up_ns = static_cast<int64_t>(g_later_give_up_ns)});
   outbox::arm();
