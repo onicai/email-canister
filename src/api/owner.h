@@ -15,6 +15,7 @@
 #include "allowlist.h"
 #include "hold.h"
 #include "ic_api.h"
+#include "ic_async.h"
 #include "mail_store.h"
 #include "outbox_store.h"
 
@@ -73,11 +74,37 @@ inline std::string mail_domain(IC_API &ic_api) {
   return domain;
 }
 
+// Whether the call certainly did not run, as the canister does not exist or has
+// no such method. The IC's words for the latter name the method in quotes, which
+// a canister's own message would not.
+inline bool never_ran(const IC_CallError &error, const std::string &method) {
+  return error.kind == IC_CallError::Kind::CallRejected &&
+         (error.reject_code == IC_RejectCode::DestinationInvalid ||
+          (error.reject_message.find("has no ") != std::string::npos &&
+           error.reject_message.find("method '" + method + "'") !=
+               std::string::npos));
+}
+
 inline std::string lower(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
     return static_cast<char>(std::tolower(c));
   });
   return s;
+}
+
+// Another canister's text in one line of at most `bytes`, cut between two
+// characters
+inline std::string clip(std::string text, size_t bytes) {
+  if (text.size() > bytes) {
+    while (bytes > 0 &&
+           (static_cast<unsigned char>(text[bytes]) & 0xC0) == 0x80)
+      --bytes;
+    text.resize(bytes);
+  }
+  std::replace_if(
+      text.begin(), text.end(),
+      [](unsigned char c) { return c < 0x20 || c == 0x7f; }, ' ');
+  return text;
 }
 
 // An unknown address and a mailbox the caller is not a member of are refused

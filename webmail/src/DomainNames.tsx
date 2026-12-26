@@ -5,7 +5,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { errorText, type Backend, type Names, type NameState } from './api'
+import {
+  errorText,
+  type Backend,
+  type Names,
+  type NameState,
+  type SendingState,
+} from './api'
 import { Spinner } from './Busy'
 import { CopyButton, IconButton } from './Buttons'
 import { deployment } from './settings'
@@ -39,15 +45,17 @@ function recordsOf({ name, canister }: NameState, domain: string): DnsRecord[] {
   ]
 }
 
-const STATES: Record<string, string> = {
-  ready: 'Works',
-  registering: 'Almost there: this takes some minutes',
-  failed: 'Not registered yet: it is asked for again every hour',
-  records: 'DNS records are missing or wrong',
-  website: 'The website does not lead to this mail server',
-}
+const STATES = new Map(
+  Object.entries({
+    ready: 'Works',
+    registering: 'Almost there: this takes some minutes',
+    failed: 'Not registered yet: it is asked for again every hour',
+    records: 'DNS records are missing or wrong',
+    website: 'The website does not lead to this mail server',
+  })
+)
 const stateOf = (state: string) =>
-  STATES[state] ?? 'No answer yet: it is asked again'
+  STATES.get(state) ?? 'No answer yet: it is asked again'
 
 function Records({ records }: { records: DnsRecord[] }) {
   return (
@@ -120,6 +128,43 @@ function MailRecords({ found, domain }: { found: Names; domain: string }) {
         </p>
       )}
     </>
+  )
+}
+
+const SENDING_STATES = new Map(
+  Object.entries({
+    preparing: 'Almost there: this takes some minutes',
+    paused: 'Paused: mail waits until it can be sent',
+    refused: 'Mail of this domain cannot be sent',
+  })
+)
+
+// The records for the mail that leaves, when the canister that sends it says
+// which it needs
+function SendingRecords({ sending }: { sending: SendingState }) {
+  const missing = (needed: boolean) =>
+    sending.records
+      .filter((r) => r.needed === needed && !r.found)
+      .map(({ name, kind, value }) => ({ name, type: kind, value }))
+  const needed = missing(true)
+  const advised = missing(false)
+  return (
+    <div data-testid="sending-records">
+      <p className="status">
+        Sending: {SENDING_STATES.get(sending.state) ?? stateOf(sending.state)}
+      </p>
+      {sending.problem && <p className="hint">{sending.problem}</p>}
+      {needed.length > 0 && <Records records={needed} />}
+      {advised.length > 0 && (
+        <>
+          <p className="hint">
+            These records are advised too: with them, other mail services trust
+            your mail more.
+          </p>
+          <Records records={advised} />
+        </>
+      )}
+    </div>
   )
 }
 
@@ -219,6 +264,9 @@ export function DomainNames({
             </div>
           ))}
           <MailRecords found={found} domain={domain} />
+          {found.sending.map((sending) => (
+            <SendingRecords key="sending" sending={sending} />
+          ))}
         </>
       )}
     </section>

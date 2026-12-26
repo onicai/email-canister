@@ -11,6 +11,7 @@ import type {
   MeetingRooms,
   MailboxInfo,
   Names,
+  OutboxSummary,
   Person,
   StoredBackground,
   Summary,
@@ -221,7 +222,80 @@ const names: Names = {
   ready: false,
   problem: '',
   checked_ns: [1n],
+  sending: [
+    {
+      ready: false,
+      state: 'records',
+      problem: '',
+      records: [
+        {
+          name: 'key1._domainkey.example.com',
+          kind: 'CNAME',
+          value: 'key1.sending.example',
+          needed: true,
+          found: false,
+        },
+        {
+          name: '_dmarc.example.com',
+          kind: 'TXT',
+          value: 'v=DMARC1; p=none',
+          needed: false,
+          found: false,
+        },
+      ],
+    },
+  ],
 }
+
+const sent = (
+  id: bigint,
+  subject: string,
+  more: Partial<OutboxSummary>
+): OutboxSummary => ({
+  id,
+  state: 2n,
+  attempts: 1n,
+  created_ns: now - day,
+  to: ['ada@example.org', 'grace@example.org'],
+  cc: [],
+  bcc: [],
+  subject,
+  attachments: 0n,
+  bytes: 1000n,
+  last_error: '',
+  sent_by: me,
+  sent_by_name: [],
+  expires_ns: [],
+  kept: false,
+  retry_ns: [],
+  failures: [[]],
+  ...more,
+})
+const outbox = [
+  sent(2n, 'It has to wait', {
+    state: 0n,
+    last_error: 'The DNS records for sending are not there yet.',
+    retry_ns: [now + day / 24n],
+  }),
+  sent(1n, 'One address is wrong', {
+    failures: [
+      [
+        {
+          address: 'ada@example.org',
+          kind: 'bounced',
+          reason: 'no such mailbox',
+          at_ns: now,
+        },
+        {
+          address: 'grace@example.org',
+          kind: 'complained',
+          reason: '',
+          at_ns: now,
+        },
+      ],
+    ],
+  }),
+]
 
 const plainLook: Look = {
   name: 'example.com',
@@ -357,7 +431,12 @@ const answers: Partial<Backend> = {
   },
   mail_list: page,
   mail_search: page,
-  mail_outbox_list: async () => ({ items: [], cursor: [] }),
+  mail_outbox_list: async () => ({ items: outbox, cursor: [] }),
+  mail_outbox_get: async (_local, id) => ({
+    summary: outbox.find((m) => m.id === id)!,
+    html_body: '<p>Hello</p>',
+    attachments: [],
+  }),
   mail_retention: async () => ({
     inbox_days: 0n,
     sent_days: 0n,

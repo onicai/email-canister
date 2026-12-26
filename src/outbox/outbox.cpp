@@ -1,8 +1,10 @@
 #include "outbox.h"
 
-#include <algorithm>
+#include <optional>
+#include <string>
 #include <vector>
 
+#include "allowlist.h"
 #include "api.h"
 #include "candid_decoder.h"
 #include "candid_type_graph.h"
@@ -10,7 +12,10 @@
 #include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
+#include "ingest.h"
+#include "mail_store.h"
 #include "outbox_store.h"
+#include "owner.h"
 
 namespace {
 
@@ -20,6 +25,13 @@ uint64_t g_retry_ns = 60'000'000'000;
 uint64_t g_deadline_ns = 900'000'000'000;
 // Well inside the 7 days the bridge keeps a result
 uint64_t g_abandon_ns = 86'400'000'000'000;
+// How many deadlines a bridge may say that it is still sending
+const int64_t k_sending_deadlines = 5;
+// A message that a bridge cannot send yet: tried after 10 minutes at first,
+// then after as long as it has waited so far but at most 4 hours, for 3 days
+uint64_t g_later_first_ns = 600'000'000'000;
+uint64_t g_later_most_ns = 14'400'000'000'000;
+uint64_t g_later_give_up_ns = 259'200'000'000'000;
 
 std::string g_self;
 bool g_timer_set = false;
@@ -64,28 +76,18 @@ void disarm() {
   g_timer_set = false;
 }
 
-uint32_t field_id(const char *name) {
-  uint32_t h = 0;
-  for (; *name != '\0'; ++name)
-    h = h * 223 + static_cast<uint8_t>(*name);
-  return h;
-}
-
 // Never traps: a reply that cannot be read counts as a retry
 store::Outcome read_status(const VecBytes &reply, std::string &detail) {
-  CandidGraphNode node;
-  node.kind = CandidKind::Variant;
+  const auto field_id = CandidTypeGraph::idl_hash;
   const int text = CandidTypeGraph::prim(CandidKind::Text);
-  node.fields = {{field_id("sending"), CandidTypeGraph::prim(CandidKind::Int)},
-                 {field_id("sent"), CandidTypeGraph::prim(CandidKind::Null)},
-                 {field_id("rejected"), text},
-                 {field_id("unknown"), text}};
-  std::sort(node.fields.begin(), node.fields.end(),
-            [](const CandidGraphField &a, const CandidGraphField &b) {
-              return a.id < b.id;
-            });
   CandidTypeGraph graph;
-  const std::vector<int> args{graph.add(std::move(node))};
+  const int later = graph.record({{field_id("reason"), text}});
+  const std::vector<int> args{graph.variant(
+      {{field_id("sending"), CandidTypeGraph::prim(CandidKind::Int)},
+       {field_id("sent"), CandidTypeGraph::prim(CandidKind::Null)},
+       {field_id("rejected"), text},
+       {field_id("unknown"), text},
+       {field_id("later"), later}})};
   std::vector<CandidValue> values;
   const std::vector<uint8_t> &bytes = reply.vec_uint8_t();
   if (!CandidDecoder::decode(bytes.data(), bytes.size(), graph, args, values,
@@ -93,12 +95,18 @@ store::Outcome read_status(const VecBytes &reply, std::string &detail) {
     return store::Outcome::Retry;
   }
   const uint32_t label = values[0].ids[0];
-  detail = label == field_id("sending") ? "the bridge is still sending"
-                                        : values[0].items[0].text;
+  if (label == field_id("sending")) {
+    detail = "the bridge is still sending";
+    return store::Outcome::Sending;
+  }
+  if (label == field_id("later")) {
+    detail = values[0].items[0].field(field_id("reason"))->text;
+    return store::Outcome::Later;
+  }
+  detail = values[0].items[0].text;
   if (label == field_id("sent")) return store::Outcome::Sent;
   if (label == field_id("rejected")) return store::Outcome::Rejected;
-  if (label == field_id("unknown")) return store::Outcome::Unknown;
-  return store::Outcome::Retry;
+  return store::Outcome::Unknown;
 }
 
 CandidType attachment_value(const std::string &filename,
@@ -124,6 +132,14 @@ CandidType request_value(const store::OutboxRequest &request) {
   r.append("htmlBody", CandidTypeText{request.html_body});
   r.append("attachments",
            CandidTypeVecOf(attachment_value("", ""), attachments));
+  // For a bridge that sends for several deployments. Null while no domain is
+  // set, and nothing to a bridge that does not know the field.
+  const std::string domain = store::domain();
+  r.append("domain", CandidTypeOptText{
+                         domain.empty() ? std::nullopt
+                                        : std::optional<std::string>{domain}});
+  // Its limit for a day can follow the number of people
+  r.append("people", CandidTypeOptNat64{store::count_people()});
   return r;
 }
 
@@ -135,9 +151,12 @@ IC_Async outbox_pump_async() {
   ic_api.from_wire();
 
   store::OutboxRequest request;
+  // The last try of mail that waits comes as its time ends. One that is much
+  // later, as after its mailbox was disabled, is not made any more.
   const store::Claim claim = store::outbox_claim(
       static_cast<int64_t>(IC_API::time()), static_cast<int64_t>(g_retry_ns),
-      static_cast<int64_t>(g_abandon_ns), request);
+      static_cast<int64_t>(g_abandon_ns),
+      static_cast<int64_t>(g_later_give_up_ns + g_later_most_ns), request);
   if (claim != store::Claim::Claimed) {
     // Retried at once, a failure would repeat again and again. Deferring the
     // failed mailbox lets the others go first.
@@ -163,12 +182,12 @@ IC_Async outbox_pump_async() {
   // committed here: from now on the message counts as possibly sent.
   store::Outcome outcome = store::Outcome::Retry;
   std::string detail;
-  const std::string bridge = store::bridge();
-  if (bridge.empty()) {
+  uint64_t later_first_ns = g_later_first_ns;
+  if (request.bridge.empty()) {
     detail = "no bridge is configured";
   } else {
     IC_CallResult<IC_CallReply> result =
-        co_await IC_Call::unbounded_wait(CandidTypePrincipal{bridge},
+        co_await IC_Call::unbounded_wait(CandidTypePrincipal{request.bridge},
                                          "relaySend", IC_TrustedCallee{})
             .with_arg(request_value(request));
     outbox::crash_at("after_call");
@@ -176,15 +195,33 @@ IC_Async outbox_pump_async() {
       outcome = read_status(result->bytes, detail);
     } else {
       detail = result.error().to_string();
+      // Certainly not sent, so it can go through another bridge once a
+      // controller sets one
+      const IC_CallError &error = result.error();
+      if (request.first && (!ingest::may_have_run(error, true) ||
+                            never_ran(error, "relaySend"))) {
+        outcome = store::Outcome::Later;
+        later_first_ns = g_retry_ns; // this may be over soon
+      }
     }
   }
   const uint64_t now = IC_API::time();
   // An upgrade and its hold stopped the retries but not the clock: the messages
   // that waited get their whole time for retries after it
   const uint64_t since = hold::free_since_ns();
-  const bool waited = since != 0 && now - since < g_deadline_ns;
-  store::outbox_apply(request, outcome, detail, static_cast<int64_t>(now),
-                      waited ? INT64_MAX : static_cast<int64_t>(g_deadline_ns));
+  const auto within = [&](int64_t limit_ns) {
+    return since != 0 && static_cast<int64_t>(now - since) < limit_ns
+               ? INT64_MAX
+               : limit_ns;
+  };
+  const auto deadline = static_cast<int64_t>(g_deadline_ns);
+  store::outbox_apply(
+      request, outcome, detail, static_cast<int64_t>(now),
+      {.deadline_ns = within(deadline),
+       .sending_ns = within(k_sending_deadlines * deadline),
+       .later_first_ns = static_cast<int64_t>(later_first_ns),
+       .later_most_ns = static_cast<int64_t>(g_later_most_ns),
+       .later_give_up_ns = static_cast<int64_t>(g_later_give_up_ns)});
   outbox::arm();
   ic_api.to_wire();
 }
@@ -218,6 +255,12 @@ void set_timing(uint64_t retry_ns, uint64_t deadline_ns, uint64_t abandon_ns) {
   g_retry_ns = retry_ns;
   g_deadline_ns = deadline_ns;
   g_abandon_ns = abandon_ns;
+}
+
+void set_later(uint64_t first_ns, uint64_t most_ns, uint64_t give_up_ns) {
+  g_later_first_ns = first_ns;
+  g_later_most_ns = most_ns;
+  g_later_give_up_ns = give_up_ns;
 }
 
 void set_crash_point(const std::string &point) { g_crash_point = point; }

@@ -11,6 +11,7 @@ import {
   freshBackend,
   principalOf,
   signInAgain,
+  stub,
   USER_A,
   USER_B,
   USER_C,
@@ -198,6 +199,30 @@ test('the new administrator sees which DNS records are missing', async ({
   installed(
     `webmail = opt principal "${webmail}"; domain_canister = opt principal "${website}"`
   )
+  // What the bridge needs to send the domain's mail
+  const sends = (ready: boolean, state: string, problem = '') => {
+    const record = (name: string, kind: string, value: string, more: string) =>
+      `record { name = "${name}.${DOMAIN}"; kind = "${kind}"; value = "${value}"; ${more} }`
+    const records = [
+      record(
+        'key1._domainkey',
+        'CNAME',
+        'key1.sending.example',
+        `needed = true; found = ${ready}`
+      ),
+      record(
+        '_dmarc',
+        'TXT',
+        'v=DMARC1; p=none',
+        'needed = false; found = false'
+      ),
+    ]
+    stub(
+      'stub_set_domain',
+      `(record { ready = ${ready}; state = "${state}"; problem = "${problem}"; records = vec { ${records.join('; ')} } })`
+    )
+  }
+  sends(false, 'records', 'A CNAME record is missing.')
   const service = `GET https://icp0.io/custom-domains/v1/${DOMAIN}`
   const answer = (asked: string, status: number, body: Buffer) => {
     const bytes = candidBlob(body)
@@ -247,6 +272,24 @@ test('the new administrator sees which DNS records are missing', async ({
   await expect(section).toContainText('Remove these MX records')
   await expect(section).toContainText('10 old.example')
   await expect(section.getByRole('cell', { name: '10 mx2.gw' })).toBeVisible()
+  const sending = page.getByTestId('sending-records')
+  await expect(sending).toContainText(
+    'Sending: DNS records are missing or wrong'
+  )
+  await expect(sending).toContainText('A CNAME record is missing.')
+  await expect(sending.getByRole('table')).toHaveCount(2)
+  await expect(
+    sending.getByRole('row', { name: `key1._domainkey.${DOMAIN}` })
+  ).toContainText('key1.sending.example')
+
+  // A state that the page does not know, and that every object has
+  sends(false, '__proto__')
+  await expect(async () => {
+    await section.getByRole('button', { name: 'Check again' }).click()
+    await expect(sending).toContainText('Sending: No answer yet', {
+      timeout: 3_000,
+    })
+  }).toPass({ timeout: 60_000 })
 
   // Once they are there, the page says so
   says(service, 200, {
@@ -254,11 +297,16 @@ test('the new administrator sees which DNS records are missing', async ({
     data: { canister_id: website, registration_status: 'registered' },
   })
   answer(`MX ${DOMAIN}`, 200, hosts('mx1.gw', 'mx2.gw'))
+  sends(true, 'ready')
   await expect(async () => {
     await section.getByRole('button', { name: 'Check again' }).click()
     await expect(domain).toContainText('Works', { timeout: 3_000 })
   }).toPass({ timeout: 60_000 })
   await expect(section).toContainText('Mail: Works')
-  await expect(section.getByRole('table')).toHaveCount(0)
+  await expect(sending).toContainText('Sending: Works')
+  // An advised record is still shown, though everything works
+  await expect(section).toContainText('Every address works')
+  await expect(section.getByRole('table')).toHaveCount(1)
+  await expect(sending).toContainText('v=DMARC1; p=none')
   await context.close()
 })

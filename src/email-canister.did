@@ -184,12 +184,31 @@ type OutboxSummary = record {
     // ever
     expires_ns : opt nat64;
     kept : bool; // a member keeps it for ever: see mail_outbox_keep
+    // When it is tried again: a queued message that the bridge cannot send
+    // yet, for the reason in last_error. After three days it is rejected.
+    retry_ns : opt nat64;
+    failures : vec OutboxFailure; // of a message accepted for delivery
+};
+// A recipient that a message did not reach. kind: "bounced", their mail server
+// refused it, or "complained", they marked it as spam.
+type OutboxFailure = record {
+    address : text;
+    kind : text;
+    reason : text;
+    at_ns : nat64;
 };
 type OutboxPage = record { items : vec OutboxSummary; cursor : opt nat64 };
 type OutboxMessage = record {
     summary : OutboxSummary;
     html_body : text;
     attachments : vec Attachment;
+};
+type RelayReport = record {
+    outboxId : text;
+    kind : text;
+    recipients : vec text;
+    reason : text;
+    at_ns : nat64;
 };
 // A download of a mailbox file. While it lasts, nothing writes to the file:
 // new mail waits in the queue, and every member's changes answer
@@ -212,6 +231,29 @@ type Names = record {
     ready : bool; // everything works
     problem : text; // why the webmail's addresses are not in names, or empty
     checked_ns : opt nat64; // null before the first check
+    // What the bridge needs to send the domain's mail; null when it is one
+    // that does not say
+    sending : opt Sending;
+};
+// state: "ready"; "preparing", which takes some minutes; "records", a DNS
+// record is missing or wrong; "website", the website does not name this mail
+// server; "paused", nothing is sent for now; "refused", the bridge does not
+// send for this domain; "unknown", there was no answer. problem: what is
+// wrong, or empty.
+type Sending = record {
+    ready : bool;
+    state : text;
+    problem : text;
+    records : vec SendingRecord;
+};
+// needed: without it nothing is sent; otherwise it is advised, so that the
+// mail is trusted. kind: "CNAME", "MX" or "TXT".
+type SendingRecord = record {
+    name : text;
+    kind : text;
+    value : text;
+    needed : bool;
+    found : bool;
 };
 // canister: which one must answer on the name; null for a website that is not
 // on a canister of the deployment. state: "ready"; "registering", which takes
@@ -333,6 +375,14 @@ service : () -> {
 
     "smtp_request_validate" : (SmtpRequest) -> (SmtpResponse) query;
     "smtp_request" : (SmtpRequest) -> (SmtpResponse);
+
+    // For the bridge, and the one before it, with at most 50 reports about the
+    // mail it was given: outboxId as in relaySend; kind "sent" or "rejected",
+    // the outcome, or "bounced" or "complained", for the recipients named; and
+    // the reason. Replies the positions of the reports to bring again later,
+    // whose mailboxes cannot be written to now. A report that comes again
+    // changes nothing.
+    "relay_report" : (vec RelayReport) -> (vec nat64);
 
     // Called only by the canister itself
     "outbox_pump" : () -> ();

@@ -25,7 +25,9 @@ from .support import (
     add_mailbox,
     add_member,
     call,
+    canister_id,
     entry_line,
+    fake_principal,
     icp,
     mail,
     number,
@@ -67,6 +69,13 @@ def timing(retry_ns: int, deadline_ns: int, abandon_ns: int = DAY_NS) -> None:
     call(
         "dev_outbox_timing",
         f"({retry_ns} : nat64, {deadline_ns} : nat64, {abandon_ns} : nat64)",
+    )
+
+
+def later(first_ns: int, most_ns: int, give_up_ns: int = 3 * DAY_NS) -> None:
+    call(
+        "dev_outbox_later",
+        f"({first_ns} : nat64, {most_ns} : nat64, {give_up_ns} : nat64)",
     )
 
 
@@ -180,6 +189,7 @@ def fresh(request: Any, identity: str) -> None:
         call("admin_set_bridge", f'(principal "{stub_id}")')
     stub("stub_reset")
     timing(RETRY_NS, DEADLINE_NS)
+    later(RETRY_NS, 2 * RETRY_NS)
     crash("")
 
 
@@ -774,3 +784,453 @@ def test__a_resend_deleted_before_its_try_keeps_its_client_id() -> None:
     assert "already queued from tern@" in mail(
         "mail_send", MAILBOX[USER_A], send_argument(cid), USER_A
     )
+
+
+def set_bridge(principal: str) -> None:
+    assert call("admin_set_bridge", f'(principal "{principal}")') == "()"
+
+
+def another_bridge(identity: str) -> str:
+    """A canister that has no relaySend: a call to it can only fail"""
+    return canister_id(CANISTER_NAME, identity)
+
+
+def last_error(message: int) -> str:
+    return text(get(message), "last_error")
+
+
+def next_try(message: int) -> int:
+    """When a message that must wait is tried again, or 0"""
+    found = re.search(r"retry_ns = opt \(?([\d_]+)", get(message))
+    return int(found.group(1).replace("_", "")) if found else 0
+
+
+def test__the_bridge_is_told_the_domain() -> None:
+    wait_for(send(), SENT)
+    assert text(stub("stub_stats"), "last_domain") == DOMAIN
+
+
+def test__the_bridge_is_told_how_many_people_there_are() -> None:
+    def told() -> int:
+        wait_for(send(), SENT)
+        return number(stub("stub_stats"), "last_people")
+
+    before = told()
+    assert before > 0
+    both, stranger = fake_principal(77), fake_principal(78)
+    # Once, also with two mailboxes
+    for who in (USER_A, USER_B):
+        assert "error" not in add_member(MAILBOX[who], both).lower()
+    # Not with a disabled mailbox only
+    assert "error" not in add_mailbox("reeds", stranger).lower()
+    assert told() == before + 2
+    call("admin_set_disabled", '("reeds", true)')
+    assert told() == before + 1
+    for who in (USER_A, USER_B):
+        call("admin_remove_member", f'("{MAILBOX[who]}", principal "{both}")')
+    assert told() == before
+
+
+def test__mail_that_must_wait_says_why_and_is_sent_later() -> None:
+    stub("stub_set_mode", '("later")')
+    # Mail that waits is never given up for having no outcome
+    timing(RETRY_NS, 1)
+    message = send()
+    wait_for_sends(3, name="calls")
+    wait_for(message, QUEUED)
+    assert last_error(message) == "the domain is not ready"
+    assert "retry_ns = opt" in get(message)
+    assert "expires_ns = null" in get(message)
+    assert stats()["sends"] == 0
+    timing(RETRY_NS, DEADLINE_NS)
+    stub("stub_set_mode", '("sent")')
+    wait_for(message, SENT)
+    assert "retry_ns = null" in get(message)
+    assert last_error(message) == ""
+    # The same attempt, so the same key
+    assert text(stub("stub_stats"), "last_key").endswith("-0")
+    assert stats()["sends"] == 1
+
+
+def test__mail_waits_longer_each_time_up_to_a_limit() -> None:
+    stub("stub_set_mode", '("later")')
+    later(600 * RETRY_NS, 14_400 * RETRY_NS)
+    message = send()
+    waits = []
+    # As if it had waited for so many seconds already
+    for waited in (0, 60, 3000, 100_000):
+        if waited:
+            call(
+                "dev_file_exec",
+                f'("alice", "UPDATE outbox SET later_ns = later_ns - '
+                f'{waited * RETRY_NS}, next_attempt_ns = 1 WHERE id = {message}")',
+            )
+            send(USER_A)  # which has the pump look
+        wait_until(lambda: next_try(message) > time.time_ns(), "the next try")
+        waits.append((next_try(message) - time.time_ns()) / RETRY_NS)
+    for seconds, wanted in zip(waits, (600, 600, 3060, 14_400)):
+        assert wanted - 60 < seconds < wanted + 60, waits
+    stub("stub_set_mode", '("sent")')
+    assert message in deleted_ids(delete_many(list(range(message, message + 4))))
+
+
+def test__mail_that_waited_too_long_is_not_sent() -> None:
+    stub("stub_set_mode", '("later")')
+    later(RETRY_NS, RETRY_NS, 3 * RETRY_NS)
+    message = send()
+    wait_for(message, REJECTED)
+    assert last_error(message) == "it had to wait too long: the domain is not ready"
+    assert stats()["sends"] == 0
+    # A new attempt has its own time
+    later(RETRY_NS, 2 * RETRY_NS)
+    mail("mail_outbox_resend", MAILBOX[USER_A], f"({message} : nat64)", USER_A)
+    wait_for_sends(stats()["calls"] + 2, name="calls")
+    wait_for(message, QUEUED)
+    stub("stub_set_mode", '("sent")')
+    wait_for(message, SENT)
+
+
+def test__mail_whose_time_ran_out_meanwhile_is_not_sent() -> None:
+    """As in a mailbox that was disabled while its mail waited"""
+    stub("stub_set_mode", '("later")')
+    later(5 * RETRY_NS, 5 * RETRY_NS)
+    message = send()
+    wait_until(lambda: last_error(message) != "", "the answer to wait")
+    calls = stats()["calls"]
+    stub("stub_set_mode", '("sent")')
+    later(5 * RETRY_NS, RETRY_NS, 1)  # the try is much too late by then
+    wait_for(message, REJECTED)
+    assert last_error(message) == "it had to wait too long: the domain is not ready"
+    assert stats()["sends"] == 0 and stats()["calls"] == calls
+
+
+def test__mail_stays_with_the_bridge_it_started_with(identity: str) -> None:
+    stub("stub_set_mode", '("sending")')
+    message = send()
+    wait_for_sends(1)
+    set_bridge(another_bridge(identity))
+    time.sleep(2.5)
+    assert last_error(message) == "the bridge is still sending"
+    # New mail goes to the new one
+    newer = send()
+    wait_until(lambda: "relaySend" in last_error(newer), "the call that fails")
+    stub("stub_finish", '("sent")')
+    wait_for(message, SENT)
+    assert stats()["sends"] == 1
+    send_what_waits(newer, identity)
+
+
+def send_what_waits(message: int, identity: str) -> None:
+    """Mail that the wrong bridge left waiting would go out in a later test"""
+    stub("stub_set_mode", '("sent")')
+    set_bridge(canister_id(STUB, identity))
+    wait_for(message, SENT)
+
+
+def wait_for_try(message: int) -> None:
+    wait_until(lambda: last_error(message) != "", "the call that fails")
+
+
+def test__mail_given_to_a_wrong_bridge_goes_out_once_that_is_put_right(
+    identity: str,
+) -> None:
+    """A call that cannot have run leaves nobody in doubt"""
+    right = canister_id(STUB, identity)
+    for wrong in (another_bridge(identity), fake_principal(257)):
+        set_bridge(wrong)
+        message = send()
+        wait_for_try(message)
+        wait_for(message, QUEUED)
+        set_bridge(right)
+        wait_for(message, SENT)
+    assert stats()["max_sends_per_key"] == 1
+
+
+def test__an_answer_to_wait_that_comes_too_late_is_no_outcome() -> None:
+    """The next call is under way by then, and may send it: such mail is given
+    up like any other without an outcome"""
+    stub("stub_set_mode", '("slow later")')
+    timing(1, 1)
+    message = send()
+    wait_for(message, UNKNOWN)
+    assert last_error(message) == "the domain is not ready"
+
+
+def test__mail_deleted_while_it_waits_can_be_sent_again() -> None:
+    """The compose window that never saw its answer sends the same once more"""
+    stub("stub_set_mode", '("later")')
+    later(60 * RETRY_NS, 60 * RETRY_NS)
+    cid = client_id()
+    message = send(cid=cid)
+    wait_until(lambda: last_error(message) != "", "the answer to wait")
+    mail("mail_outbox_delete", MAILBOX[USER_A], f"({message} : nat64)", USER_A)
+    assert "no such message" in get(message)
+    stub("stub_set_mode", '("sent")')
+    again = send(cid=cid)
+    assert again != message
+    wait_for(again, SENT)
+
+
+def test__mail_that_must_wait_moves_to_a_new_bridge(identity: str) -> None:
+    stub("stub_set_mode", '("later")')
+    message = send()
+    wait_for_sends(1, name="calls")
+    set_bridge(another_bridge(identity))
+    wait_until(lambda: "relaySend" in last_error(message), "the new bridge")
+    send_what_waits(message, identity)
+
+
+def test__mail_in_doubt_from_before_goes_to_the_bridge_of_then(identity: str) -> None:
+    """An upgrade that brings another bridge finds mail whose file does not say
+    which bridge had it"""
+    timing(5 * RETRY_NS, DEADLINE_NS)
+    stub("stub_set_mode", '("sending")')
+    message = send()
+    wait_for_sends(1)
+    call(
+        "dev_file_exec",
+        f'("alice", "UPDATE outbox SET bridge = \'\' WHERE id = {message}")',
+    )
+    set_bridge(another_bridge(identity))
+    # And back: the one before is then not the one that has the mail
+    set_bridge(canister_id(STUB, identity))
+    stub("stub_finish", '("sent")')
+    wait_for(message, SENT)
+    assert stats()["sends"] == 1
+
+
+def test__a_report_reaches_mail_from_before(identity: str) -> None:
+    """Mail whose file does not say which bridge sent it"""
+    message = send()
+    wait_for(message, SENT)
+    call(
+        "dev_file_exec",
+        f'("alice", "UPDATE outbox SET bridge = \'\' WHERE id = {message}")',
+    )
+    set_bridge(another_bridge(identity))
+    bounced = report(sent_key(), "bounced", "friend@example.org", reason="gone")
+    assert bring(identity, bounced) == ""
+    assert 'reason = "gone"' in get(message)
+
+
+def test__a_bridge_that_is_still_sending_is_asked_past_the_deadline() -> None:
+    timing(500_000_000, 2_000_000_000)
+    stub("stub_set_mode", '("sending")')
+    message = send()
+    wait_for_sends(1)
+    time.sleep(4)
+    assert state(message) == SENDING
+    # But not for ever
+    wait_for(message, UNKNOWN)
+    assert last_error(message) == "the bridge is still sending"
+
+
+def report(
+    key: str, kind: str, *recipients: str, reason: str = "", at_ns: int = 7
+) -> str:
+    """One report, as Candid"""
+    named = "; ".join(f'"{address}"' for address in recipients)
+    return (
+        f'record {{ outboxId = "{key}"; kind = "{kind}"; '
+        f'recipients = vec {{ {named} }}; reason = "{reason}"; '
+        f"at_ns = {at_ns} : nat64 }}"
+    )
+
+
+def bring(identity: str, *reports: str) -> str:
+    """The positions that the backend wants again, or its refusal"""
+    backend = canister_id(CANISTER_NAME, identity)
+    output = stub(
+        "stub_report", f'(principal "{backend}", vec {{ {"; ".join(reports)} }})'
+    )
+    found = re.search(r'"((?:[^"\\]|\\.)*)"', output)
+    assert found, output
+    return found.group(1)
+
+
+def sent_key() -> str:
+    return text(stub("stub_stats"), "last_key")
+
+
+def test__a_late_outcome_is_reported_by_the_bridge(identity: str) -> None:
+    stub("stub_set_mode", '("unknown")')
+    message = send()
+    wait_for(message, UNKNOWN)
+    key = sent_key()
+    assert bring(identity, report(key, "sent")) == ""
+    assert state(message) == SENT and last_error(message) == ""
+    # What was accepted can still be found to be one that cannot go out
+    rejected = report(key, "rejected", reason="it holds a virus")
+    assert bring(identity, rejected) == ""
+    assert state(message) == REJECTED and last_error(message) == "it holds a virus"
+    assert bring(identity, report(key, "sent")) == ""
+    assert state(message) == REJECTED
+
+
+def test__an_outcome_can_come_while_the_bridge_is_asked(identity: str) -> None:
+    stub("stub_set_mode", '("sending")')
+    message = send()
+    wait_for_sends(1)
+    assert bring(identity, report(sent_key(), "sent")) == ""
+    assert state(message) == SENT
+    calls = stats()["calls"]
+    time.sleep(3)
+    assert stats()["calls"] <= calls + 1
+    assert state(message) == SENT
+
+
+def test__addresses_that_were_not_reached_are_kept(identity: str) -> None:
+    message = send(to="Friend@example.org,two@example.org")
+    wait_for(message, SENT)
+    key = sent_key()
+    assert "failures = vec {}" in get(message)
+    bounced = report(
+        key,
+        "bounced",
+        "friend@example.org",
+        "stranger@example.org",
+        reason="no such user\\nhere",
+    )
+    for _ in range(2):  # the same report twice changes nothing
+        assert bring(identity, bounced) == ""
+    spam = report(key, "complained", "two@example.org")
+    assert bring(identity, spam) == ""
+    told = get(message)
+    assert state(message) == SENT
+    # As the message has the address, and none that it does not have
+    assert told.count('address = "Friend@example.org"') == 1
+    assert "stranger@example.org" not in told
+    assert "no such user here" in told
+    assert told.count('kind = "bounced"') == told.count('kind = "complained"') == 1
+    listed = mail(
+        "mail_outbox_list", "alice", "(record { cursor = null; limit = 1 })", USER_A
+    )
+    assert 'address = "Friend@example.org"' in listed
+    # They go with the message
+    mail("mail_outbox_delete", "alice", f"({message} : nat64)", USER_A)
+    assert bring(identity, bounced) == ""
+
+
+def test__a_new_attempt_forgets_what_the_last_one_did_not_reach(identity: str) -> None:
+    message = send()
+    wait_for(message, SENT)
+    key = sent_key()
+    bounced = report(key, "bounced", "friend@example.org", reason="gone")
+    rejected = report(key, "rejected", reason="gone")
+    assert bring(identity, bounced, rejected) == ""
+    assert 'reason = "gone"' in get(message)
+    mail("mail_outbox_resend", MAILBOX[USER_A], f"({message} : nat64)", USER_A)
+    wait_for(message, SENT)
+    assert "failures = vec {}" in get(message)
+    # A report about the first attempt says nothing about this one
+    assert bring(identity, bounced, rejected) == ""
+    assert state(message) == SENT and "failures = vec {}" in get(message)
+
+
+def test__only_a_bridge_reports_and_only_about_its_own_mail(identity: str) -> None:
+    argument = f"(vec {{ {report('x', 'sent')} }})"
+    assert "only the bridge" in call("relay_report", argument)
+    assert "controllers only" in call("relay_report", argument, USER_A)
+    message = send()
+    wait_for(message, SENT)
+    key = sent_key()
+    # The bridge before this one may still report
+    set_bridge(another_bridge(identity))
+    assert bring(identity, report(key, "rejected", reason="late")) == ""
+    assert state(message) == REJECTED
+    # But not about mail that it was not given
+    newer = send()
+    wait_until(lambda: "relaySend" in last_error(newer), "the call that fails")
+    prefix = key.rsplit("-", 2)[0]
+    assert bring(identity, report(f"{prefix}-{newer}-0", "sent")) == ""
+    assert state(newer) == QUEUED
+    # And not once it is neither of the two
+    set_bridge("aaaaa-aa")
+    assert "only the bridge" in bring(identity, report(key, "sent"))
+    send_what_waits(newer, identity)
+
+
+def test__reports_that_mean_nothing_are_dealt_with(identity: str) -> None:
+    message = send()
+    wait_for(message, SENT)
+    key = sent_key()
+    prefix = key.split("-", maxsplit=1)[0]
+    reports = [
+        report(key, "opened"),
+        report("", "sent"),
+        report("another-1-1-0", "rejected"),
+        report(f"{key}0-", "rejected"),
+        report(f"{prefix}-999-1-0", "rejected"),
+        report(f"{prefix}-1-999999-0", "rejected"),
+        report(f"{prefix}--1-1-0", "rejected"),
+        report(f"{prefix}-1-1-99999999999999999999", "rejected"),
+    ]
+    assert bring(identity, *reports) == ""
+    assert state(message) == SENT
+    assert bring(identity) == ""
+    assert "too many reports" in bring(identity, *[report(key, "sent")] * 51)
+
+
+def test__a_report_waits_for_a_download_to_end(identity: str) -> None:
+    message = send()
+    wait_for(message, SENT)
+    first = sent_key()
+    other = send(USER_B)
+    wait_for(other, SENT, USER_B)
+    second = sent_key()
+    started = number(
+        mail("mail_export_freeze", "alice", "(null)", USER_A), "started_ns"
+    )
+    reports = [report(second, "rejected"), report(first, "rejected")]
+    try:
+        assert bring(identity, *reports) == "1"
+        assert state(other, USER_B) == REJECTED
+    finally:
+        mail("mail_export_thaw", "alice", f"({started} : nat64)", USER_A)
+    assert bring(identity, *reports) == ""
+    assert state(message) == REJECTED
+
+
+def test__an_older_report_does_not_replace_a_newer_one(identity: str) -> None:
+    message = send()
+    wait_for(message, SENT)
+    key, address = sent_key(), "friend@example.org"
+    for at_ns, reason in ((10, "first"), (20, "second"), (10, "first")):
+        one = report(key, "bounced", address, reason=reason, at_ns=at_ns)
+        assert bring(identity, one) == ""
+    assert 'reason = "second"' in get(message)
+    assert 'reason = "first"' not in get(message)
+
+
+def test__a_page_of_sent_fits_in_one_reply() -> None:
+    messages = []
+    for _ in range(6):
+        messages.append(send())
+        wait_for(messages[-1], SENT)
+    # 100 failures of 7,000 bytes for each: together more than a reply takes
+    ids = ", ".join(str(message) for message in messages)
+    call(
+        "dev_file_exec",
+        '("alice", "INSERT INTO outbox_failures WITH RECURSIVE n(i) AS '
+        "(SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) "
+        "SELECT id, i || '@example.org', 'bounced', hex(zeroblob(3500)), 1 "
+        f'FROM n JOIN outbox WHERE id IN ({ids})")',
+    )
+    found: List[int] = []
+    cursor = "null"
+    while True:
+        page = mail(
+            "mail_outbox_list",
+            MAILBOX[USER_A],
+            f"(record {{ cursor = {cursor}; limit = 100 : nat64 }})",
+            USER_A,
+        )
+        here = [int(n.replace("_", "")) for n in re.findall(r"\bid = ([\d_]+)", page)]
+        assert here, page[:500]
+        found += here
+        last = re.search(r"cursor = opt \(?([\d_]+)", page)
+        if not last or found[-1] <= messages[0]:
+            break
+        cursor = f"opt ({last.group(1)} : nat64)"
+    assert found[:6] == messages[::-1]
+    call("dev_file_exec", '("alice", "DELETE FROM outbox_failures")')
