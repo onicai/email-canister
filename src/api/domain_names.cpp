@@ -21,6 +21,7 @@
 #include "ic_api.h"
 #include "ic_async.h"
 #include "lines.h"
+#include "mail_store.h"
 #include "outbox_store.h"
 #include "owner.h"
 
