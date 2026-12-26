@@ -903,6 +903,14 @@ def test__mail_stays_with_the_bridge_it_started_with(identity: str) -> None:
     stub("stub_finish", '("sent")')
     wait_for(message, SENT)
     assert stats()["sends"] == 1
+    send_what_waits(newer, identity)
+
+
+def send_what_waits(message: int, identity: str) -> None:
+    """Mail that the wrong bridge left waiting would go out in a later test"""
+    stub("stub_set_mode", '("sent")')
+    set_bridge(canister_id(STUB, identity))
+    wait_for(message, SENT)
 
 
 def wait_for_try(message: int) -> None:
@@ -955,6 +963,7 @@ def test__mail_that_must_wait_moves_to_a_new_bridge(identity: str) -> None:
     wait_for_sends(1, name="calls")
     set_bridge(another_bridge(identity))
     wait_until(lambda: "relaySend" in last_error(message), "the new bridge")
+    send_what_waits(message, identity)
 
 
 def test__mail_in_doubt_from_before_goes_to_the_bridge_of_then(identity: str) -> None:
@@ -1107,6 +1116,7 @@ def test__only_a_bridge_reports_and_only_about_its_own_mail(identity: str) -> No
     # And not once it is neither of the two
     set_bridge("aaaaa-aa")
     assert "only the bridge" in bring(identity, report(key, "sent"))
+    send_what_waits(newer, identity)
 
 
 def test__reports_that_mean_nothing_are_dealt_with(identity: str) -> None:
