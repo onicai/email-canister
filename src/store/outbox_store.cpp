@@ -64,6 +64,21 @@ bool read_failures(sqlite3 *file_db, std::vector<store::OutboxSummary> &items) {
   return !select.failed();
 }
 
+// The IC takes a reply of 2 MiB from an update call, and more from a query
+const size_t k_max_page_bytes = 1'500'000;
+
+// About how much the message takes in a reply
+size_t reply_size(const store::OutboxSummary &s) {
+  size_t bytes = 500 + s.subject.size() + s.last_error.size();
+  for (const auto *list : {&s.to, &s.cc, &s.bcc}) {
+    for (const std::string &address : *list)
+      bytes += address.size() + 2;
+  }
+  for (const store::OutboxFailure &f : s.failures)
+    bytes += f.address.size() + f.kind.size() + f.reason.size() + 20;
+  return bytes;
+}
+
 size_t base64_size(size_t bytes) { return (bytes + 2) / 3 * 4; }
 
 std::string base64(const void *data, size_t size) {
@@ -163,8 +178,11 @@ bool add_failures(sqlite3 *file_db, int64_t id,
   std::set<std::string> named;
   for (const std::string &address : report.recipients)
     named.insert(ingest::lower_ascii(address));
-  db::Stmt add(file_db, "INSERT OR REPLACE INTO outbox_failures(outbox_id, "
-                        "address, kind, reason, at_ns) VALUES(?, ?, ?, ?, ?)");
+  db::Stmt add(file_db, "INSERT INTO outbox_failures(outbox_id, "
+                        "address, kind, reason, at_ns) VALUES(?, ?, ?, ?, ?) "
+                        "ON CONFLICT DO UPDATE SET reason = excluded.reason, "
+                        "at_ns = excluded.at_ns "
+                        "WHERE excluded.at_ns > outbox_failures.at_ns");
   if (!add) return false;
   for (const std::string &address : recipients) {
     if (!named.contains(ingest::lower_ascii(address))) continue;
@@ -226,9 +244,15 @@ std::string bridge() { return db::setting("bridge"); }
 
 bool set_bridge(const std::string &principal) {
   const std::string before = bridge();
-  return (before.empty() || before == principal ||
-          db::set_setting("previous_bridge", before)) &&
-         db::set_setting("bridge", principal);
+  if (!before.empty() && before != principal) {
+    // The first one replaced has the mail in doubt from before the files knew
+    // each message's bridge
+    if (db::setting("first_bridge").empty() &&
+        !db::set_setting("first_bridge", before))
+      return false;
+    if (!db::set_setting("previous_bridge", before)) return false;
+  }
+  return db::set_setting("bridge", principal);
 }
 
 bool known_bridge(const std::string &principal) {
@@ -429,11 +453,10 @@ Claim outbox_claim(int64_t now_ns, int64_t lease_ns, int64_t abandon_ns,
       r.subject = due.column_text(6);
       abandoned = due.column_integer(7) != 0;
       r.bridge = due.column_text(8);
-      // In doubt since before the file knew its bridge: an upgrade that gave
-      // the deployment another one leaves the message with the one before
+      // In doubt since before the file knew its bridge: it stays with the one
+      // of then, whatever replaced that
       r.first = due.column_integer(9) == OutQueued;
-      if (r.bridge.empty() && !r.first)
-        r.bridge = db::setting("previous_bridge");
+      if (r.bridge.empty() && !r.first) r.bridge = db::setting("first_bridge");
       if (r.bridge.empty()) r.bridge = bridge();
       r.attempts = due.column_integer(10);
     }
@@ -670,6 +693,16 @@ OutboxPage outbox_list(const Mailbox &box, std::optional<int64_t> cursor,
     page.items.push_back(read_summary(select));
   }
   read_failures(box.file, page.items);
+  // What does not fit in one reply is the next page's
+  size_t bytes = 0;
+  for (size_t i = 0; i < page.items.size(); ++i) {
+    bytes += reply_size(page.items[i]);
+    if (i > 0 && bytes > k_max_page_bytes) {
+      page.items.resize(i);
+      page.cursor = page.items.back().id;
+      break;
+    }
+  }
   return page;
 }
 

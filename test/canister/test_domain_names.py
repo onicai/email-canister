@@ -411,15 +411,20 @@ def test__the_records_for_sending_come_from_the_bridge(
     assert "key1.sending.example" in told and "v=DMARC1; p=none" in told
     assert 'state = "records"' in told and "A record is missing." in told
     assert "sending = opt" in call("admin_names")
-    # Without an answer, the last one stays
+    # Without an answer, the records of the last one stay
     says("trap")
-    assert "A record is missing." in built.check()
+    told = built.check()
+    assert "key1.sending.example" in told and "did not answer" in told
     # An advised record that is missing holds up nothing
     says("ready", CNAME % "true", ADVISED, ready=True)
     told = built.check()
     assert "ready = false" not in told and "v=DMARC1; p=none" in told
     built.check()
     assert not built.still
+    # What was ready is not known to be so any more
+    says("trap")
+    told = built.check()
+    assert 'state = "unknown"' in told and " ready = true" not in told
 
 
 def test__a_bridge_that_does_not_answer_is_not_ready(

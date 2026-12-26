@@ -978,6 +978,8 @@ def test__mail_in_doubt_from_before_goes_to_the_bridge_of_then(identity: str) ->
         f'("alice", "UPDATE outbox SET bridge = \'\' WHERE id = {message}")',
     )
     set_bridge(another_bridge(identity))
+    # And back: the one before is then not the one that has the mail
+    set_bridge(canister_id(STUB, identity))
     stub("stub_finish", '("sent")')
     wait_for(message, SENT)
     assert stats()["sends"] == 1
@@ -1158,3 +1160,48 @@ def test__a_report_waits_for_a_download_to_end(identity: str) -> None:
         mail("mail_export_thaw", "alice", f"({started} : nat64)", USER_A)
     assert bring(identity, *reports) == ""
     assert state(message) == REJECTED
+
+
+def test__an_older_report_does_not_replace_a_newer_one(identity: str) -> None:
+    message = send()
+    wait_for(message, SENT)
+    key, address = sent_key(), "friend@example.org"
+    for at_ns, reason in ((10, "first"), (20, "second"), (10, "first")):
+        one = report(key, "bounced", address, reason=reason, at_ns=at_ns)
+        assert bring(identity, one) == ""
+    assert 'reason = "second"' in get(message)
+    assert 'reason = "first"' not in get(message)
+
+
+def test__a_page_of_sent_fits_in_one_reply() -> None:
+    messages = []
+    for _ in range(6):
+        messages.append(send())
+        wait_for(messages[-1], SENT)
+    # 100 failures of 7,000 bytes for each: together more than a reply takes
+    ids = ", ".join(str(message) for message in messages)
+    call(
+        "dev_file_exec",
+        '("alice", "INSERT INTO outbox_failures WITH RECURSIVE n(i) AS '
+        "(SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) "
+        "SELECT id, i || '@example.org', 'bounced', hex(zeroblob(3500)), 1 "
+        f'FROM n JOIN outbox WHERE id IN ({ids})")',
+    )
+    found: List[int] = []
+    cursor = "null"
+    while True:
+        page = mail(
+            "mail_outbox_list",
+            MAILBOX[USER_A],
+            f"(record {{ cursor = {cursor}; limit = 100 : nat64 }})",
+            USER_A,
+        )
+        here = [int(n.replace("_", "")) for n in re.findall(r"\bid = ([\d_]+)", page)]
+        assert here, page[:500]
+        found += here
+        last = re.search(r"cursor = opt \(?([\d_]+)", page)
+        if not last or found[-1] <= messages[0]:
+            break
+        cursor = f"opt ({last.group(1)} : nat64)"
+    assert found[:6] == messages[::-1]
+    call("dev_file_exec", '("alice", "DELETE FROM outbox_failures")')

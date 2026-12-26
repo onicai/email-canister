@@ -427,16 +427,14 @@ IC_Task<std::optional<Sending>> ask_bridge(std::string domain) {
       co_await IC_Call::bounded_wait(CandidTypePrincipal{bridge}, "relayDomain")
           .with_arg(in);
   std::optional<Sending> said;
-  if (reply) {
-    said = read_sending(reply->bytes);
-  } else {
-    if (never_ran(reply.error(), "relayDomain")) co_return std::nullopt;
-  }
+  if (reply) said = read_sending(reply->bytes);
+  else if (never_ran(reply.error(), "relayDomain")) co_return std::nullopt;
   if (said) co_return said;
-  // No answer changes nothing in what it said before
+  // The records that it named before are still a help
   Sending unknown = g_found.sending.value_or(Sending{});
-  if (unknown.state == k_unknown)
-    unknown.problem = "The canister that sends the mail did not answer.";
+  unknown.ready = false;
+  unknown.state = k_unknown;
+  unknown.problem = "The canister that sends the mail did not answer.";
   co_return unknown;
 }
 

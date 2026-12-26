@@ -206,12 +206,16 @@ IC_Async outbox_pump_async() {
   // An upgrade and its hold stopped the retries but not the clock: the messages
   // that waited get their whole time for retries after it
   const uint64_t since = hold::free_since_ns();
-  const bool waited = since != 0 && now - since < g_deadline_ns;
+  const auto within = [&](int64_t limit_ns) {
+    return since != 0 && static_cast<int64_t>(now - since) < limit_ns
+               ? INT64_MAX
+               : limit_ns;
+  };
   const auto deadline = static_cast<int64_t>(g_deadline_ns);
   store::outbox_apply(
       request, outcome, detail, static_cast<int64_t>(now),
-      {.deadline_ns = waited ? INT64_MAX : deadline,
-       .sending_ns = waited ? INT64_MAX : k_sending_deadlines * deadline,
+      {.deadline_ns = within(deadline),
+       .sending_ns = within(k_sending_deadlines * deadline),
        .later_first_ns = static_cast<int64_t>(later_first_ns),
        .later_most_ns = static_cast<int64_t>(g_later_most_ns),
        .later_give_up_ns = static_cast<int64_t>(g_later_give_up_ns)});

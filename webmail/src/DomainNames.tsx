@@ -45,15 +45,17 @@ function recordsOf({ name, canister }: NameState, domain: string): DnsRecord[] {
   ]
 }
 
-const STATES: Record<string, string> = {
-  ready: 'Works',
-  registering: 'Almost there: this takes some minutes',
-  failed: 'Not registered yet: it is asked for again every hour',
-  records: 'DNS records are missing or wrong',
-  website: 'The website does not lead to this mail server',
-}
+const STATES = new Map(
+  Object.entries({
+    ready: 'Works',
+    registering: 'Almost there: this takes some minutes',
+    failed: 'Not registered yet: it is asked for again every hour',
+    records: 'DNS records are missing or wrong',
+    website: 'The website does not lead to this mail server',
+  })
+)
 const stateOf = (state: string) =>
-  STATES[state] ?? 'No answer yet: it is asked again'
+  STATES.get(state) ?? 'No answer yet: it is asked again'
 
 function Records({ records }: { records: DnsRecord[] }) {
   return (
@@ -129,11 +131,13 @@ function MailRecords({ found, domain }: { found: Names; domain: string }) {
   )
 }
 
-const SENDING_STATES: Record<string, string> = {
-  preparing: 'Almost there: this takes some minutes',
-  paused: 'Paused: mail waits until it can be sent',
-  refused: 'Mail of this domain cannot be sent',
-}
+const SENDING_STATES = new Map(
+  Object.entries({
+    preparing: 'Almost there: this takes some minutes',
+    paused: 'Paused: mail waits until it can be sent',
+    refused: 'Mail of this domain cannot be sent',
+  })
+)
 
 // The records for the mail that leaves, when the canister that sends it says
 // which it needs
@@ -147,7 +151,7 @@ function SendingRecords({ sending }: { sending: SendingState }) {
   return (
     <div data-testid="sending-records">
       <p className="status">
-        Sending: {SENDING_STATES[sending.state] ?? stateOf(sending.state)}
+        Sending: {SENDING_STATES.get(sending.state) ?? stateOf(sending.state)}
       </p>
       {sending.problem && <p className="hint">{sending.problem}</p>}
       {needed.length > 0 && <Records records={needed} />}
