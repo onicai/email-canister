@@ -100,6 +100,7 @@ def settings(approvers: List[str], **changed: Any) -> str:
         "operators": "vec {}",
         "creator": "null",
         "new_per_day": "0 : nat64",
+        "sender": "null",
         **changed,
     }
     who = "; ".join(f'principal "{approver}"' for approver in approvers)
@@ -279,9 +280,13 @@ def test__only_approvers_may_use_it(identity: str) -> None:
 
 def test__operators_prepare_and_decide_nothing(four: Dict[str, str]) -> None:
     operator, everyone = principal_of(NOBODY), list(four.values())
-    ready = settings(everyone, operators=principals([operator]))
+    sender = fake_principal(257)
+    ready = settings(
+        everyone, operators=principals([operator]), sender=f'opt principal "{sender}"'
+    )
     wanted = propose(f"settings = {ready}")
     assert f"; operators: {operator}; creator: none; " in proposal(wanted)
+    assert f"; sending canister: {sender}; group 1: " in proposal(wanted)
     approve(wanted, USER_A, USER_B, USER_C)
     wait_for(wanted)
     for method, argument in APPROVER_CALLS.items():
@@ -642,6 +647,7 @@ def test__settings_that_would_lock_everyone_out_are_refused(
 ) -> None:
     everyone = list(four.values())
     one = f'principal "{everyone[0]}"'
+    canister = f'opt principal "{fake_principal(257)}"'
     wrong = {
         settings([]): "1 to 20 approvers",
         settings(everyone + everyone[:1]): "is named twice",
@@ -670,6 +676,13 @@ def test__settings_that_would_lock_everyone_out_are_refused(
         settings(everyone, operators=principals(["2vxsx-fae"])): "be an operator",
         settings(everyone, creator=f"opt {one}"): "cannot be the creator",
         settings(everyone, new_per_day="101 : nat64"): "at most 100 new",
+        settings(everyone, sender=f"opt {one}"): "cannot be the sending canister",
+        settings(
+            everyone, sender='opt principal "aaaaa-aa"'
+        ): "cannot be the sending canister",
+        settings(
+            everyone, creator=canister, sender=canister
+        ): "cannot be the sending canister",
     }
     for argument, why in wrong.items():
         action = f"(variant {{ settings = {argument} }})"

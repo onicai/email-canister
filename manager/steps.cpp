@@ -273,6 +273,8 @@ IC_Blob hold_argument(const Job &job) {
   CandidTypeRecord hold;
   hold.append("hold_seconds", CandidTypeNat64{rules::present().hold_seconds});
   hold.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
+  // None leaves the backend the bridge it has
+  hold.append("bridge", CandidTypeOptPrincipal{rules::present().sender});
   for (const auto &[name, part] :
        {std::pair{"webmail", jobs::k_webmail},
         std::pair{"domain_canister", jobs::k_domain}}) {

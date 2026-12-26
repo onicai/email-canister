@@ -77,6 +77,7 @@ CandidTypeRecord settings(rules::Settings &s) {
   r.append("operators", CandidTypeVecPrincipal{&s.operators});
   r.append("creator", CandidTypeOptPrincipal{&s.creator});
   r.append("new_per_day", CandidTypeNat64{&s.new_per_day});
+  r.append("sender", CandidTypeOptPrincipal{&s.sender});
   return r;
 }
 

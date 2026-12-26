@@ -86,7 +86,8 @@ Reader reader_of(IC_API &ic_api) {
   if (reader.all) return reader;
   // By any settings, as the log has them all
   Query row("SELECT principal FROM approvers UNION SELECT principal FROM "
-            "operators UNION SELECT creator FROM settings");
+            "operators UNION SELECT creator FROM settings UNION SELECT sender "
+            "FROM settings");
   while (row.next())
     reader.named.insert(row.text(0));
   return reader;
@@ -156,6 +157,7 @@ CandidTypeRecord settings_value(const rules::Settings &s) {
   r.append("operators", CandidTypeVecPrincipal{s.operators});
   r.append("creator", CandidTypeOptPrincipal{s.creator});
   r.append("new_per_day", CandidTypeNat64{s.new_per_day});
+  r.append("sender", CandidTypeOptPrincipal{s.sender});
   return r;
 }
 

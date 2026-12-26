@@ -17,7 +17,8 @@ CREATE TABLE settings(
   expire INTEGER NOT NULL, -- seconds, as the others
   hold INTEGER NOT NULL, look_again INTEGER NOT NULL, keep INTEGER NOT NULL,
   creator TEXT NOT NULL, -- the canister that asks for new deployments, or ''
-  new_per_day INTEGER NOT NULL
+  new_per_day INTEGER NOT NULL,
+  sender TEXT NOT NULL -- the canister that every deployment sends through, or ''
 );
 CREATE TABLE approvers(
   settings INTEGER NOT NULL,

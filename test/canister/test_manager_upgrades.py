@@ -44,6 +44,7 @@ from .support import (
     ROOT,
     add_mailbox,
     deliver,
+    fake_principal,
     mail,
     number,
     text,
@@ -632,11 +633,19 @@ def test__real_mail_backends_keep_their_mail(
         return mail("mail_search", "alice", page, reader).count("uid = ")
 
     assert found("lapwing") == 1
+    own, sender = fake_principal(257), fake_principal(513)
+    support.call("admin_set_bridge", f'(principal "{own}")')
     build = (ROOT / "build/email-canister-test.wasm").read_bytes()
 
     # From the past release to this build, and from that to a later one
     first, second, third, other = (as_long(f"3.0.{n}") for n in range(1, 5))
-    for version, subject in ((first, "Second"), (second, "Third")):
+    for version, subject, bridge in (
+        (first, "Second", own),
+        (second, "Third", sender),
+    ):
+        # Without a sending canister in the settings, it keeps its own bridge
+        if bridge == sender:
+            group.change(sender=f'opt principal "{sender}"')
         new = as_version(build, version)
         group.approve(new, version)
         group.start(version, mails)
@@ -644,10 +653,12 @@ def test__real_mail_backends_keep_their_mail(
         assert sha(new) in group.runs(mails)
         assert f'version = "{version}"' in support.call("upgrade_health")
         assert "held_until_ns = null" in support.call("upgrade_health")
+        assert bridge in support.call("admin_settings")
         # Mail comes in again, next to the mail from before
         assert "Ok" in deliver(f"{subject} lapwing", f"<{subject}@sender.example>")
         wait_until_drained()
     assert found("lapwing") == 3
+    group.change(sender="null")
 
     # A release that says it is another one: back to the mail from before, and
     # the restored version goes on by itself
