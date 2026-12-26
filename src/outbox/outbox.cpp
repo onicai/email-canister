@@ -4,7 +4,6 @@
 #include <string>
 #include <vector>
 
-#include "allowlist.h"
 #include "api.h"
 #include "candid_decoder.h"
 #include "candid_type_graph.h"
