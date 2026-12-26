@@ -898,7 +898,7 @@ def test__mail_whose_time_ran_out_meanwhile_is_not_sent() -> None:
     wait_until(lambda: last_error(message) != "", "the answer to wait")
     calls = stats()["calls"]
     stub("stub_set_mode", '("sent")')
-    later(5 * RETRY_NS, 5 * RETRY_NS, 1)
+    later(5 * RETRY_NS, RETRY_NS, 1)  # the try is much too late by then
     wait_for(message, REJECTED)
     assert last_error(message) == "it had to wait too long: the domain is not ready"
     assert stats()["sends"] == 0 and stats()["calls"] == calls

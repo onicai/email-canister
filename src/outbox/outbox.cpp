@@ -151,10 +151,12 @@ IC_Async outbox_pump_async() {
   ic_api.from_wire();
 
   store::OutboxRequest request;
+  // The last try of mail that waits comes as its time ends. One that is much
+  // later, as after its mailbox was disabled, is not made any more.
   const store::Claim claim = store::outbox_claim(
       static_cast<int64_t>(IC_API::time()), static_cast<int64_t>(g_retry_ns),
       static_cast<int64_t>(g_abandon_ns),
-      static_cast<int64_t>(g_later_give_up_ns), request);
+      static_cast<int64_t>(g_later_give_up_ns + g_later_most_ns), request);
   if (claim != store::Claim::Claimed) {
     // Retried at once, a failure would repeat again and again. Deferring the
     // failed mailbox lets the others go first.
