@@ -275,7 +275,7 @@ OK = r"variant\s*\{\s*Ok"
 
 
 def fake_principal(n: int) -> str:
-    """A valid principal that no identity holds"""
+    """A valid principal that no identity holds; a canister's when n % 256 is 1"""
     raw = b"\x10" + n.to_bytes(8, "big") + b"\x01"
     textual = base64.b32encode(zlib.crc32(raw).to_bytes(4, "big") + raw).decode()
     textual = textual.lower().rstrip("=")

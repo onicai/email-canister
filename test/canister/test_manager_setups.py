@@ -34,7 +34,16 @@ from .manager_group import (
     passed,
     real,
 )
-from .support import ROOT, candid_blob, number, outer, records, text, wait_until
+from .support import (
+    ROOT,
+    candid_blob,
+    fake_principal,
+    number,
+    outer,
+    records,
+    text,
+    wait_until,
+)
 from .test_manager import deployment
 
 CODE = "a code of the first admin's link"
@@ -42,6 +51,7 @@ CLAIM = candid_blob(hashlib.sha256(CODE.encode()).digest())
 FIRST, SECOND, THIRD = as_long("3.1.1"), as_long("3.1.2"), as_long("3.1.5")
 URGENT = {True: as_long("3.1.4"), False: as_long("3.1.3")}
 NUMBERS = count(100)
+SENDER = fake_principal(257)
 
 
 def said(output: str) -> str:
@@ -82,7 +92,8 @@ def creator(group: Group) -> str:
     group.install(CREATOR, stub, mode="install")
     group.call(CREATOR, "stub_set_manager", f'(principal "{group.ids[MANAGER]}")')
     one = f'opt principal "{group.ids[CREATOR]}"'
-    group.change(creator=one, new_per_day="100 : nat64")
+    sender = f'opt principal "{SENDER}"'
+    group.change(creator=one, new_per_day="100 : nat64", sender=sender)
     group.approve(real("backend", FIRST), FIRST, real("webmail", FIRST))
     return CREATOR
 
@@ -161,6 +172,8 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
     # Whoever has the link becomes its admin, once
     assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
+    # It sends its mail through the canister that the settings name
+    assert SENDER in called(group, parts[0], "admin_settings")
     # It knows its other canisters, and so checks its own names
     names = called(group, parts[0], "admin_names_check")
     assert '"example.com"' in names and parts[2] in names
