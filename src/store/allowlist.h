@@ -77,6 +77,8 @@ std::string remove_member(const std::string &local,
                           const std::string &principal);
 // Every mailbox's members, by mailbox id, in the order they were added
 std::map<int64_t, std::vector<Member>> all_members();
+// How many different principals can open a mailbox. None when it cannot be read.
+std::optional<uint64_t> count_people();
 
 // A name or a header holds none of these
 bool has_control_character(const std::string &s);

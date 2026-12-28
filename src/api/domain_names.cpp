@@ -12,12 +12,17 @@
 
 #include "allowlist.h"
 #include "api.h"
+#include "candid_decoder.h"
+#include "candid_type_graph.h"
+#include "candid_value.h"
 #include "db.h"
 #include "dns.h"
 #include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
 #include "lines.h"
+#include "mail_store.h"
+#include "outbox_store.h"
 #include "owner.h"
 
 namespace {
@@ -59,6 +64,22 @@ struct Name {
   std::string problem;
 };
 
+// A DNS record that the bridge needs, or advises, on the mail domain
+struct SendingRecord {
+  std::string name, kind, value;
+  bool needed = false;
+  bool found = false;
+};
+// What the bridge says of the mail domain, when it is one that can say it
+struct Sending {
+  bool ready = false;
+  std::string state = k_unknown;
+  std::string problem;
+  std::vector<SendingRecord> records;
+};
+const size_t k_max_records = 20;
+const size_t k_max_value = 1000; // of a record, in bytes
+
 using Hosts = std::vector<std::string>; // as "<priority> <host>"
 
 // The priority is the domain's own choice: some providers fix it
@@ -76,7 +97,8 @@ struct Found {
   std::vector<Name> names;
   std::optional<std::vector<std::string>> mx_wanted; // none: no answer
   std::optional<std::vector<std::string>> mx_found;
-  std::string problem; // why the webmail's addresses are not known
+  std::string problem;            // why the webmail's addresses are not known
+  std::optional<Sending> sending; // none: the bridge does not say
   uint64_t checked_ns = 0;
 
   [[nodiscard]] bool mx_ready() const {
@@ -84,7 +106,7 @@ struct Found {
            same_hosts(*mx_wanted, *mx_found);
   }
   [[nodiscard]] bool ready() const {
-    return problem.empty() && mx_ready() &&
+    return problem.empty() && mx_ready() && (!sending || sending->ready) &&
            std::all_of(names.begin(), names.end(),
                        [](const Name &n) { return n.state == k_ready; });
   }
@@ -356,6 +378,66 @@ IC_Task<std::optional<std::vector<std::string>>> addresses() {
   co_return domains;
 }
 
+// The bridge's answer; none when it cannot be read
+std::optional<Sending> read_sending(const VecBytes &reply) {
+  const auto id = CandidTypeGraph::idl_hash;
+  const int text = CandidTypeGraph::prim(CandidKind::Text);
+  const int yes_no = CandidTypeGraph::prim(CandidKind::Bool);
+  CandidTypeGraph graph;
+  const int one = graph.record({{id("name"), text},
+                                {id("kind"), text},
+                                {id("value"), text},
+                                {id("needed"), yes_no},
+                                {id("found"), yes_no}});
+  const std::vector<int> args{graph.record({{id("ready"), yes_no},
+                                            {id("state"), text},
+                                            {id("problem"), text},
+                                            {id("records"), graph.vec(one)}})};
+  std::vector<CandidValue> values;
+  std::string error;
+  const std::vector<uint8_t> &bytes = reply.vec_uint8_t();
+  if (!CandidDecoder::decode(bytes.data(), bytes.size(), graph, args, values,
+                             error))
+    return std::nullopt;
+  const CandidValue &said = values[0];
+  Sending out;
+  out.ready = said.field(id("ready"))->b;
+  out.state = clip(said.field(id("state"))->text, k_max_text);
+  out.problem = clip(said.field(id("problem"))->text, k_max_text);
+  const CandidValue &records = *said.field(id("records"));
+  for (size_t i = 0; i < std::min(records.vec_size(), k_max_records); ++i) {
+    const CandidValue &r = records.at(i);
+    out.records.push_back({clip(r.field(id("name"))->text, k_max_text),
+                           clip(r.field(id("kind"))->text, k_max_text),
+                           clip(r.field(id("value"))->text, k_max_value),
+                           r.field(id("needed"))->b, r.field(id("found"))->b});
+  }
+  return out;
+}
+
+// Asks the bridge about the mail domain, which also tells it to look at the
+// domain's records. None without a bridge, and with one that has no such
+// method or does not exist: those need nothing here that anyone can name.
+IC_Task<std::optional<Sending>> ask_bridge(std::string domain) {
+  const std::string bridge = store::bridge();
+  if (bridge.empty()) co_return std::nullopt;
+  CandidTypeRecord in;
+  in.append("domain", CandidTypeText{domain});
+  IC_CallResult<IC_CallReply> reply =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{bridge}, "relayDomain")
+          .with_arg(in);
+  std::optional<Sending> said;
+  if (reply) said = read_sending(reply->bytes);
+  else if (never_ran(reply.error(), "relayDomain")) co_return std::nullopt;
+  if (said) co_return said;
+  // The records that it named before are still a help
+  Sending unknown = g_found.sending.value_or(Sending{});
+  unknown.ready = false;
+  unknown.state = k_unknown;
+  unknown.problem = "The canister that sends the mail did not answer.";
+  co_return unknown;
+}
+
 // One check of everything. Only one runs at a time, but for one that is void, as
 // the domain changed meanwhile.
 IC_Task<void> check() {
@@ -377,6 +459,7 @@ IC_Task<void> check() {
   }
   found.mx_found = co_await hosts_of(domain);
   found.mx_wanted = co_await gateway_hosts(found.mx_found);
+  if (dns::valid_name(domain)) found.sending = co_await ask_bridge(domain);
   found.checked_ns = IC_API::time();
   // Another began meanwhile, as this one took very long, or the domain changed
   if (mine != g_check) co_return;
@@ -435,6 +518,27 @@ CandidTypeRecord record() {
     return list ? CandidTypeOptOf(none, CandidTypeVecText{*list})
                 : CandidTypeOptOf(none);
   };
+  const auto sending_record = [](const SendingRecord &s) -> CandidType {
+    CandidTypeRecord r;
+    r.append("name", CandidTypeText{s.name});
+    r.append("kind", CandidTypeText{s.kind});
+    r.append("value", CandidTypeText{s.value});
+    r.append("needed", CandidTypeBool{s.needed});
+    r.append("found", CandidTypeBool{s.found});
+    return r;
+  };
+  const auto sending = [&](const Sending &s) -> CandidType {
+    std::vector<CandidType> records;
+    for (const SendingRecord &one : s.records)
+      records.push_back(sending_record(one));
+    CandidTypeRecord r;
+    r.append("ready", CandidTypeBool{s.ready});
+    r.append("state", CandidTypeText{s.state});
+    r.append("problem", CandidTypeText{s.problem});
+    r.append("records",
+             CandidTypeVecOf(sending_record(SendingRecord{}), records));
+    return r;
+  };
   std::vector<CandidType> all;
   for (const Name &n : g_found.names)
     all.push_back(value(n));
@@ -448,6 +552,10 @@ CandidTypeRecord record() {
   r.append("ready", CandidTypeBool{g_found.ready()});
   r.append("problem", CandidTypeText{g_found.problem});
   r.append("checked_ns", CandidTypeOptNat64{checked});
+  r.append("sending",
+           g_found.sending
+               ? CandidTypeOptOf(sending(Sending{}), sending(*g_found.sending))
+               : CandidTypeOptOf(sending(Sending{})));
   return r;
 }
 

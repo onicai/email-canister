@@ -495,7 +495,7 @@ export function AdminPanel({
 
       {settings && (
         <DomainNames
-          key={settings.domain}
+          key={`${settings.domain} ${settings.bridge.join()}`}
           backend={backend}
           domain={settings.domain}
         />

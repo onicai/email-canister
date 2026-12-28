@@ -116,7 +116,12 @@ uint64_t upgrade(IC_API &ic_api) {
   in.append("hold_seconds", CandidTypeNat64{&hold_seconds});
   common.append_to(in);
   ic_api.from_wire(in);
+  const std::string before = store::bridge();
   common.keep();
+  // Another bridge may need records of its own: names::start goes on from here
+  if (store::bridge() != before && !db::setting("webmail").empty() &&
+      !db::set_setting("names_since_ns", std::to_string(IC_API::time())))
+    IC_API::trap("could not store the settings");
   return hold_seconds;
 }
 

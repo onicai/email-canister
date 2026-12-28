@@ -1,4 +1,4 @@
-// Sends queued mail through the Caffeine bridge, one attempt per message.
+// Sends queued mail through the bridge, one attempt per message.
 
 #pragma once
 
@@ -18,6 +18,7 @@ void crash_at(const char *point);
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
 void set_timing(uint64_t retry_ns, uint64_t deadline_ns, uint64_t abandon_ns);
+void set_later(uint64_t first_ns, uint64_t most_ns, uint64_t give_up_ns);
 void set_crash_point(const std::string &point);
 #endif
 

@@ -1,6 +1,7 @@
 // The deployment's own names, and whether the internet knows them: the mail
 // domain, whose website tells the mail gateway where the mail goes, the
-// webmail's addresses, and the MX records. Asks the IC's custom-domain
+// webmail's addresses, the MX records, and those that the bridge needs to send
+// the domain's mail, when it is one that says so. Asks the IC's custom-domain
 // service, registers a name there once its DNS records are right, and shows
 // the admins what is still missing.
 //
@@ -20,7 +21,7 @@ void start(const std::string &self);
 
 // From now on they run by themselves: often at first, then rarer, until every
 // name works, for four weeks at most. When the one-time link is used, and when
-// the mail domain changes.
+// the mail domain or the bridge changes.
 void begin();
 
 } // namespace names

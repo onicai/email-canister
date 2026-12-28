@@ -63,6 +63,15 @@ void require_valid(const store::NewOutbox &m) {
   }
 }
 
+CandidType failure_value(const store::OutboxFailure &f) {
+  CandidTypeRecord r;
+  r.append("address", CandidTypeText{f.address});
+  r.append("kind", CandidTypeText{f.kind});
+  r.append("reason", CandidTypeText{f.reason});
+  r.append("at_ns", nat64(f.at_ns));
+  return r;
+}
+
 // `retention` is the mailbox's windows, or nullopt when they cannot be read:
 // then no message says when it expires
 CandidType summary_value(const store::OutboxSummary &s,
@@ -85,6 +94,11 @@ CandidType summary_value(const store::OutboxSummary &s,
            opt_time(retention ? store::sent_expires_ns(*retention, s)
                               : std::nullopt));
   r.append("kept", CandidTypeBool{s.kept});
+  r.append("retry_ns", opt_time(s.retry_ns));
+  std::vector<CandidType> failures;
+  for (const store::OutboxFailure &f : s.failures)
+    failures.push_back(failure_value(f));
+  r.append("failures", CandidTypeVecOf(failure_value({}), failures));
   return r;
 }
 

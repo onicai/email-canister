@@ -339,6 +339,22 @@ CREATE TABLE guest_answers(
     R"sql(
 ALTER TABLE guest_answers ADD COLUMN sequence INTEGER NOT NULL DEFAULT 0; -- of the event the answer is to
 )sql",
+    // Version 12: the bridge an attempt went to, which is asked for its
+    // outcome also after the deployment was given another one; since when a
+    // bridge has answered that the message must wait; and the addresses a
+    // sent message did not reach, as the bridge reported them.
+    R"sql(
+ALTER TABLE outbox ADD COLUMN bridge TEXT NOT NULL DEFAULT ''; -- empty while no bridge can have sent this attempt, and in an attempt from before
+ALTER TABLE outbox ADD COLUMN later_ns INTEGER NOT NULL DEFAULT 0; -- the first time this attempt was told to wait
+CREATE TABLE outbox_failures(
+  outbox_id INTEGER NOT NULL,
+  address TEXT NOT NULL, -- as the message has it
+  kind TEXT NOT NULL, -- bounced or complained
+  reason TEXT NOT NULL,
+  at_ns INTEGER NOT NULL,
+  PRIMARY KEY(outbox_id, address, kind)
+) WITHOUT ROWID;
+)sql",
 };
 
 // The changes to control.db after version 1: step i takes it from version

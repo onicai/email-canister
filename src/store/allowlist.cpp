@@ -190,6 +190,15 @@ std::string remove_member(const std::string &local,
   return "";
 }
 
+std::optional<uint64_t> count_people() {
+  db::Stmt select(db::control(),
+                  "SELECT count(DISTINCT m.principal) FROM members m "
+                  "JOIN mailboxes b ON b.id = m.mailbox_id "
+                  "WHERE b.vacant = 0 AND b.disabled = 0");
+  if (!select || !select.row()) return std::nullopt;
+  return static_cast<uint64_t>(select.column_integer(0));
+}
+
 std::map<int64_t, std::vector<Member>> all_members() {
   std::map<int64_t, std::vector<Member>> found;
   db::Stmt select(db::control(),

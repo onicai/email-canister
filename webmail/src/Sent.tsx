@@ -22,7 +22,7 @@ import {
   useTicks,
   type BulkAction,
 } from './Bulk'
-import { memberName, messages, noteOf, shown, was } from './format'
+import { formatNs, memberName, messages, noteOf, shown, was } from './format'
 import { Icon } from './Icon'
 import { useInstant, useListRefusal, useRefusal } from './Instant'
 import { MessageBody } from './MessageBody'
@@ -102,6 +102,26 @@ function stateLabel(state: bigint): string {
   }
 }
 
+const failuresOf = (m: OutboxSummary) => m.failures[0] ?? []
+
+// As the mail server compares addresses: only the case of A to Z is ignored
+const folded = (address: string) =>
+  address.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+
+// The state, and that a message accepted for delivery did not reach everyone
+function statusOf(m: OutboxSummary): string {
+  const bounced = new Set(
+    failuresOf(m)
+      .filter((f) => f.kind === 'bounced')
+      .map((f) => folded(f.address))
+  )
+  if (m.state !== OUTBOX_ACCEPTED || bounced.size === 0)
+    return stateLabel(m.state)
+  return [...m.to, ...m.cc, ...m.bcc].every((a) => bounced.has(folded(a)))
+    ? 'Not delivered'
+    : 'Not delivered to everyone'
+}
+
 function Details({
   backend,
   summary,
@@ -173,6 +193,8 @@ function Details({
 
   const canResend =
     summary.state === OUTBOX_REJECTED || summary.state === OUTBOX_UNKNOWN
+  const [retry] = summary.retry_ns
+  const failures = failuresOf(summary)
   const subject = shown(summary.subject) || '(no subject)'
   const phone = usePhone()
 
@@ -206,13 +228,34 @@ function Details({
       )}
       <h2>{subject}</h2>
       <p className="status" data-testid="outbox-state">
-        {stateLabel(summary.state)}
+        {statusOf(summary)}
       </p>
-      {summary.state === OUTBOX_ACCEPTED && (
+      {retry !== undefined && (
+        <>
+          <p className="hint">{shown(summary.last_error)}</p>
+          <p className="hint">
+            This message is tried again by itself, next at {formatNs(retry)}. If
+            it still cannot be sent after three days, it is shown as not sent.
+          </p>
+        </>
+      )}
+      {summary.state === OUTBOX_ACCEPTED && failures.length === 0 && (
         <p className="hint">
           The mail service accepted this message. Delivery itself is not
           reported.
         </p>
+      )}
+      {failures.length > 0 && (
+        <ul className="warning" aria-label="Delivery problems">
+          {failures.map((f) => (
+            <li key={`${f.address} ${f.kind}`}>
+              {f.kind === 'bounced'
+                ? `Could not be delivered to ${shown(f.address)}`
+                : `${shown(f.address)} marked it as spam`}
+              {f.reason && `: ${shown(f.reason)}`}
+            </li>
+          ))}
+        </ul>
       )}
       {summary.state === OUTBOX_UNKNOWN && (
         <p className="warning" role="status">
@@ -584,7 +627,7 @@ export function Sent({
                       expires={m.expires_ns}
                       box="sent"
                     />
-                    {stateLabel(m.state)}
+                    {statusOf(m)}
                   </span>
                 </button>
                 {/* On hover, for a pointer, as in the Inbox */}
