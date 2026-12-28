@@ -97,6 +97,10 @@ MAILBOX_CALLS = {
     "mail_unblock": '("x@example.com")',
     "mail_blocked": "()",
     "mail_retention": "()",
+    "mail_retention_preview": (
+        "(record { inbox_days = 1 : nat64; sent_days = 1 : nat64; "
+        "spam_days = 1 : nat64; trash_days = 1 : nat64 })"
+    ),
     "mail_meeting_rooms": "()",
     "mail_meeting_room_put": '(record { id = 0 : nat64; name = "x"; link = "x" })',
     "mail_meeting_room_delete": "(1 : nat64)",

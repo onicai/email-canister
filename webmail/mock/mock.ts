@@ -448,6 +448,13 @@ const answers: Partial<Backend> = {
     spam_days: 30n,
     trash_days: 30n,
   }),
+  // Every time below the present one takes some mail
+  mail_retention_preview: async (_local, asked) => ({
+    inbox: asked.inbox_days > 0n ? 1240n : 0n,
+    sent: asked.sent_days > 0n ? 1n : 0n,
+    spam: asked.spam_days > 0n && asked.spam_days < 30n ? 12n : 0n,
+    trash: asked.trash_days > 0n && asked.trash_days < 30n ? 3n : 0n,
+  }),
   mail_blocked: async () => [],
   // As the canister: mail kept for ever is kept no more once it leaves the
   // Inbox

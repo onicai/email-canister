@@ -179,6 +179,17 @@ std::optional<Retention> retention(int64_t mailbox);
 // checked, and marks the mailbox for a cleanup so that a shorter one applies
 // soon. Keeps since_ns. False on failure.
 bool set_retention(int64_t mailbox, const Retention &r);
+// How many messages of each box the windows `asked` would move or delete now,
+// beyond those past the mailbox's present windows, which go in any case.
+// nullopt on failure.
+struct Leaving {
+  int64_t inbox{0};
+  int64_t sent{0};
+  int64_t spam{0};
+  int64_t trash{0};
+};
+std::optional<Leaving> leaving(const Mailbox &box, const Retention &asked,
+                               int64_t now_ns);
 // When the message moves to Trash or is deleted, or nullopt when its box keeps
 // it for ever or a member keeps it. The daily sweep may take up to a day
 // longer.

@@ -2041,6 +2041,46 @@ test('a new mailbox keeps Inbox and Sent mail for ever, and Spam takes old mail 
   await context.close()
 })
 
+test('Retention asks before a shorter time moves mail there is now, and Cancel changes nothing', async ({
+  browser,
+}) => {
+  deliver({ subject: 'Bygone bittern', body: '<p>A bittern.</p>' })
+  await waitDrained()
+  const alice = await asAlice()
+  const uid = await uidOf(alice, 'alice', 'Bygone bittern')
+  backdate('alice', uid, 'received_ns', 20)
+  const { context, page } = await signedIn(browser, USER_A)
+  const asked = answer(page, false, true)
+  await folder(page, 'Retention')
+  const settings = page.getByRole('region', { name: 'Retention' })
+  const save = settings.getByRole('button', { name: 'Save' })
+  await settings.getByLabel('Inbox').selectOption('14')
+  await save.click()
+  await expect
+    .poll(() => asked)
+    .toEqual([
+      'Save these times? This starts at once:\nInbox: 1 message older than 14 days moves to Trash.',
+    ])
+  // Cancelled: the choice is still there to change, and nothing is saved
+  await expect(save).toBeEnabled()
+  await expect(settings.getByLabel('Inbox')).toHaveValue('14')
+  await expect(settings.getByRole('status')).toHaveCount(0)
+  expect((await alice.mail_retention('alice')).inbox_days).toBe(30n)
+
+  await save.click()
+  await expect(settings.getByRole('status')).toHaveText('Saved.')
+  expect(asked).toHaveLength(2)
+  expect((await alice.mail_retention('alice')).inbox_days).toBe(14n)
+  // No question where the mail there is now stays
+  await settings.getByLabel('Inbox').selectOption('30')
+  await save.click()
+  await expect
+    .poll(async () => (await alice.mail_retention('alice')).inbox_days)
+    .toBe(30n)
+  expect(asked).toHaveLength(2)
+  await context.close()
+})
+
 test('Retention sets how long each box keeps mail, and mail about to go shows a clock', async ({
   browser,
 }) => {

@@ -841,6 +841,18 @@ int64_t outbox_expire(const Mailbox &box, int64_t before_ns, int64_t limit,
   return release_quota(box.id, bytes) ? found : -1;
 }
 
+int64_t outbox_count_expiring(const Mailbox &box, int64_t from_ns,
+                              int64_t before_ns) {
+  // On outbox_age, as outbox_expire
+  db::Stmt count(box.file, "SELECT count(*) FROM outbox WHERE state NOT "
+                           "IN (0, 1) AND kept = 0 AND "
+                           "max(created_ns, done_ns) >= ? AND "
+                           "max(created_ns, done_ns) < ?");
+  if (!count || !count.integer(1, from_ns).integer(2, before_ns).row())
+    return -1;
+  return count.column_integer(0);
+}
+
 bool outbox_delete_many(const Mailbox &box, const std::vector<uint64_t> &ids,
                         std::vector<uint64_t> &deleted) {
   MailboxWrite write(box);

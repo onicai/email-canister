@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { errorText, type Mailbox, type Retention } from './api'
+import { errorText, type Leaving, type Mailbox, type Retention } from './api'
 import { ChangeForm } from './Busy'
 import { IconButton } from './Buttons'
 import { messages } from './format'
@@ -149,6 +149,29 @@ export function RetentionLine({
   )
 }
 
+// Asks before a save that moves or deletes mail there is now: how much of
+// each box, how old and where it goes. Asks nothing when all of it stays.
+function saveAsked(draft: Retention, leaving: Leaving): boolean {
+  const going = BOXES.filter(({ box }) => leaving[box] > 0n)
+  if (going.length === 0) return true
+  const lines = going.map(({ box, name, field }) => {
+    const count = Number(leaving[box])
+    const one = count === 1
+    const goes =
+      box === 'inbox'
+        ? one
+          ? 'moves to Trash'
+          : 'move to Trash'
+        : one
+          ? 'is deleted for good'
+          : 'are deleted for good'
+    return `${name}: ${messages(count, '1 message')} older than ${daysText(draft[field])} ${goes}.`
+  })
+  return window.confirm(
+    ['Save these times? This starts at once:', ...lines].join('\n')
+  )
+}
+
 // How long each box keeps mail, for every member of the mailbox
 export function RetentionSettings({
   backend,
@@ -185,6 +208,8 @@ export function RetentionSettings({
     if (!draft) return
     setBusy(true)
     try {
+      const leaving = await backend.mail_retention_preview(draft)
+      if (!saveAsked(draft, leaving)) return
       await backend.mail_retention_set(draft)
       setSaved(draft)
       onSaved(draft)

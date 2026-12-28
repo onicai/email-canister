@@ -40,6 +40,15 @@ int64_t window(uint64_t days) {
   return static_cast<int64_t>(days);
 }
 
+store::Retention windows(const Days &d) {
+  store::Retention r;
+  r.inbox_days = window(d.inbox);
+  r.sent_days = window(d.sent);
+  r.spam_days = window(d.spam);
+  r.trash_days = window(d.trash);
+  return r;
+}
+
 } // namespace
 
 void mail_retention() {
@@ -55,6 +64,23 @@ void mail_retention() {
   ic_api.to_wire(out);
 }
 
+// What mail_retention_set would move or delete now, for the webmail to ask
+// first
+void mail_retention_preview() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  Days d;
+  const store::Entry entry = read_mailbox(ic_api, {days_record(d)});
+  const std::optional<store::Leaving> l = store::leaving(
+      require_file(entry), windows(d), static_cast<int64_t>(IC_API::time()));
+  if (!l) IC_API::trap("the mail past the windows cannot be counted");
+  CandidTypeRecord out;
+  out.append("inbox", nat64(l->inbox));
+  out.append("sent", nat64(l->sent));
+  out.append("spam", nat64(l->spam));
+  out.append("trash", nat64(l->trash));
+  ic_api.to_wire(out);
+}
+
 // A shorter window applies at the next turn of the pump: the mail past it
 // moves to Trash or is deleted then
 void mail_retention_set() {
@@ -62,12 +88,7 @@ void mail_retention_set() {
   Days d;
   const store::Entry entry = read_mailbox(ic_api, {days_record(d)});
   require_writable_file(entry); // as every member's change is
-  store::Retention r;
-  r.inbox_days = window(d.inbox);
-  r.sent_days = window(d.sent);
-  r.spam_days = window(d.spam);
-  r.trash_days = window(d.trash);
-  if (!store::set_retention(entry.id, r))
+  if (!store::set_retention(entry.id, windows(d)))
     IC_API::trap("the windows could not be stored");
   ingest::arm();
   ic_api.to_wire();
