@@ -159,14 +159,16 @@ def check_admins(given: bool = False) -> None:
     assert "admins only" in call("admin_people", "()", USER_A)
 
 
-def download(folder: Path, release: Tuple[str, str]) -> Path:
+def download(
+    folder: Path, release: Tuple[str, str], name: str = "email-canister.wasm"
+) -> Path:
     tag, sha256 = release
     subprocess.run(
         ["gh", "release", "download", tag, "--repo", REPO]
-        + ["--pattern", "email-canister.wasm", "--dir", str(folder)],
+        + ["--pattern", name, "--dir", str(folder)],
         check=True,
     )
-    wasm = folder / "email-canister.wasm"
+    wasm = folder / name
     assert hashlib.sha256(wasm.read_bytes()).hexdigest() == sha256
     return wasm
 

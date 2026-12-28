@@ -23,8 +23,6 @@ CREATE TRIGGER events_unchanged BEFORE UPDATE ON events
 CREATE TRIGGER events_kept BEFORE DELETE ON events
   BEGIN SELECT RAISE(ABORT, 'an event is kept'); END;
 )sql";
-const int64_t k_schema_version = 1;
-
 } // namespace
 
 namespace database {
@@ -33,18 +31,23 @@ void require(bool ok, const std::string &refused) {
   if (!ok) IC_API::trap(refused);
 }
 
-void open(const std::string &file, const char *schema) {
+void open(const std::string &file, const char *schema,
+          const std::vector<const char *> &steps) {
   g_file = file;
   std::string error;
   g_db = db::open_file(file, k_cache_kib, true, error);
   if (g_db == nullptr) IC_API::trap(error);
-  const std::string whole =
-      std::string("BEGIN;") + schema + k_events +
-      "PRAGMA user_version = " + std::to_string(k_schema_version) + "; COMMIT;";
-  if (db::file_version(g_db) == 0 && !db::exec(g_db, whole.c_str()))
-    IC_API::trap(std::string("cannot create the database: ") +
-                 sqlite3_errmsg(g_db));
-  if (db::file_version(g_db) != k_schema_version)
+  const auto newest = static_cast<int64_t>(steps.size()) + 1;
+  for (int64_t version = db::file_version(g_db); version < newest; ++version) {
+    const std::string change =
+        version == 0 ? std::string(schema) + k_events : steps.at(version - 1);
+    const std::string whole = "BEGIN;" + change + "PRAGMA user_version = " +
+                              std::to_string(version + 1) + "; COMMIT;";
+    if (!db::exec(g_db, whole.c_str()))
+      IC_API::trap(std::string("cannot create or upgrade the database: ") +
+                   sqlite3_errmsg(g_db));
+  }
+  if (db::file_version(g_db) != newest)
     IC_API::trap("the database is another release's");
   g_opened_ns = now();
 }

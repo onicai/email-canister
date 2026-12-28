@@ -6,7 +6,7 @@ Whoever runs several deployments can put one canister in charge of them: the man
 
 ## What it can do
 
-A canister that upgrades a deployment has to be one of its controllers, and a controller could also read, erase or replace it. The manager's limit is its code: it has no method that reads mail, downloads a deployment's snapshot, reinstalls, uninstalls or deletes a canister, or installs a wasm that was not approved. The first installation of a [new deployment](#a-new-deployment) is the one that is no upgrade, and the IC refuses that for a canister with a program. `test/test_build_config.py` holds the list of the calls it makes, and fails when the code makes another one.
+A canister that upgrades a deployment has to be one of its controllers, and a controller could also read, erase or replace it. The manager's limit is its code: it has no method that reads mail, downloads a deployment's snapshot, reinstalls, uninstalls or deletes a canister, or installs a wasm that was not approved. Its settings can name [a canister that sends the deployments' mail](#the-sending-canister), which sees all outgoing mail of each deployment that uses it. The first installation of a [new deployment](#a-new-deployment) is the one that is no upgrade, and the IC refuses that for a canister with a program. `test/test_build_config.py` holds the list of the calls it makes, and fails when the code makes another one.
 
 Whoever controls the manager can replace that code, and so controls every deployment under it. Choose its controllers as carefully as those of a deployment.
 
@@ -106,9 +106,23 @@ The settings can name a **creator**: a canister that makes empty canisters, for 
 - The new backend is told the ids of its webmail and of the canister on its mail domain, as every upgrade tells it. From them it checks its own names, registers them, and shows its admin which DNS records are missing. The manager has no part in that.
 - An approver can still add a deployment that the creator did not make, with `add_deployment`.
 
+## The sending canister
+
+The settings can name a **sending canister** (`sender`): one canister through which every deployment sends its mail. It speaks the bridge's interface ([design.md](design.md)). A new deployment gets it as its bridge at its installation, and every other one with its next upgrade. Without one, a new deployment cannot send, and an upgrade leaves the bridge as it is.
+
+- It sees all outgoing mail of the deployments that use it, so it takes the approvals and the wait of `settings`, as every change of the settings does.
+- It is for all deployments or none. Each upgrade puts it in place of a bridge that a controller set with `admin_set_bridge`, so name none while one of your deployments has to keep its own.
+- New settings reach a deployment with its next upgrade only, and one that runs the newest release already waits for the release after it. To move one at once, a controller of it calls `admin_set_bridge`. The manager never does. Where it is the only controller, take the deployment out for a moment, with steps 1 and 3 of [Another web address for a deployment](#another-web-address-for-a-deployment).
+- Change it only while no release is on its way, also at the moment the wait of the proposal ends: that is when it takes effect. The next installation reads the settings of that moment, so a mistake would reach the groups that are left without a check of the first ones. After an upgrade that brings another sending canister, send a mail from a deployment of the group before you confirm it: the manager's own checks do not send one. Have a deployment in group 1 for that, and one that did not run the release before, as the manager then only checks it and leaves its bridge as it is. `admin_settings` shows an admin which `bridge` a deployment has.
+- An upgrade has to stop the backend, which cannot stop while the sending canister leaves a call of it without an answer. Such an upgrade fails, and pauses the queue. As all deployments share the sending canister, its controller then has to end those calls first. Repair it if that is possible. To uninstall its code ends the calls too, but it then forgets which mail it sent, and mail that a deployment tries again could go out twice.
+- Another sending canister does not cut off the one before. That one still gets the mail whose outcome is open, and can report on what it sent. When it cannot be trusted any more, its controller also has to stop it.
+- A deployment that is handed back goes on sending through it. Its new controllers set a bridge of their own with `admin_set_bridge`.
+- Taking it out of the settings changes no bridge: the deployments keep sending through it until a controller sets another one.
+- Going back to a snapshot brings back the bridge of that time.
+
 ## What others can read
 
-Approvers and operators read everything. For everyone else, `deployments` is refused, `status` leaves out the deployments of groups 1 and 2, `upgrades` leaves out the canisters and their snapshots, and every text has `(hidden)` in place of an id, a domain or a mail address. The hash of a proposal with such a text is left out too. `deployment` still replies to whoever names one of its canisters. The approvers, the operators and the creator are public, and so is what they decided.
+Approvers and operators read everything. For everyone else, `deployments` is refused, `status` leaves out the deployments of groups 1 and 2, `upgrades` leaves out the canisters and their snapshots, and every text has `(hidden)` in place of an id, a domain or a mail address. The hash of a proposal with such a text is left out too. `deployment` still replies to whoever names one of its canisters. The approvers, the operators, the creator and the sending canister are public, and so is what they decided.
 
 This keeps the list off the manager's own pages. It is no secrecy: the canisters that a manager controls can be found on the IC in other ways, as public dashboards do.
 
@@ -119,8 +133,8 @@ A new deployment gets one address for its webmail, and the manager has no method
 1. Approve a `hand_back` to a controller of your own, and wait until its job is done.
 2. As that controller, change what has to change. Everyone keeps their identity and their mailbox, as these come from the webmail's own id.
    - **The mail domain stays**: give the webmail its new address with `set_domains` ([webmail-canister.md](webmail-canister.md)). Leave the backend and the domain canister as they are.
-   - **A new mail domain**: do the same, give the backend a bridge on that domain with `admin_set_bridge`, if it sends mail, and then the domain with `admin_set_domain`. Reinstall the domain canister with the `webmail.wasm` of the release it runs, and the new domain and website. It holds no mail, and nothing else changes its website.
-   - **The domain is given up, and no new one follows**: empty the webmail's list with `set_domains '(vec {})'`, stop the domain canister, and leave it out in step 3. Clear the backend's domain with `admin_set_domain '("")'`, point its bridge, if it has one, at nothing with `admin_set_bridge '(principal "aaaaa-aa")'`, as it goes on sending through the old one, and remove the domain's MX records.
+   - **A new mail domain**: do the same, give the backend a bridge on that domain with `admin_set_bridge`, if it sends mail through one of its own, and then the domain with `admin_set_domain`. Reinstall the domain canister with the `webmail.wasm` of the release it runs, and the new domain and website. It holds no mail, and nothing else changes its website.
+   - **The domain is given up, and no new one follows**: empty the webmail's list with `set_domains '(vec {})'`, stop the domain canister, and leave it out in step 3. Clear the backend's domain with `admin_set_domain '("")'`, point its bridge, if it has one, at nothing with `admin_set_bridge '(principal "aaaaa-aa")'`, as it goes on sending through the old one, and remove the domain's MX records. Where the settings name a sending canister, the next upgrade makes that the bridge again.
 3. Make the manager a controller again of all parts that stay, approve `add_deployment` with those, and then remove your own controller.
 4. Do not `restore` an upgrade from before: that brings the old address back.
 
