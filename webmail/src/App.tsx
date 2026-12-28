@@ -37,7 +37,7 @@ import {
 import { CopyButton, IconButton } from './Buttons'
 import { claimLink, linkWaits, type LinkResult } from './claim'
 import { formatBytes } from './format'
-import { FullNotice } from './Full'
+import { FullNotice, warnAgain } from './Full'
 import { Icon, type IconName } from './Icon'
 import { Compose, type Draft } from './Compose'
 import { ExportDialog, useDownload } from './Download'
@@ -557,6 +557,9 @@ export function App() {
     if (!me) return
     if (me.is_admin && me.mailboxes.length === 0) setView('admin')
     if (!me.is_admin) setView((v) => (v === 'admin' ? 'inbox' : v))
+  }, [me])
+  useEffect(() => {
+    if (me) warnAgain(me.principal.toText(), me.mailboxes)
   }, [me])
   const [retention, setRetention] = useRetention(box ?? undefined)
   const download = useDownload(box, shown?.address ?? '', backend)

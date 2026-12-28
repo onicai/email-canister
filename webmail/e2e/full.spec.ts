@@ -9,7 +9,9 @@ import {
   answer,
   asAlice,
   backend,
+  chooseMailbox,
   deliver,
+  DOMAIN,
   drawerItem,
   FLAG_SEEN,
   folder,
@@ -116,6 +118,34 @@ test('a member who is no admin is warned at 80%, can close that, and is warned a
   await expect(notice(page)).toBeEmpty()
   await fill(85n)
   await refreshList(page)
+  await expect(notice(page)).toContainText('85% full')
+  await context.close()
+})
+
+test('a mailbox that had room again while another one was shown warns again', async ({
+  browser,
+}) => {
+  joinMailbox('team', USER_A)
+  await fill(85n)
+  const { context, page } = await signedIn(browser, USER_A)
+  await closeButton(page).click()
+  await expect(notice(page)).toBeEmpty()
+  await chooseMailbox(page, 'team')
+  await expect(page.getByTestId('address')).toHaveText(`team@${DOMAIN}`)
+  await fill(50n)
+  await refreshList(page)
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((key) => key.startsWith('full:'))
+          .map((key) => localStorage.getItem(key))
+      )
+    )
+    .toEqual([''])
+  await fill(85n)
+  await refreshList(page)
+  await chooseMailbox(page, 'alice')
   await expect(notice(page)).toContainText('85% full')
   await context.close()
 })

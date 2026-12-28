@@ -395,6 +395,26 @@ void test_folders(MockIC &mock_ic) {
     expect(test, fox(test), "message_count = 3 : ");
   }
   {
+    // 0 is for ever: no Inbox keeps mail longer
+    const std::string test = "where Spam keeps mail for ever, its time stays "
+                             "the mail's arrival";
+    CALL(test, mail_retention_set,
+         "(\"fox\", record { inbox_days = 90; sent_days = 0; spam_days = 0; "
+         "trash_days = 30 })",
+         USER_A);
+    arrived(test, "2", 60);
+    expect_equal(test, move(test, "vec { 2 }", 2),
+                 "(1 : nat64, vec { 2 : nat64 }, vec {}, vec {})");
+    check(test,
+          fox_integer("SELECT folder_ns = received_ns FROM messages WHERE "
+                      "uid = 2") == 1,
+          "Spam's window started at the move");
+    expect_equal(test, move(test, "vec { 2 }", 0),
+                 "(1 : nat64, vec { 2 : nat64 }, vec {}, vec {})");
+    arrived(test, "2", 0);
+    inbox_days(test, 0);
+  }
+  {
     const std::string test = "mail from a blocked envelope sender keeps its "
                              "arrival as Spam's time";
     CALL(test, mail_block, "(\"fox\", \"late@sender.example\")", USER_A);

@@ -13,6 +13,18 @@ import { store, stored } from './storage'
 
 const WARN_PERCENT = 80n
 const LAST_PERCENT = 95n
+const closedKey = (principal: string, local: string) =>
+  `full:${principal}:${local}`
+
+// Below 80% again, a mailbox warns again the next time it fills up, also one
+// that is not shown meanwhile
+export function warnAgain(principal: string, mailboxes: MailboxInfo[]) {
+  for (const mailbox of mailboxes) {
+    const key = closedKey(principal, mailbox.local)
+    if (percentFull(mailbox) < WARN_PERCENT && stored(key)) store(key, '')
+  }
+}
+
 // Give it the mailbox and the member as its key: it reads once whether they
 // closed it
 export function FullNotice({
@@ -24,20 +36,20 @@ export function FullNotice({
   principal: string
   admin: boolean
 }) {
-  const key = `full:${principal}:${mailbox.local}`
+  const key = closedKey(principal, mailbox.local)
   const [closed, setClosed] = useState(() => stored(key) === 'closed')
   const percent = percentFull(mailbox)
   const room = percent < WARN_PERCENT
   const last = percent >= LAST_PERCENT
 
-  const close = (value: boolean) => {
-    store(key, value ? 'closed' : '')
-    setClosed(value)
+  const close = () => {
+    store(key, 'closed')
+    setClosed(true)
   }
-  // Below 80% again, the next time it fills up warns again
+  // As warnAgain, for the mailbox shown
   useEffect(() => {
-    if (room && closed) close(false)
-  })
+    if (room) setClosed(false)
+  }, [room])
 
   // The live region stays on the page, so that its text is announced
   return (
@@ -66,7 +78,7 @@ export function FullNotice({
               variant="bare"
               label="Close"
               icon="close"
-              onClick={() => close(true)}
+              onClick={close}
             />
           )}
         </div>
