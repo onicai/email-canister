@@ -197,6 +197,23 @@ void test_retention(MockIC &) {
     clean(test);
   }
   {
+    const std::string test = "old mail marked as Spam while the windows cannot "
+                             "be read is not deleted by the next cleanup";
+    set_windows(test, 0, 0, 30, 30);
+    arrived(test, 2, 40);
+    CALL(test, dev_fail_statements, "(\"retention_since_ns\")", CONTROLLER);
+    expect(test, move(test, 2, 2), "(1 : nat64");
+    const std::string failed =
+        CALL(test, dev_fail_statements, "(\"\")", CONTROLLER);
+    expect_not(test, failed, "(0 : nat64)");
+    clean(test);
+    check(test, folder_of(2) == 2, "the cleanup deleted it");
+    expect(test, move(test, 2, 0), "(1 : nat64");
+    arrived(test, 2, 6);
+    set_windows(test, 7, 0, 30, 30);
+    clean(test);
+  }
+  {
     const std::string test = "the list says when each message goes";
     const std::string inbox =
         CALL(test, mail_list, in("owl", list_args("10")), USER_A);

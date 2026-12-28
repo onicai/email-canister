@@ -1240,9 +1240,11 @@ bool move_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
   // finds out what expired
   const std::optional<Retention> r = retention(box.id);
   // Where the Inbox keeps mail longer than Spam, mail past Spam's window is
-  // ordinary Inbox mail: a click on Spam must not delete it for good
-  const bool afresh = r && r->spam_days > 0 &&
-                      (r->inbox_days == 0 || r->inbox_days > r->spam_days);
+  // ordinary Inbox mail: a click on Spam must not delete it for good, nor may
+  // the cleanup after a move for which the windows could not be read
+  const bool afresh =
+      !r || (r->spam_days > 0 &&
+             (r->inbox_days == 0 || r->inbox_days > r->spam_days));
   MailboxWrite write(box);
   // Expired mail the cleanup has not reached is still listed, and moves like
   // any other: the pump deletes the rest in a write of its own
