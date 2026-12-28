@@ -246,7 +246,9 @@ void test_retention(MockIC &) {
   }
   {
     const std::string test = "mail marked as Spam past Spam's window is "
-                             "deleted at once";
+                             "deleted at once, where the Inbox keeps it no "
+                             "longer";
+    set_windows(test, 7, 0, 7, 1);
     arrived(test, 5, 8);
     expect(test, move(test, 5, 2),
            "(0 : nat64, vec {}, vec { 5 : nat64 }, vec {})");

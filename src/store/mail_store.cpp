@@ -279,7 +279,8 @@ namespace store {
 
 static bool file_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
                           int64_t folder, int64_t now_ns,
-                          std::optional<int64_t> spam_before, Moved &done);
+                          std::optional<int64_t> spam_before, bool spam_afresh,
+                          Moved &done);
 static std::optional<int64_t> cutoff(int64_t days, int64_t now_ns,
                                      int64_t since_ns = 0);
 
@@ -575,7 +576,8 @@ bool process(int64_t mailbox, int64_t id, const std::string &mail_domain) {
     const std::optional<Retention> r = retention(mailbox);
     Moved filed;
     ok = file_messages(box, {static_cast<uint64_t>(uid)}, Spam, now_ns,
-                       r ? cutoff(r->spam_days, now_ns) : std::nullopt, filed);
+                       r ? cutoff(r->spam_days, now_ns) : std::nullopt, false,
+                       filed);
   }
   // An invitation in the Inbox goes into the calendar. One that cannot is
   // mail like any other.
@@ -956,7 +958,7 @@ static int64_t expire(const Mailbox &box, const Retention &r, int64_t now_ns,
     if (!select_expired(box, k_expired_inbox, Inbox, *inbox, limit - found,
                         uids) ||
         (act && !uids.empty() &&
-         !file_messages(box, uids, Trash, now_ns, std::nullopt, moved)))
+         !file_messages(box, uids, Trash, now_ns, std::nullopt, false, moved)))
       return -1;
     found += static_cast<int64_t>(uids.size());
   }
@@ -1132,11 +1134,12 @@ bool clean_expired(int64_t mailbox, int64_t now_ns) {
 
 // Puts the messages in `folder`, in the caller's write. Mail moved into Spam
 // that arrived before `spam_before` is deleted instead, unless a member kept
-// it. A move to Trash or Spam ends the keeping. Adds the uids to `done`.
-// False on failure.
+// it or `spam_afresh`: Spam's window then starts at the move. A move to Trash
+// or Spam ends the keeping. Adds the uids to `done`. False on failure.
 static bool file_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
                           int64_t folder, int64_t now_ns,
-                          std::optional<int64_t> spam_before, Moved &done) {
+                          std::optional<int64_t> spam_before, bool spam_afresh,
+                          Moved &done) {
   db::Stmt find(box.file,
                 "SELECT folder, flags, received_ns, kept, invite FROM messages "
                 "WHERE uid = ?");
@@ -1144,10 +1147,10 @@ static bool file_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
   // left the Inbox, so a move from Spam to Trash keeps its time. In the Inbox
   // it marks mail a member put there, which the parse leaves there. Kept mail
   // starts Spam's window at the move, so that the move deletes none of it at
-  // once, and is kept no longer.
+  // once, and is kept no longer. So does all mail with `spam_afresh`.
   db::Stmt update(box.file, "UPDATE messages SET folder = ?1, folder_ns = CASE "
                             "WHEN ?1 = 0 THEN ?2 "
-                            "WHEN ?1 = 2 THEN iif(kept, ?2, received_ns) "
+                            "WHEN ?1 = 2 THEN iif(kept OR ?5, ?2, received_ns) "
                             "WHEN folder = 0 THEN ?2 ELSE folder_ns END, "
                             "kept = iif(?1 = 0, kept, 0), modseq = ?3 "
                             "WHERE uid = ?4");
@@ -1174,7 +1177,8 @@ static bool file_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
       ok = false;
       continue;
     }
-    if (folder == Spam && spam_before && received_ns < *spam_before && !kept) {
+    if (folder == Spam && spam_before && received_ns < *spam_before && !kept &&
+        !spam_afresh) {
       // A uid named twice is deleted, and reported, once
       if (std::find(expired.begin(), expired.end(), uids[i]) == expired.end())
         expired.push_back(uids[i]);
@@ -1187,6 +1191,7 @@ static bool file_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
                            .integer(2, now_ns)
                            .integer(3, modseq)
                            .integer(4, uid)
+                           .integer(5, spam_afresh ? 1 : 0)
                            .done();
     done.moved.push_back(uids[i]);
     if (kept && folder != Inbox) done.unkept.push_back(uids[i]);
@@ -1234,12 +1239,16 @@ bool move_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
   // Unread windows stop no move: none of it is deleted, and the cleanup
   // finds out what expired
   const std::optional<Retention> r = retention(box.id);
+  // Where the Inbox keeps mail longer than Spam, mail past Spam's window is
+  // ordinary Inbox mail: a click on Spam must not delete it for good
+  const bool afresh = r && (r->inbox_days == 0 || r->inbox_days > r->spam_days);
   MailboxWrite write(box);
   // Expired mail the cleanup has not reached is still listed, and moves like
   // any other: the pump deletes the rest in a write of its own
   return write &&
          file_messages(box, uids, folder, now_ns,
-                       r ? cutoff(r->spam_days, now_ns) : std::nullopt, done) &&
+                       r ? cutoff(r->spam_days, now_ns) : std::nullopt, afresh,
+                       done) &&
          (r ? mark_if_expired(box, *r, now_ns) : clean_soon(box.id)) &&
          write.commit();
 }

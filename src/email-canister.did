@@ -135,7 +135,8 @@ type ListRequest = record { cursor : opt nat64; limit : nat64 };
 // then moves to Trash, counted from its arrival or from when a member put it
 // back; sent mail is deleted, counted from when it was written or last
 // resent, or later sent, rejected or found unknown; Spam mail is
-// deleted, counted from its arrival, and Trash mail from when it left the
+// deleted, counted from its arrival, or from a member's move there where the
+// Inbox keeps mail longer than Spam, and Trash mail from when it left the
 // Inbox. A new mailbox keeps Inbox and sent mail for ever, and Spam and Trash
 // mail 30 days. Inbox and sent mail a member keeps for ever (mail_keep,
 // mail_outbox_keep) stays past its window.
@@ -493,7 +494,8 @@ service : () -> {
     // for good: uids and the folder they are in; one that left it stays
     "mail_delete" : (text, vec nat64, nat64) -> (nat64);
     // uids and the folder to move them to. Mail that arrived longer ago
-    // than Spam keeps mail is deleted instead of going to Spam.
+    // than Spam keeps mail is deleted instead of going to Spam, unless the
+    // Inbox keeps mail longer than Spam: Spam's window then starts at the move.
     // Replies how many moved, the uids moved, the uids deleted, and the uids
     // moved whose keeping for ever the move ended; a uid in neither of the
     // first two was not there, or was in the folder already. A client that

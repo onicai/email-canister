@@ -64,7 +64,20 @@ import {
 
 test.describe.configure({ mode: 'serial' })
 
-test.beforeAll(() => freshBackend())
+// The Inbox moves alice's mail to Trash after 30 days, which a new mailbox
+// does not
+const inboxFor30Days = async () =>
+  (await asAlice()).mail_retention_set('alice', {
+    inbox_days: 30n,
+    sent_days: 30n,
+    spam_days: 30n,
+    trash_days: 30n,
+  })
+
+test.beforeAll(async () => {
+  freshBackend()
+  await inboxFor30Days()
+})
 
 // The addresses alice's mailbox blocks
 const blockedAddresses = async (user: Awaited<ReturnType<typeof asUser>>) =>
@@ -2002,15 +2015,31 @@ test('an Undo keeps again more kept mail than one call takes', async ({
   await context.close()
 })
 
-// The Inbox moves alice's mail to Trash after 30 days, which a new mailbox
-// does not
-const inboxFor30Days = async () =>
-  (await asAlice()).mail_retention_set('alice', {
-    inbox_days: 30n,
-    sent_days: 30n,
-    spam_days: 30n,
-    trash_days: 30n,
-  })
+test('a new mailbox keeps Inbox and Sent mail for ever, and Spam takes old mail from it with an Undo', async ({
+  browser,
+}) => {
+  deliver({ subject: 'Olden ouzel', body: '<p>An ouzel.</p>', to: 'bob' })
+  await waitDrained()
+  const bob = await asUser(USER_B, env.url, env.backend)
+  const uid = await uidOf(bob, 'bob', 'Olden ouzel')
+  backdate('bob', uid, 'received_ns', 400)
+  const { context, page } = await signedIn(browser, USER_B)
+  const line = page.locator('.retention-line')
+  await expect(line).toContainText('Mail here is kept for ever.')
+  await rowAction(page, 'Olden ouzel', 'Spam')
+  const note = page.getByTestId('toast')
+  await expect(note.locator('span')).toContainText('Message moved to Spam')
+  await undo(page)
+  await expect(messageRow(page, 'Olden ouzel')).toBeVisible()
+
+  await folder(page, 'Sent')
+  await expect(line).toContainText('Mail here is kept for ever.')
+  for (const box of ['Spam', 'Trash']) {
+    await folder(page, box)
+    await expect(line).toContainText('Mail here is deleted after 30 days.')
+  }
+  await context.close()
+})
 
 test('Retention sets how long each box keeps mail, and mail about to go shows a clock', async ({
   browser,
@@ -2019,17 +2048,10 @@ test('Retention sets how long each box keeps mail, and mail about to go shows a 
   await waitDrained()
   const alice = await asAlice()
   const { context, page } = await signedIn(browser, USER_A)
-  // The Inbox says how long it keeps mail, for ever at first, as Sent does;
-  // Spam and Trash keep it 30 days
-  const line = page.locator('.retention-line')
-  await expect(line).toContainText('Mail here is kept for ever.')
-  await folder(page, 'Sent')
-  await expect(line).toContainText('Mail here is kept for ever.')
-  for (const box of ['Spam', 'Trash']) {
-    await folder(page, box)
-    await expect(line).toContainText('Mail here is deleted after 30 days.')
-  }
-  await folder(page, 'Inbox')
+  // The Inbox says how long it keeps mail
+  await expect(page.locator('.retention-line')).toContainText(
+    'Mail here moves to Trash after 30 days, unless kept.'
+  )
   await expect(
     messageRow(page, 'Fleeting phalarope').locator('.expiry')
   ).toHaveCount(0)
@@ -2073,7 +2095,6 @@ test('expired Inbox mail moves to Trash at the daily sweep', async () => {
   await waitDrained()
   const alice = await asAlice()
   const uid = await uidOf(alice, 'alice', 'Lapsed shearwater')
-  await inboxFor30Days()
   await expect
     .poll(() => backend('dev_clean_due', '("alice")'))
     .toContain('false')
@@ -2098,7 +2119,6 @@ test('a member keeps a message for ever, past its window, and its row says so', 
   await waitDrained()
   const alice = await asAlice()
   const uid = await uidOf(alice, 'alice', 'Kept gannet')
-  await inboxFor30Days()
   const { context, page } = await signedIn(browser, USER_A)
   await openMail(page, 'gannet')
   await page.getByRole('button', { name: 'Keep for ever', exact: true }).click()
