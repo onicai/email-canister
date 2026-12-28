@@ -995,7 +995,8 @@ export function Inbox({
     const { done, error } = await inBatches(uids, (part) =>
       backend.mail_delete(part, here)
     )
-    if (anyUnread(done)) onCounts()
+    // The mailbox has more room, too
+    if (done.length > 0) onCounts()
     drop(done)
     if (error) throw error
   }
@@ -1061,6 +1062,7 @@ export function Inbox({
     } finally {
       // Also after a refusal: what went before is gone from the list
       setSelected(null)
+      onCounts()
       await reload()
     }
   }

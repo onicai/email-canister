@@ -455,8 +455,8 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
     assert mail("mail_retention", "bob", "()", USER_B) == untouched
     assert "error" not in add_mailbox("carol", principal_of(USER_B)).lower()
     made_now = mail("mail_retention", "carol", "()", USER_B)
-    for box, days in (("inbox", 0), ("sent", 0), ("spam", 30), ("trash", 30)):
-        assert f"{box}_days = {days} : nat64" in made_now
+    for folder, days in (("inbox", 0), ("sent", 0), ("spam", 30), ("trash", 30)):
+        assert f"{folder}_days = {days} : nat64" in made_now
     # Past the member's 7 days, not the default 30: the kept mail stays, the
     # rest moves to Trash
     call(

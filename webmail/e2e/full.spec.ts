@@ -6,18 +6,24 @@ import { expect, test, type Page } from '@playwright/test'
 import { makeRoom, percentFull } from '../src/quota'
 import {
   ADMIN,
+  answer,
   asAlice,
   backend,
   deliver,
   drawerItem,
+  FLAG_SEEN,
   folder,
+  FOLDER_TRASH,
   freshBackend,
   joinMailbox,
+  menuItem,
   messageRow,
   navItem,
   refreshList,
+  rowAction,
   signedIn,
   signedInPhone,
+  uidOf,
   USER_A,
   waitDrained,
 } from './support'
@@ -93,6 +99,9 @@ test('a member who is no admin is warned at 80%, can close that, and is warned a
   await refreshList(page)
   await expect(notice(page)).toContainText('This mailbox is 95% full (')
   await expect(closeButton(page)).toHaveCount(0)
+  await expect(notice(page)).toContainText(
+    'Mail that does not fit in the room left is refused, and cannot be sent.'
+  )
 
   await fill(100n)
   await refreshList(page)
@@ -142,5 +151,47 @@ test('an admin is pointed to the Admin page, which has no warning', async ({
   await navItem(page, 'Admin')
   await expect(notice(page)).toHaveCount(0)
   await folder(page, 'Inbox')
+  await context.close()
+})
+
+test('mail deleted for good, read mail too, takes the warning away at once', async ({
+  browser,
+}) => {
+  backend('admin_set_quota', '("alice", 1_000_000_000)')
+  for (const bird of ['harrier', 'hobby'])
+    deliver({
+      subject: `Heavy ${bird}`,
+      body: `<p>${`${bird} `.repeat(20_000)}</p>`,
+    })
+  await waitDrained()
+  const alice = await asAlice()
+  const uids = [
+    await uidOf(alice, 'alice', 'Heavy harrier'),
+    await uidOf(alice, 'alice', 'Heavy hobby'),
+  ]
+  await alice.mail_set_flags('alice', uids, FLAG_SEEN, 0n)
+  await alice.mail_move('alice', uids, FOLDER_TRASH)
+  await fill(96n)
+  const { context, page } = await signedIn(browser, USER_A)
+  // Without the page's own reads of the mailboxes, every 30 seconds, only the
+  // deletes can take it away
+  await context.addInitScript(() => {
+    const every = window.setInterval.bind(window)
+    window.setInterval = ((run: () => void, ms?: number) =>
+      ms === 30_000 ? 0 : every(run, ms)) as typeof window.setInterval
+  })
+  await page.reload()
+  await folder(page, 'Trash')
+  await expect(notice(page)).toContainText('96% full')
+  answer(page, true, true)
+  await rowAction(page, 'Heavy harrier', 'Delete forever')
+  await expect(notice(page)).toBeEmpty()
+
+  await fill(96n)
+  await refreshList(page)
+  await expect(notice(page)).toContainText('96% full')
+  await menuItem(page, 'List actions', 'Empty Trash')
+  await expect(page.getByText('Nothing in Trash.')).toBeVisible()
+  await expect(notice(page)).toBeEmpty()
   await context.close()
 })

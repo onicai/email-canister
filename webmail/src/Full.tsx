@@ -55,7 +55,10 @@ export function FullNotice({
             {formatBytes(mailbox.quota_bytes)}).{' '}
             {percent >= 100n
               ? 'New mail is refused, and nothing can be sent.'
-              : 'Once it is full, new mail is refused and nothing can be sent.'}{' '}
+              : last
+                ? // As a message that is larger than the room left already is
+                  'Mail that does not fit in the room left is refused, and cannot be sent.'
+                : 'Once it is full, new mail is refused and nothing can be sent.'}{' '}
             {makeRoom(mailbox, admin)}
           </p>
           {!last && (
