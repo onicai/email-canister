@@ -22,8 +22,6 @@ import {
   waitDrained,
 } from './support'
 
-test.describe.configure({ mode: 'serial' })
-
 test.beforeAll(async () => {
   freshBackend()
   deliver({ subject: 'Heavy heron', body: `<p>${'heron '.repeat(5000)}</p>` })
