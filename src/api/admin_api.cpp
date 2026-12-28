@@ -44,8 +44,7 @@ IC_Task<bool> takes_a_look(CandidTypePrincipal webmail, std::string self) {
       co_await IC_Call::bounded_wait(webmail, "info");
   if (!reply) {
     const IC_CallError &error = reply.error();
-    if (error.reject_message.find("has no ") != std::string::npos)
-      co_return false;
+    if (never_ran(error, "info")) co_return false;
     IC_API::trap(error.to_string());
   }
   std::string backend;
@@ -120,7 +119,9 @@ void admin_set_bridge() {
   hold::refuse();
   std::string bridge;
   ic_api.from_wire(CandidTypePrincipal{&bridge});
+  const bool another = bridge != store::bridge();
   if (!store::set_bridge(bridge)) IC_API::trap("could not store the bridge");
+  if (another) names::begin(); // it may need records of its own
   ic_api.to_wire();
 }
 
@@ -593,6 +594,21 @@ void dev_outbox_timing() {
   args.append(CandidTypeNat64{&abandon_ns});
   ic_api.from_wire(args);
   outbox::set_timing(retry_ns, deadline_ns, abandon_ns);
+  ic_api.to_wire();
+}
+
+void dev_outbox_later() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_controller(ic_api);
+  uint64_t first_ns = 0;
+  uint64_t most_ns = 0;
+  uint64_t give_up_ns = 0;
+  CandidArgs args;
+  args.append(CandidTypeNat64{&first_ns});
+  args.append(CandidTypeNat64{&most_ns});
+  args.append(CandidTypeNat64{&give_up_ns});
+  ic_api.from_wire(args);
+  outbox::set_later(first_ns, most_ns, give_up_ns);
   ic_api.to_wire();
 }
 

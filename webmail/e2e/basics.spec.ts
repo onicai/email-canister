@@ -1357,6 +1357,72 @@ test('shows mail the gateway refused, with its reason, and sends it again', asyn
   await context.close()
 })
 
+test('shows why mail waits, and which recipients it did not reach', async ({
+  browser,
+}) => {
+  stub('stub_reset')
+  stub('stub_set_mode', '("later")')
+  // Tried again after 2 seconds at first
+  backend(
+    'dev_outbox_later',
+    '(2_000_000_000 : nat64, 2_000_000_000 : nat64, 259_200_000_000_000 : nat64)'
+  )
+  const { context, page } = await signedIn(browser, USER_A)
+  await compose(page, 'Patient message')
+  // The same address twice counts once, and these two are not the same one
+  const dialog = page.getByRole('dialog')
+  const first = await dialog.getByLabel('To', { exact: true }).inputValue()
+  const [upper, lower] = ['Ä@example.org', 'ä@example.org']
+  await dialog
+    .getByLabel('Cc', { exact: true })
+    .fill([first.toUpperCase(), upper, lower].join(', '))
+  await send(page)
+  await page.getByRole('button', { name: 'Sent', exact: true }).click()
+  await page.getByRole('button', { name: /Patient message/ }).click()
+  await expect(page.getByText('the domain is not ready')).toBeVisible({
+    timeout: 60_000,
+  })
+  await expect(page.getByTestId('outbox-state')).toHaveText('Waiting to send')
+  await expect(page.getByText(/tried again by itself, next at/)).toBeVisible()
+
+  stub('stub_set_mode', '("sent")')
+  await expect(page.getByTestId('outbox-state')).toHaveText(
+    'Accepted for delivery',
+    { timeout: 60_000 }
+  )
+  await expect(page.getByText(/Delivery itself is not reported/)).toBeVisible()
+
+  // Then the bridge learns that nobody has the address
+  const stats = stub('stub_stats')
+  const [, key] = stats.match(/last_key = "([^"]+)"/)!
+  const [, to] = stats.match(/last_to = vec \{\s*"([^"]+)"/)!
+  const bounce = (...recipients: string[]) => {
+    const named = recipients.map((address) => `"${address}"`).join('; ')
+    const reported = stub(
+      'stub_report',
+      `(principal "${env.backend}", vec { record { outboxId = "${key}"; kind = "bounced"; recipients = vec { ${named} }; reason = "no such mailbox"; at_ns = 1 : nat64 } })`
+    )
+    expect(reported).toContain('("")')
+  }
+  bounce(to, upper)
+  await expect(page.getByTestId('outbox-state')).toHaveText(
+    'Not delivered to everyone',
+    { timeout: 60_000 }
+  )
+  bounce(lower)
+  await expect(page.getByTestId('outbox-state')).toHaveText('Not delivered', {
+    timeout: 60_000,
+  })
+  await expect(
+    page.getByRole('list', { name: 'Delivery problems' })
+  ).toContainText(`Could not be delivered to ${to}: no such mailbox`)
+  await expect(page.getByText(/Delivery itself is not reported/)).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: /Patient message.*Not delivered/ })
+  ).toBeVisible()
+  await context.close()
+})
+
 // Compose's switch between the text and an HTML email
 const formatOption = (dialog: Locator, name: 'Text' | 'HTML email') =>
   dialog.getByRole('radio', { name, exact: true })

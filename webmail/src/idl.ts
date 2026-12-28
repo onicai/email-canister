@@ -129,6 +129,18 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     sent_by_name: IDL.Opt(IDL.Text),
     expires_ns: IDL.Opt(IDL.Nat64),
     kept: IDL.Bool,
+    retry_ns: IDL.Opt(IDL.Nat64),
+    // An opt, so that a reply of a backend from before it can be read
+    failures: IDL.Opt(
+      IDL.Vec(
+        IDL.Record({
+          address: IDL.Text,
+          kind: IDL.Text,
+          reason: IDL.Text,
+          at_ns: IDL.Nat64,
+        })
+      )
+    ),
   })
   const OutboxPage = IDL.Record({
     items: IDL.Vec(OutboxSummary),
@@ -207,6 +219,22 @@ export const idlFactory: IDL.InterfaceFactory = ({ IDL }) => {
     ready: IDL.Bool,
     problem: IDL.Text,
     checked_ns: IDL.Opt(IDL.Nat64),
+    sending: IDL.Opt(
+      IDL.Record({
+        ready: IDL.Bool,
+        state: IDL.Text,
+        problem: IDL.Text,
+        records: IDL.Vec(
+          IDL.Record({
+            name: IDL.Text,
+            kind: IDL.Text,
+            value: IDL.Text,
+            needed: IDL.Bool,
+            found: IDL.Bool,
+          })
+        ),
+      })
+    ),
   })
   const TimeZone = IDL.Record({ tzid: IDL.Text, block: IDL.Text })
   const CalendarEvent = IDL.Record({

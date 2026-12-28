@@ -3,7 +3,7 @@ release's wasm, from GitHub and checked by its sha256, takes mail, and is then
 upgraded to this build.
 
 From v0.5.0, this build takes control.db to its schema, and its pump takes each
-mailbox file to its schema, 11. The mail, its folders and flags, and the blocks stay,
+mailbox file to its schema, 12. The mail, its folders and flags, and the blocks stay,
 the pump cleans out expired mail with the upgraded registry, the mailbox
 gains a calendar, and a member can set a background, a theme, swipe
 actions and meeting rooms.
@@ -11,8 +11,8 @@ actions and meeting rooms.
 From v1.0.0, for as long as 1.x lasts, and from the last final release with a
 backend of its own, v1.2.4: an upgrade within 1.x keeps all mail, also when it
 skips releases, and its Candid interface breaks no caller, as icp checks. The
-mailbox files are at this build's schema, 11, already, and so is v1.2.4's
-control.db, at version 9: whoever was given the admin role there keeps it.
+mailbox files go from schema 11 to 12. v1.2.4's control.db is at this build's
+version, 9, already: whoever was given the admin role there keeps it.
 v1.0.0's goes from version 8 to 9, which adds that role: the controllers are
 admins as before, nobody else is, and it can be given. v1.0.0 cannot take that
 control.db back: its upgrade is refused, and this build goes on with the mail.

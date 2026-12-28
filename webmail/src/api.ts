@@ -102,6 +102,15 @@ export type SendRequest = {
   attachments: Attachment[]
 }
 
+// A recipient that a message did not reach. kind: bounced, or complained when
+// they marked it as spam.
+export type OutboxFailure = {
+  address: string
+  kind: string
+  reason: string
+  at_ns: bigint
+}
+
 export type OutboxSummary = {
   id: bigint
   state: bigint
@@ -120,6 +129,9 @@ export type OutboxSummary = {
   // or this message is kept for ever
   expires_ns?: [] | [bigint]
   kept: boolean // a member keeps it for ever, past the Sent window
+  // When a queued message that cannot be sent yet is tried again
+  retry_ns: [] | [bigint]
+  failures: [] | [OutboxFailure[]]
 }
 
 export type OutboxPage = { items: OutboxSummary[]; cursor: [] | [bigint] }
@@ -185,6 +197,22 @@ export type Names = {
   ready: boolean // everything works
   problem: string
   checked_ns: [] | [bigint]
+  sending: [] | [SendingState] // none when the bridge does not say
+}
+// What the bridge needs to send the domain's mail. state: ready, preparing,
+// records, website, paused, refused or unknown. A record that is not needed is
+// advised.
+export type SendingState = {
+  ready: boolean
+  state: string
+  problem: string
+  records: {
+    name: string
+    kind: string
+    value: string
+    needed: boolean
+    found: boolean
+  }[]
 }
 // How many days each box keeps mail, 0 for ever: Inbox mail then moves to
 // Trash, the rest is deleted

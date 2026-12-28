@@ -8,8 +8,36 @@ type RelayRequest = record {
     subject : text;
     htmlBody : text;
     attachments : vec RelayAttachment;
+    domain : opt text;
+    people : opt nat64;
 };
-type RelayStatus = variant { sending : int; sent; rejected : text; unknown : text };
+type RelayStatus = variant {
+    sending : int;
+    sent;
+    rejected : text;
+    unknown : text;
+    later : record { reason : text };
+};
+type DomainState = record {
+    ready : bool;
+    state : text;
+    problem : text;
+    records : vec record {
+        name : text;
+        kind : text;
+        value : text;
+        needed : bool;
+        found : bool;
+    };
+};
+// As in src/email-canister.did
+type RelayReport = record {
+    outboxId : text;
+    kind : text;
+    recipients : vec text;
+    reason : text;
+    at_ns : nat64;
+};
 type Stats = record {
     calls : nat64;
     sends : nat64;
@@ -19,6 +47,8 @@ type Stats = record {
     last_to : vec text;
     last_subject : text;
     last_attachment : text;
+    last_domain : text; // "" for none
+    last_people : nat64; // 0 for none
 };
 
 // As in manager/manager.did
@@ -36,8 +66,15 @@ type NewDeployment = record {
 service : () -> {
     "relaySend" : (RelayRequest) -> (RelayStatus);
     "stub_commit" : () -> ();
-    // sent, rejected, unknown, sending, trap, drop or garbage
+    // sent, rejected, unknown, sending, later, trap, drop or garbage
     "stub_set_mode" : (text) -> ();
+    // Replies what stub_set_domain set, but for the state "trap", and keeps the
+    // domain for the stats
+    "relayDomain" : (record { domain : text }) -> (DomainState);
+    "stub_set_domain" : (DomainState) -> ();
+    // Brings these reports to relay_report of the canister, and replies the
+    // positions it answers, as "0 2", or its error
+    "stub_report" : (principal, vec RelayReport) -> (text);
     // Ends every message left in sending with this outcome: sent or unknown
     "stub_finish" : (text) -> ();
     // Calls a method of another canister, without an argument, and replies its

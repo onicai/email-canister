@@ -22,6 +22,7 @@ void smtp_request() WASM_SYMBOL_EXPORTED("canister_update smtp_request");
 
 // Called only by the canister itself
 void outbox_pump() WASM_SYMBOL_EXPORTED("canister_update outbox_pump");
+void relay_report() WASM_SYMBOL_EXPORTED("canister_update relay_report");
 void ingest_pump() WASM_SYMBOL_EXPORTED("canister_update ingest_pump");
 void ingest_move() WASM_SYMBOL_EXPORTED("canister_update ingest_move");
 void ingest_process() WASM_SYMBOL_EXPORTED("canister_update ingest_process");
@@ -162,6 +163,8 @@ void dev_message() WASM_SYMBOL_EXPORTED("canister_query dev_message");
 void dev_search() WASM_SYMBOL_EXPORTED("canister_query dev_search");
 void dev_outbox_timing()
     WASM_SYMBOL_EXPORTED("canister_update dev_outbox_timing");
+void dev_outbox_later()
+    WASM_SYMBOL_EXPORTED("canister_update dev_outbox_later");
 void dev_outbox_crash()
     WASM_SYMBOL_EXPORTED("canister_update dev_outbox_crash");
 void dev_set_budgets() WASM_SYMBOL_EXPORTED("canister_update dev_set_budgets");
