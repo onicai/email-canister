@@ -178,6 +178,14 @@ def canister(network: str, identity: str) -> None:
     call("admin_set_domain", f'("{DOMAIN}")')
     add_mailbox("alice", principal_of(USER_A))
     add_mailbox("bob", principal_of(USER_B))
+    # Not a new mailbox's for ever: the tests read when sent mail is deleted
+    mail(
+        "mail_retention_set",
+        "alice",
+        "(record { inbox_days = 30 : nat64; sent_days = 30 : nat64; "
+        "spam_days = 30 : nat64; trash_days = 30 : nat64 })",
+        USER_A,
+    )
 
 
 @pytest.fixture(autouse=True)

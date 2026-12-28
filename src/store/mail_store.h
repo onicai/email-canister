@@ -160,14 +160,15 @@ bool keep_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
 // deletes no old mail at once. The ingest pump does it, in turns that are
 // each a write of their own, so a message that cannot be moved or deleted
 // never stops delivery.
-const int64_t k_default_retention_days = 30; // as control.db's DEFAULT
 const int64_t k_max_retention_days = 3650;
 const int64_t k_day_ns = 86'400'000'000'000;
+// The values here are a new mailbox's, which create_mailbox stores. They are
+// not control.db's DEFAULT 30, which the mailboxes from before the windows got.
 struct Retention {
-  int64_t inbox_days{k_default_retention_days};
-  int64_t sent_days{k_default_retention_days};
-  int64_t spam_days{k_default_retention_days};
-  int64_t trash_days{k_default_retention_days};
+  int64_t inbox_days{0};
+  int64_t sent_days{0};
+  int64_t spam_days{30};
+  int64_t trash_days{30};
   int64_t since_ns{0};
 };
 // The mailbox's windows, from control.db; nullopt when they cannot be read

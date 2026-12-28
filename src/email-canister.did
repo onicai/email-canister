@@ -136,8 +136,9 @@ type ListRequest = record { cursor : opt nat64; limit : nat64 };
 // back; sent mail is deleted, counted from when it was written or last
 // resent, or later sent, rejected or found unknown; Spam mail is
 // deleted, counted from its arrival, and Trash mail from when it left the
-// Inbox. A new mailbox keeps 30 days in each. Inbox and sent mail a member
-// keeps for ever (mail_keep, mail_outbox_keep) stays past its window.
+// Inbox. A new mailbox keeps Inbox and sent mail for ever, and Spam and Trash
+// mail 30 days. Inbox and sent mail a member keeps for ever (mail_keep,
+// mail_outbox_keep) stays past its window.
 type Retention = record {
     inbox_days : nat64;
     sent_days : nat64;

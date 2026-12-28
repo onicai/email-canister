@@ -246,7 +246,7 @@ nav.navigation {
   right: -8px;
   pointer-events: none;
 }
-/* A download's progress, below the bar */
+/* A mailbox about to be full, and a download's progress, below the bar */
 .notices {
   grid-area: notices;
 }
@@ -254,6 +254,29 @@ nav.navigation {
   margin: 0;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
+}
+/* A mailbox about to be full (Full.tsx) */
+.full-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--warning-surface);
+  color: var(--warning);
+  line-height: 1.4;
+}
+.full-notice.last {
+  border-bottom: 2px solid var(--danger);
+  background: var(--surface);
+  color: var(--danger);
+}
+.full-notice > .icon {
+  flex: none;
+}
+.full-notice p {
+  flex: 1;
+  margin: 0;
 }
 .brand {
   margin-right: auto;
@@ -2210,6 +2233,14 @@ dialog.event-dialog::backdrop {
   background: var(--panel);
   box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
 }
+.app.wallpaper .full-notice {
+  margin: 12px 12px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+}
+.app.wallpaper .full-notice.last {
+  border: 2px solid var(--danger);
+}
 .app.wallpaper .content {
   margin: 12px;
   border-radius: 16px;
@@ -2278,6 +2309,7 @@ dialog.event-dialog::backdrop {
     filter: none;
   }
   .app.wallpaper .content,
+  .app.wallpaper .full-notice,
   .app.wallpaper .notices > p {
     margin: 0 8px 8px;
   }

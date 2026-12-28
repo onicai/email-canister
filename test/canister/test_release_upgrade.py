@@ -359,6 +359,10 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
     razorbill = uids(found(USER_A, "razorbill"))[0]
     gannet = uids(found(USER_A, "gannet"))[0]
     mail("mail_retention_set", "alice", windows(7, 30, 30, 30), USER_A)
+    # A mailbox whose windows nobody set, so they are the old release's own
+    assert "error" not in add_mailbox("bob", principal_of(USER_B)).lower()
+    untouched = mail("mail_retention", "bob", "()", USER_B)
+    assert "inbox_days = " in untouched
     mail("mail_keep", "alice", f"(vec {{ {razorbill} : nat64 }}, true)", USER_A)
     event = (
         "BEGIN:VEVENT\\r\\nUID:kept\\r\\nDTSTAMP:19700101T000000Z\\r\\n"
@@ -445,7 +449,14 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
     assert mail("mail_meeting_room_delete", "alice", f"({box} : nat64)", USER_A) == "()"
     rooms = mail("mail_meeting_rooms", "alice", "()", USER_A)
     assert '"Team"' in rooms and '"Box"' not in rooms and number(rooms, "kind") == 1
+    # The windows stay, those of the old release's default too. Only a mailbox
+    # made now keeps Inbox and sent mail for ever.
     assert re.search(r"inbox_days = 7 :", mail("mail_retention", "alice", "()", USER_A))
+    assert mail("mail_retention", "bob", "()", USER_B) == untouched
+    assert "error" not in add_mailbox("carol", principal_of(USER_B)).lower()
+    made_now = mail("mail_retention", "carol", "()", USER_B)
+    for box, days in (("inbox", 0), ("sent", 0), ("spam", 30), ("trash", 30)):
+        assert f"{box}_days = {days} : nat64" in made_now
     # Past the member's 7 days, not the default 30: the kept mail stays, the
     # rest moves to Trash
     call(

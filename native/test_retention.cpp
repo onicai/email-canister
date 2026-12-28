@@ -73,6 +73,14 @@ void set_windows(const std::string &test, int inbox, int sent, int spam,
   CALL(test, mail_retention_set, windows(inbox, sent, spam, trash), USER_A);
 }
 
+void expect_new_windows(const std::string &test) {
+  const std::string reply = CALL(test, mail_retention, "(\"owl\")", USER_A);
+  expect(test, reply, "inbox_days = 0 : nat64");
+  expect(test, reply, "sent_days = 0 : nat64");
+  expect(test, reply, "spam_days = 30 : nat64");
+  expect(test, reply, "trash_days = 30 : nat64");
+}
+
 bool clean_due() {
   const int64_t due =
       control_integer("SELECT clean_due FROM mailboxes WHERE local = 'owl'");
@@ -121,10 +129,19 @@ void test_retention(MockIC &) {
         "init set the start of an upgrade");
   add_mailbox("owl's mailbox", USER_A, "owl");
   {
-    const std::string test = "a new mailbox keeps 30 days in each box";
-    const std::string reply = CALL(test, mail_retention, "(\"owl\")", USER_A);
-    for (const char *box : {"inbox", "sent", "spam", "trash"})
-      expect(test, reply, std::string(box) + "_days = 30 : nat64");
+    const std::string test = "a new mailbox keeps Inbox and sent mail for "
+                             "ever, and Spam and Trash mail 30 days";
+    expect_new_windows(test);
+  }
+  {
+    // Whatever its last members had set
+    const std::string test = "a purged address created again is a new mailbox";
+    set_windows(test, 7, 8, 9, 10);
+    CALL(test, admin_set_disabled, "(\"owl\", true)", CONTROLLER);
+    expect(test, CALL(test, admin_purge, "(\"owl\")", CONTROLLER),
+           "remaining = 0");
+    add_mailbox(test, USER_A, "owl");
+    expect_new_windows(test);
   }
   TRAPS("a stranger cannot read the windows", mail_retention, "(\"owl\")",
         USER_B, "no such mailbox for this principal");

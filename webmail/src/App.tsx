@@ -37,6 +37,7 @@ import {
 import { CopyButton, IconButton } from './Buttons'
 import { claimLink, linkWaits, type LinkResult } from './claim'
 import { formatBytes } from './format'
+import { FullNotice } from './Full'
 import { Icon, type IconName } from './Icon'
 import { Compose, type Draft } from './Compose'
 import { ExportDialog, useDownload } from './Download'
@@ -1072,21 +1073,28 @@ export function App() {
           )}
         </AppBar>
       )}
-      {/* A download started from the navigation, shown while it runs */}
-      {(download.progress || download.error) && (
-        <div className="notices">
-          {download.progress && (
-            <p className="download-status" role="status">
-              {download.progress}
-            </p>
-          )}
-          {download.error && (
-            <p className="error" role="alert">
-              {download.error}
-            </p>
-          )}
-        </div>
-      )}
+      {/* A mailbox about to be full, and a download started from the
+          navigation, shown while it runs */}
+      <div className="notices">
+        {shown && current !== 'admin' && (
+          <FullNotice
+            key={`${principal}/${local}`}
+            mailbox={shown}
+            principal={principal}
+            admin={me.is_admin}
+          />
+        )}
+        {download.progress && (
+          <p className="download-status" role="status">
+            {download.progress}
+          </p>
+        )}
+        {download.error && (
+          <p className="error" role="alert">
+            {download.error}
+          </p>
+        )}
+      </div>
       <div className="content">
         {isFolder(current) && box && shown && (
           <Inbox
