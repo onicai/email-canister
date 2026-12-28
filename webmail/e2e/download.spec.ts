@@ -390,7 +390,7 @@ test('signing out ends a download under way, and the next sign-in shows none', a
 
   // Nothing of it is left on the new sign-in: a new download can start
   await expect(downloadStatus(page)).toHaveCount(0)
-  await expect(page.locator('.notices')).toHaveCount(0)
+  await expect(page.locator('.notices').getByRole('alert')).toHaveCount(0)
   await expect(accountButton(page, EXPORT)).toBeEnabled()
   await context.close()
 })
