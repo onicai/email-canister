@@ -37,6 +37,7 @@ import {
 import { CopyButton, IconButton } from './Buttons'
 import { claimLink, linkWaits, type LinkResult } from './claim'
 import { formatBytes } from './format'
+import { FullNotice, warnAgain } from './Full'
 import { Icon, type IconName } from './Icon'
 import { Compose, type Draft } from './Compose'
 import { ExportDialog, useDownload } from './Download'
@@ -557,6 +558,9 @@ export function App() {
     if (me.is_admin && me.mailboxes.length === 0) setView('admin')
     if (!me.is_admin) setView((v) => (v === 'admin' ? 'inbox' : v))
   }, [me])
+  useEffect(() => {
+    if (me) warnAgain(me.principal.toText(), me.mailboxes)
+  }, [me])
   const [retention, setRetention] = useRetention(box ?? undefined)
   const download = useDownload(box, shown?.address ?? '', backend)
   // The dialog asked before a download, which names what it holds
@@ -1072,21 +1076,28 @@ export function App() {
           )}
         </AppBar>
       )}
-      {/* A download started from the navigation, shown while it runs */}
-      {(download.progress || download.error) && (
-        <div className="notices">
-          {download.progress && (
-            <p className="download-status" role="status">
-              {download.progress}
-            </p>
-          )}
-          {download.error && (
-            <p className="error" role="alert">
-              {download.error}
-            </p>
-          )}
-        </div>
-      )}
+      {/* A mailbox about to be full, and a download started from the
+          navigation, shown while it runs */}
+      <div className="notices">
+        {shown && current !== 'admin' && (
+          <FullNotice
+            key={`${principal}/${local}`}
+            mailbox={shown}
+            principal={principal}
+            admin={me.is_admin}
+          />
+        )}
+        {download.progress && (
+          <p className="download-status" role="status">
+            {download.progress}
+          </p>
+        )}
+        {download.error && (
+          <p className="error" role="alert">
+            {download.error}
+          </p>
+        )}
+      </div>
       <div className="content">
         {isFolder(current) && box && shown && (
           <Inbox

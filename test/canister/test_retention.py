@@ -27,6 +27,7 @@ from .support import (
     deliver,
     icp,
     mail,
+    purge,
     wait_until,
     wait_until_drained,
 )
@@ -55,10 +56,21 @@ def windows(inbox: int, sent: int, spam: int, trash: int) -> str:
     )
 
 
-def test__a_new_mailbox_keeps_30_days_in_each_box() -> None:
+def check_new_windows() -> None:
     reply = mail("mail_retention", "alice", "()", USER_A)
-    for box in ("inbox", "sent", "spam", "trash"):
-        assert f"{box}_days = 30 : nat64" in reply
+    for box, days in (("inbox", 0), ("sent", 0), ("spam", 30), ("trash", 30)):
+        assert f"{box}_days = {days} : nat64" in reply
+
+
+def test__a_new_mailbox_keeps_inbox_and_sent_mail_for_ever(
+    users: Dict[str, str],
+) -> None:
+    check_new_windows()
+    # So does an address given out again, whatever its last members had set
+    mail("mail_retention_set", "alice", windows(7, 8, 9, 10), USER_A)
+    purge("alice")
+    assert "error" not in add_mailbox("alice", users[USER_A]).lower()
+    check_new_windows()
 
 
 def test__only_members_set_the_windows_and_each_is_at_most_3650_days() -> None:
@@ -69,7 +81,7 @@ def test__only_members_set_the_windows_and_each_is_at_most_3650_days() -> None:
     assert "at most 3650 days" in mail(
         "mail_retention_set", "alice", windows(30, 3651, 30, 30), USER_A
     )
-    assert "inbox_days = 30 : nat64" in mail("mail_retention", "alice", "()", USER_A)
+    check_new_windows()
 
 
 def test__the_sweep_moves_expired_inbox_mail_to_trash_and_the_list_says_when() -> None:
@@ -79,11 +91,12 @@ def test__the_sweep_moves_expired_inbox_mail_to_trash_and_the_list_says_when() -
         )
     wait_until_drained()
     old, young = uids(page(USER_A, local="alice"))
-    assert "expires_ns = opt" in page(USER_A, local="alice")
+    assert "expires_ns = opt" not in page(USER_A, local="alice")
 
     # Backdated past a week once the cleanup of the deliveries has ended, so
     # that only the sweep finds it
     mail("mail_retention_set", "alice", windows(7, 30, 30, 30), USER_A)
+    assert "expires_ns = opt" in page(USER_A, local="alice")
     wait_until(lambda: not clean_due("alice"), "the cleanup the setting asked for")
     call(
         "dev_file_exec",

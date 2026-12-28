@@ -265,7 +265,7 @@ Each mailbox is created with its first member, by the ID that person's "Not acti
 
 Everyone else signs in once and sends you the ID their page shows. The ID belongs to this webmail's sign-in origin: someone who reads mail on another deployment has another ID here, so ask for the one this webmail shows. Add more members to a mailbox to share it, by name once they are under People; "How people get their mail" in the Admin page walks through both.
 
-**A new mailbox does not keep mail for ever.** Inbox mail moves to Trash after 30 days, and is deleted after 30 more. Sent and Spam mail is deleted after 30 days. Any member can change this for the mailbox at any time, under Retention in the webmail: each box keeps mail for a number of days, or for ever. Set it before real mail arrives, as deleted mail cannot be brought back. A member can also keep a single Inbox or Sent message for ever.
+**A new mailbox keeps Inbox and Sent mail for ever.** Mail in Spam and Trash is deleted after 30 days, and deleted mail cannot be brought back. Any member can change this for the mailbox at any time, under Retention in the webmail: each box keeps mail for a number of days, or for ever. A mailbox created before this default keeps the windows it had, 30 days in each box unless a member changed them. As mail that is kept fills the mailbox, the webmail warns its members when it is 80% full, and again at 95%.
 
 ### Meeting rooms (optional)
 

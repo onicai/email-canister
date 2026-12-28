@@ -887,7 +887,8 @@ export function Inbox({
     // Not past a keep under way: the move ends it, and Undo makes it again
     await settled(uids, 'kept')
     const outcome = await moveAll(backend, uids, to)
-    if (anyUnread(outcome.done)) onCounts()
+    // Mail deleted instead of going to Spam gives the mailbox more room
+    if (anyUnread(outcome.done) || outcome.result.deleted > 0) onCounts()
     drop(outcome.done)
     if (outcome.result.gone > 0) reload()
     return outcome
@@ -995,7 +996,8 @@ export function Inbox({
     const { done, error } = await inBatches(uids, (part) =>
       backend.mail_delete(part, here)
     )
-    if (anyUnread(done)) onCounts()
+    // The mailbox has more room, too
+    if (done.length > 0) onCounts()
     drop(done)
     if (error) throw error
   }
@@ -1061,6 +1063,7 @@ export function Inbox({
     } finally {
       // Also after a refusal: what went before is gone from the list
       setSelected(null)
+      onCounts()
       await reload()
     }
   }

@@ -64,7 +64,20 @@ import {
 
 test.describe.configure({ mode: 'serial' })
 
-test.beforeAll(() => freshBackend())
+// The Inbox moves alice's mail to Trash after 30 days, which a new mailbox
+// does not
+const inboxFor30Days = async () =>
+  (await asAlice()).mail_retention_set('alice', {
+    inbox_days: 30n,
+    sent_days: 30n,
+    spam_days: 30n,
+    trash_days: 30n,
+  })
+
+test.beforeAll(async () => {
+  freshBackend()
+  await inboxFor30Days()
+})
 
 // The addresses alice's mailbox blocks
 const blockedAddresses = async (user: Awaited<ReturnType<typeof asUser>>) =>
@@ -2002,6 +2015,32 @@ test('an Undo keeps again more kept mail than one call takes', async ({
   await context.close()
 })
 
+test('a new mailbox keeps Inbox and Sent mail for ever, and Spam takes old mail from it with an Undo', async ({
+  browser,
+}) => {
+  deliver({ subject: 'Olden ouzel', body: '<p>An ouzel.</p>', to: 'bob' })
+  await waitDrained()
+  const bob = await asUser(USER_B, env.url, env.backend)
+  const uid = await uidOf(bob, 'bob', 'Olden ouzel')
+  backdate('bob', uid, 'received_ns', 400)
+  const { context, page } = await signedIn(browser, USER_B)
+  const line = page.locator('.retention-line')
+  await expect(line).toContainText('Mail here is kept for ever.')
+  await rowAction(page, 'Olden ouzel', 'Spam')
+  const note = page.getByTestId('toast')
+  await expect(note.locator('span')).toContainText('Message moved to Spam')
+  await undo(page)
+  await expect(messageRow(page, 'Olden ouzel')).toBeVisible()
+
+  await folder(page, 'Sent')
+  await expect(line).toContainText('Mail here is kept for ever.')
+  for (const box of ['Spam', 'Trash']) {
+    await folder(page, box)
+    await expect(line).toContainText('Mail here is deleted after 30 days.')
+  }
+  await context.close()
+})
+
 test('Retention sets how long each box keeps mail, and mail about to go shows a clock', async ({
   browser,
 }) => {
@@ -2009,7 +2048,7 @@ test('Retention sets how long each box keeps mail, and mail about to go shows a 
   await waitDrained()
   const alice = await asAlice()
   const { context, page } = await signedIn(browser, USER_A)
-  // The Inbox says how long it keeps mail, 30 days at first
+  // The Inbox says how long it keeps mail
   await expect(page.locator('.retention-line')).toContainText(
     'Mail here moves to Trash after 30 days, unless kept.'
   )
@@ -2022,12 +2061,12 @@ test('Retention sets how long each box keeps mail, and mail about to go shows a 
     .click()
   const settings = page.getByRole('region', { name: 'Retention' })
   await settings.getByLabel('Inbox').selectOption('1')
-  await settings.getByLabel('Sent').selectOption('0')
+  await settings.getByLabel('Sent').selectOption('7')
   await settings.getByRole('button', { name: 'Save' }).click()
   await expect(settings.getByRole('status')).toHaveText('Saved.')
   const kept = await alice.mail_retention('alice')
   expect(kept.inbox_days).toBe(1n)
-  expect(kept.sent_days).toBe(0n)
+  expect(kept.sent_days).toBe(7n)
   expect(kept.spam_days).toBe(30n)
 
   await folder(page, 'Inbox')
@@ -2045,14 +2084,9 @@ test('Retention sets how long each box keeps mail, and mail about to go shows a 
   ).toHaveCount(1)
   await folder(page, 'Sent')
   await expect(page.locator('.retention-line')).toContainText(
-    'Mail here is kept for ever.'
+    'Mail here is deleted after 7 days, unless kept.'
   )
-  await alice.mail_retention_set('alice', {
-    inbox_days: 30n,
-    sent_days: 30n,
-    spam_days: 30n,
-    trash_days: 30n,
-  })
+  await inboxFor30Days()
   await context.close()
 })
 

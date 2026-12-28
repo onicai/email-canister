@@ -138,8 +138,9 @@ struct Moved {
 };
 // Moves the messages to `folder`, and marks the mailbox for a cleanup when it
 // holds expired mail. Mail that arrived longer ago than Spam keeps mail is
-// deleted instead of going to Spam. Fills `done`; false on failure, when
-// nothing changed.
+// deleted instead of going to Spam, unless the Inbox keeps mail longer than
+// Spam does: Spam's window then starts at the move. Fills `done`; false on
+// failure, when nothing changed.
 bool move_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
                    int64_t folder, int64_t now_ns, Moved &done);
 // Keeps the Inbox messages for ever, past the Inbox's window, or no longer;
@@ -154,20 +155,22 @@ bool keep_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
 // member put it back there. Sent mail is deleted, counted from when it was
 // written or last resent, or later when it was done with: sent, rejected
 // or unknown; mail still queued or being sent stays. Spam mail is deleted,
-// counted from its arrival, and Trash mail, counted from when it left the
+// counted from its arrival, or from a member's move there where the Inbox keeps
+// mail longer than Spam, and Trash mail, counted from when it left the
 // Inbox. Inbox and sent mail expire no sooner than their windows after
 // since_ns, the upgrade that brought the windows in, so that it moves or
 // deletes no old mail at once. The ingest pump does it, in turns that are
 // each a write of their own, so a message that cannot be moved or deleted
 // never stops delivery.
-const int64_t k_default_retention_days = 30; // as control.db's DEFAULT
 const int64_t k_max_retention_days = 3650;
 const int64_t k_day_ns = 86'400'000'000'000;
+// The values here are a new mailbox's, which create_mailbox stores. They are
+// not control.db's DEFAULT 30, which the mailboxes from before the windows got.
 struct Retention {
-  int64_t inbox_days{k_default_retention_days};
-  int64_t sent_days{k_default_retention_days};
-  int64_t spam_days{k_default_retention_days};
-  int64_t trash_days{k_default_retention_days};
+  int64_t inbox_days{0};
+  int64_t sent_days{0};
+  int64_t spam_days{30};
+  int64_t trash_days{30};
   int64_t since_ns{0};
 };
 // The mailbox's windows, from control.db; nullopt when they cannot be read

@@ -95,6 +95,11 @@ const items: Summary[] = messages.map(
   })
 )
 
+// How full the mailboxes are, with ?full=<percent>
+const query = new URLSearchParams(window.location.search)
+const full = /^\d+$/.exec(query.get('full') ?? '')?.[0]
+const QUOTA = 2n * 1024n ** 3n
+
 const box = (local: string, members: bigint): MailboxInfo => ({
   local,
   address: `${local}@example.com`,
@@ -104,8 +109,8 @@ const box = (local: string, members: bigint): MailboxInfo => ({
   unseen: BigInt(
     items.filter((m) => m.folder === 0n && (m.flags & 1n) === 0n).length
   ),
-  used_bytes: 12_400_000n,
-  quota_bytes: 1_000_000_000n,
+  used_bytes: full ? (QUOTA * BigInt(full) + 99n) / 100n : 12_400_000n,
+  quota_bytes: QUOTA,
   uidvalidity: 1n,
 })
 
@@ -169,7 +174,7 @@ const entry = (local: string, members: number[], messages: bigint): Entry => ({
   })),
   vacant: false,
   disabled: false,
-  quota_bytes: 2n * 1024n ** 3n,
+  quota_bytes: QUOTA,
   used_bytes: messages * 61_000n,
   message_count: messages,
   needs_repair: [],
@@ -201,8 +206,8 @@ const withNames = (e: Entry): Entry => ({
   })),
 })
 
-const query = new URLSearchParams(window.location.search)
 const asked = query.get('newer')
+const admin = asked !== 'user' && !full
 
 const gateway = ['10 mx1.gateway.example', '10 mx2.gateway.example']
 const names: Names = {
@@ -406,8 +411,8 @@ const answers: Partial<Backend> = {
   mail_me: async () => ({
     principal: me,
     name: [],
-    is_controller: asked !== 'user',
-    is_admin: asked !== 'user',
+    is_controller: admin,
+    is_admin: admin,
     mailboxes: [box('alex', 1n), box('team', 3n), box('dmarc-reports', 2n)],
     backend_version: [__WEBMAIL_VERSION__],
     // The notice of a newer release, which only a page address with ?newer

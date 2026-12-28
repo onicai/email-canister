@@ -86,6 +86,7 @@ std::string create_mailbox(const std::string &local, int64_t quota_bytes,
                            int64_t now_seconds) {
   if (!valid_local(local)) return "invalid address";
 
+  const Retention windows; // a new mailbox's
   Entry existing;
   int64_t id = 0;
   if (find_entry(local, existing)) {
@@ -101,13 +102,16 @@ std::string create_mailbox(const std::string &local, int64_t quota_bytes,
                     "UPDATE mailboxes SET vacant = 0, disabled = 0, "
                     "quota_bytes = ?, uidvalidity = max(?, uidvalidity + 1), "
                     "schema = ?, needs_repair = '', retry_after_ns = 0, "
-                    "inbox_days = ?5, sent_days = ?5, spam_days = ?5, "
-                    "trash_days = ?5 WHERE id = ?4");
+                    "inbox_days = ?5, sent_days = ?6, spam_days = ?7, "
+                    "trash_days = ?8 WHERE id = ?4");
     if (!assign || !assign.integer(1, quota_bytes)
                         .integer(2, now_seconds)
                         .integer(3, db::mailbox_version())
                         .integer(4, existing.id)
-                        .integer(5, k_default_retention_days)
+                        .integer(5, windows.inbox_days)
+                        .integer(6, windows.sent_days)
+                        .integer(7, windows.spam_days)
+                        .integer(8, windows.trash_days)
                         .done()) {
       return "could not create the mailbox";
     }
@@ -115,11 +119,16 @@ std::string create_mailbox(const std::string &local, int64_t quota_bytes,
   } else {
     db::Stmt insert(db::control(),
                     "INSERT INTO mailboxes(local, quota_bytes, uidvalidity, "
-                    "schema) VALUES(?, ?, ?, ?)");
+                    "schema, inbox_days, sent_days, spam_days, trash_days) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
     if (!insert || !insert.text(1, local)
                         .integer(2, quota_bytes)
                         .integer(3, now_seconds)
                         .integer(4, db::mailbox_version())
+                        .integer(5, windows.inbox_days)
+                        .integer(6, windows.sent_days)
+                        .integer(7, windows.spam_days)
+                        .integer(8, windows.trash_days)
                         .done()) {
       return "could not create the mailbox";
     }

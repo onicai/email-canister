@@ -51,6 +51,14 @@ std::string fox_id() {
       control_integer("SELECT id FROM mailboxes WHERE local = 'fox'"));
 }
 
+// How long fox's Inbox keeps mail, 0 for ever; Spam and Trash keep it 30 days
+void inbox_days(const std::string &test, int days) {
+  CALL(test, mail_retention_set,
+       "(\"fox\", record { inbox_days = " + std::to_string(days) +
+           "; sent_days = 0; spam_days = 30; trash_days = 30 })",
+       USER_A);
+}
+
 bool clean_due() {
   const int64_t due =
       control_integer("SELECT clean_due FROM mailboxes WHERE local = 'fox'");
@@ -118,10 +126,7 @@ void test_folders(MockIC &mock_ic) {
   add_mailbox("fox's mailbox", USER_A, "fox");
   // These tests are of Trash and Spam: fox's Inbox and sent mail stay, as the
   // clock moves on (test_retention.cpp has the rest)
-  CALL("fox keeps its Inbox and sent mail", mail_retention_set,
-       "(\"fox\", record { inbox_days = 0; sent_days = 0; spam_days = 30; "
-       "trash_days = 30 })",
-       USER_A);
+  inbox_days("fox keeps its Inbox and sent mail", 0);
   CALL("seed fox's mailbox", dev_seed, "(\"fox\", 1, 4)", CONTROLLER);
   arrived("fox's mail arrived now", "1, 2, 3, 4", 0);
   {
@@ -314,6 +319,9 @@ void test_folders(MockIC &mock_ic) {
   }
 
   CALL("seed fox's mailbox for Spam", dev_seed, "(\"fox\", 30, 4)", CONTROLLER);
+  // Spam's window counts from the arrival where the Inbox keeps mail no longer
+  arrived("fox's Inbox mail arrived now", "1, 2, 4", 0);
+  inbox_days("fox's Inbox keeps mail as long as Spam", 30);
   {
     const std::string test = "Spam's 30 days count from the mail's arrival";
     arrived(test, "30", 25);
@@ -362,6 +370,49 @@ void test_folders(MockIC &mock_ic) {
                  std::to_string(std::stoll(unseen) - 2));
     expect(test, CALL(test, admin_check, "(\"fox\", null)", CONTROLLER),
            "result = \"ok\"");
+  }
+  {
+    const std::string test = "where the Inbox keeps mail longer than Spam, old "
+                             "mail marked as Spam is not deleted, and Spam's "
+                             "window starts";
+    for (const int days : {0, 31}) {
+      inbox_days(test, days);
+      arrived(test, "33", 400);
+      expect_equal(test, move(test, "vec { 33 }", 0),
+                   "(1 : nat64, vec { 33 : nat64 }, vec {}, vec {})");
+      expect_equal(test, move(test, "vec { 33 }", 2),
+                   "(1 : nat64, vec { 33 : nat64 }, vec {}, vec {})");
+      clean(test);
+      expect(test, listed(test, 2), "uid = 33 : ");
+    }
+    inbox_days(test, 0);
+    later_by_days(29);
+    clean(test);
+    expect(test, listed(test, 2), "uid = 33 : ");
+    later_by_days(2);
+    clean(test);
+    expect_not(test, listed(test, 2), "uid = 33 : ");
+    expect(test, fox(test), "message_count = 3 : ");
+  }
+  {
+    // 0 is for ever: no Inbox keeps mail longer
+    const std::string test = "where Spam keeps mail for ever, its time stays "
+                             "the mail's arrival";
+    CALL(test, mail_retention_set,
+         "(\"fox\", record { inbox_days = 90; sent_days = 0; spam_days = 0; "
+         "trash_days = 30 })",
+         USER_A);
+    arrived(test, "2", 60);
+    expect_equal(test, move(test, "vec { 2 }", 2),
+                 "(1 : nat64, vec { 2 : nat64 }, vec {}, vec {})");
+    check(test,
+          fox_integer("SELECT folder_ns = received_ns FROM messages WHERE "
+                      "uid = 2") == 1,
+          "Spam's window started at the move");
+    expect_equal(test, move(test, "vec { 2 }", 0),
+                 "(1 : nat64, vec { 2 : nat64 }, vec {}, vec {})");
+    arrived(test, "2", 0);
+    inbox_days(test, 0);
   }
   {
     const std::string test = "mail from a blocked envelope sender keeps its "

@@ -504,7 +504,7 @@ export const stopSelecting = (page: Page) =>
 // What a download shows while it runs, below the bar. Gone once it has
 // ended, its thaw included: the navigation's button is enabled again then.
 export const downloadStatus = (page: Page) =>
-  page.locator('.notices').getByRole('status')
+  page.locator('.notices .download-status')
 
 async function searchIn(field: Locator, text: string): Promise<void> {
   await field.fill(text)
