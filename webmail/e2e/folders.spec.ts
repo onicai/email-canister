@@ -2071,6 +2071,16 @@ test('Retention asks before a shorter time moves mail there is now, and Cancel c
   await expect(settings.getByRole('status')).toHaveText('Saved.')
   expect(asked).toHaveLength(2)
   expect((await alice.mail_retention('alice')).inbox_days).toBe(14n)
+  await expect
+    .poll(async () => {
+      const { items } = await alice.mail_list('alice', {
+        folder: FOLDER_TRASH,
+        cursor: [],
+        limit: 100n,
+      })
+      return items.some((m) => m.uid === uid)
+    })
+    .toBe(true)
   // No question where the mail there is now stays
   await settings.getByLabel('Inbox').selectOption('30')
   await save.click()

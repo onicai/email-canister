@@ -213,6 +213,7 @@ void test_retention(MockIC &) {
 
     set_windows(test, 0, 0, 30, 30);
     keep(test, 3, false);
+    arrived(test, 3, 0);
     expect(test, move(test, 4, 0), "(1 : nat64");
     expect(test, move(test, 5, 0), "(1 : nat64");
     for (const std::string &id : {queued, accepted})
