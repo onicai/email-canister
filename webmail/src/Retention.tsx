@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { errorText, type Mailbox, type Retention } from './api'
+import { errorText, type Leaving, type Mailbox, type Retention } from './api'
 import { ChangeForm } from './Busy'
 import { IconButton } from './Buttons'
 import { messages } from './format'
@@ -149,6 +149,27 @@ export function RetentionLine({
   )
 }
 
+// What to ask before a save that moves or deletes mail there is now: how much
+// of each box, how old and where it goes. '' when all of it stays.
+function saveQuestion(draft: Retention, leaving: Leaving): string {
+  const going = BOXES.filter(({ box }) => leaving[box] > 0n)
+  if (going.length === 0) return ''
+  const lines = going.map(({ box, name, field }) => {
+    const count = Number(leaving[box])
+    const one = count === 1
+    const goes =
+      box === 'inbox'
+        ? one
+          ? 'moves to Trash'
+          : 'move to Trash'
+        : one
+          ? 'is deleted for good'
+          : 'are deleted for good'
+    return `${name}: ${messages(count, '1 message')} older than ${daysText(draft[field])} ${goes}.`
+  })
+  return ['Save these times? This starts at once:', ...lines].join('\n')
+}
+
 // How long each box keeps mail, for every member of the mailbox
 export function RetentionSettings({
   backend,
@@ -162,6 +183,16 @@ export function RetentionSettings({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+
+  // Whether this mailbox's page is still open: the question never shows over
+  // another, and mail that would go then stays
+  const open = useRef(false)
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -185,6 +216,9 @@ export function RetentionSettings({
     if (!draft) return
     setBusy(true)
     try {
+      const leaving = await backend.mail_retention_preview(draft)
+      const question = saveQuestion(draft, leaving)
+      if (question && !(open.current && window.confirm(question))) return
       await backend.mail_retention_set(draft)
       setSaved(draft)
       onSaved(draft)

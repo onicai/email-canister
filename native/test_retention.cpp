@@ -115,6 +115,15 @@ std::string send(const std::string &test, const std::string &client_id) {
   return sent.substr(1, sent.find_first_of(" :)") - 1);
 }
 
+void expect_leaving(const std::string &test, const std::string &asked,
+                    int inbox, int sent, int spam, int trash) {
+  const std::string reply = CALL(test, mail_retention_preview, asked, USER_A);
+  expect(test, reply, "inbox = " + std::to_string(inbox) + " : nat64");
+  expect(test, reply, "sent = " + std::to_string(sent) + " : nat64");
+  expect(test, reply, "spam = " + std::to_string(spam) + " : nat64");
+  expect(test, reply, "trash = " + std::to_string(trash) + " : nat64");
+}
+
 int64_t sent_count() { return owl_integer("SELECT count(*) FROM outbox"); }
 
 } // namespace
@@ -164,6 +173,53 @@ void test_retention(MockIC &) {
   }
 
   CALL("seed owl's mailbox", dev_seed, "(\"owl\", 1, 6)", CONTROLLER);
+  TRAPS("a stranger cannot ask what windows would delete",
+        mail_retention_preview, windows(1, 1, 1, 1), USER_B,
+        "no such mailbox for this principal");
+  TRAPS("windows asked about are at most 3650 days", mail_retention_preview,
+        windows(1, 1, 1, 3651), USER_A, "at most 3650 days");
+  {
+    const std::string test = "asked first, new windows say what mail they "
+                             "would move or delete now, and take none";
+    set_windows(test, 0, 0, 30, 30);
+    arrived(test, 1, 40);
+    arrived(test, 2, 10);
+    arrived(test, 3, 40);
+    keep(test, 3, true);
+    expect(test, move(test, 4, 1), "(1 : nat64");
+    expect(test, move(test, 5, 2), "(1 : nat64");
+    const auto now = static_cast<int64_t>(IC_API::time());
+    const std::string old = std::to_string(now - 5 * k_day);
+    exec(test, "UPDATE messages SET folder_ns = " + old + " WHERE uid = 4");
+    exec(test, "UPDATE messages SET folder_ns = " + old + " WHERE uid = 5");
+    const std::string queued = send(test, "p1");
+    const std::string accepted = send(test, "p2");
+    exec(test, "UPDATE outbox SET created_ns = " + old);
+    exec(test, "UPDATE outbox SET state = 2 WHERE id = " + accepted);
+
+    expect_leaving(test, windows(7, 3, 3, 3), 2, 1, 1, 1);
+    expect_leaving(test, windows(30, 6, 6, 6), 1, 0, 0, 0);
+    expect_leaving(test, windows(0, 0, 0, 0), 0, 0, 0, 0);
+    check(test, folder_of(1) == 0 && folder_of(4) == 1 && sent_count() == 2,
+          "asking took mail");
+    // What the present windows take goes in any case
+    set_windows(test, 30, 4, 4, 30);
+    expect_leaving(test, windows(7, 3, 3, 3), 1, 0, 0, 1);
+    // Nothing goes at once where an upgrade has just started the windows
+    CALL(test, dev_retention_since, "(" + std::to_string(now) + ")",
+         CONTROLLER);
+    expect_leaving(test, windows(7, 3, 3, 3), 0, 0, 0, 1);
+    CALL(test, dev_retention_since, "(0)", CONTROLLER);
+
+    set_windows(test, 0, 0, 30, 30);
+    keep(test, 3, false);
+    arrived(test, 3, 0);
+    expect(test, move(test, 4, 0), "(1 : nat64");
+    expect(test, move(test, 5, 0), "(1 : nat64");
+    for (const std::string &id : {queued, accepted})
+      CALL(test, mail_outbox_delete, "(\"owl\", " + id + ")", USER_A);
+    clean(test);
+  }
   {
     const std::string test = "Inbox mail past its window moves to Trash, "
                              "where Trash's window starts";

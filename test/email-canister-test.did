@@ -161,6 +161,9 @@ type Retention = record {
     spam_days : nat64;
     trash_days : nat64;
 };
+// How many messages of each box a Retention would move or delete now, beyond
+// those past the present one
+type Leaving = record { inbox : nat64; sent : nat64; spam : nat64; trash : nat64 };
 type FolderRequest = record { folder : nat64; cursor : opt nat64; limit : nat64 };
 type SearchRequest = record { "query" : text; folder : nat64; cursor : opt nat64; limit : nat64 };
 // Mail from a blocked address goes to Spam
@@ -529,6 +532,8 @@ service : () -> {
     // The room the mailbox's new events start with
     "mail_meeting_preset_set" : (text, MeetingPreset) -> ();
     "mail_retention" : (text) -> (Retention) query;
+    // What mail_retention_set would move or delete now
+    "mail_retention_preview" : (text, Retention) -> (Leaving) query;
     // A shorter window applies within minutes: the mail past it moves to
     // Trash or is deleted then
     "mail_retention_set" : (text, Retention) -> ();

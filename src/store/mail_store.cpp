@@ -1011,6 +1011,47 @@ bool set_retention(int64_t mailbox, const Retention &r) {
          (!due || clean_soon(mailbox));
 }
 
+// Those of k_expired_filed and k_expired_inbox, from ?3 on
+const char *const k_leaving_filed =
+    "SELECT count(*) FROM messages WHERE folder != 0 AND folder = ?1 "
+    "AND folder_ns < ?2 AND folder_ns >= ?3";
+const char *const k_leaving_inbox =
+    "SELECT count(*) FROM messages WHERE folder = 0 AND kept = 0 "
+    "AND max(received_ns, folder_ns) < ?2 AND max(received_ns, folder_ns) >= ?3";
+
+std::optional<Leaving> leaving(const Mailbox &box, const Retention &asked,
+                               int64_t now_ns) {
+  const std::optional<Retention> r = retention(box.id);
+  if (!r) return std::nullopt;
+  // The starts of the windows that end under `asked` alone, from the first to
+  // before the second: none when that is no later
+  const auto span = [now_ns](int64_t days, int64_t asked_days,
+                             int64_t since_ns) {
+    const int64_t none = std::numeric_limits<int64_t>::min();
+    return std::pair{cutoff(days, now_ns, since_ns).value_or(none),
+                     cutoff(asked_days, now_ns, since_ns).value_or(none)};
+  };
+  const auto count = [&box](const char *sql, int64_t folder,
+                            std::pair<int64_t, int64_t> starts) -> int64_t {
+    db::Stmt select(box.file, sql);
+    if (!select) return -1;
+    select.integer(1, folder)
+        .integer(2, starts.second)
+        .integer(3, starts.first);
+    return select.row() ? select.column_integer(0) : -1;
+  };
+  const auto sent = span(r->sent_days, asked.sent_days, r->since_ns);
+  Leaving l;
+  l.inbox = count(k_leaving_inbox, Inbox,
+                  span(r->inbox_days, asked.inbox_days, r->since_ns));
+  l.sent = outbox_count_expiring(box, sent.first, sent.second);
+  l.spam = count(k_leaving_filed, Spam, span(r->spam_days, asked.spam_days, 0));
+  l.trash =
+      count(k_leaving_filed, Trash, span(r->trash_days, asked.trash_days, 0));
+  if (std::min({l.inbox, l.sent, l.spam, l.trash}) < 0) return std::nullopt;
+  return l;
+}
+
 std::optional<int64_t> expires_ns(const Retention &r, const Summary &s) {
   if (s.kept) return std::nullopt;
   switch (s.folder) {

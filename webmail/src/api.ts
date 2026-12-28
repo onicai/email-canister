@@ -214,6 +214,13 @@ export type SendingState = {
     found: boolean
   }[]
 }
+// How many messages of each box a Retention would move or delete now
+export type Leaving = {
+  inbox: bigint
+  sent: bigint
+  spam: bigint
+  trash: bigint
+}
 // How many days each box keeps mail, 0 for ever: Inbox mail then moves to
 // Trash, the rest is deleted
 export type Retention = {
@@ -337,6 +344,7 @@ export type Mailbox = {
   mail_unblock(address: string): Promise<boolean>
   mail_blocked(): Promise<Blocked[]>
   mail_retention(): Promise<Retention>
+  mail_retention_preview(retention: Retention): Promise<Leaving>
   mail_retention_set(retention: Retention): Promise<void>
   mail_send(request: SendRequest): Promise<bigint>
   mail_outbox_list(request: {

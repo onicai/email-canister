@@ -87,6 +87,9 @@ struct OutboxSummary {
 // many, or -1.
 int64_t outbox_expire(const Mailbox &box, int64_t before_ns, int64_t limit,
                       bool remove);
+// How many such messages are from `from_ns` up to `before_ns`, or -1
+int64_t outbox_count_expiring(const Mailbox &box, int64_t from_ns,
+                              int64_t before_ns);
 
 struct OutboxPage {
   std::vector<OutboxSummary> items;
