@@ -112,7 +112,9 @@ The settings can name a **sending canister** (`sender`): one canister through wh
 
 - It sees all mail that goes out, so it takes the approvals and the wait of `settings`, as every change of the settings does.
 - It is for all deployments or none. Each upgrade puts it in place of a bridge that a controller set with `admin_set_bridge`, so name none while one of your deployments has to keep its own.
-- New settings reach a deployment with its next upgrade only. To move one at once, a controller of it calls `admin_set_bridge`.
+- New settings reach a deployment with its next upgrade only, and one that runs the newest release already waits for the release after it. To move one at once, a controller of it calls `admin_set_bridge`. The manager never does. Where it is the only controller, approve a `hand_back` first, and let the manager take the deployment over again afterwards.
+- Change it only while no release is on its way. The next installation reads the settings of that moment, so a mistake would reach the groups that are left without a check of the first ones. After an upgrade that brings another sending canister, send a mail from a deployment of group 1 before you confirm the group: the manager's own checks do not send one.
+- An upgrade has to stop the backend, which cannot stop while the sending canister leaves a call of it without an answer. Such an upgrade fails, and pauses the queue. As all deployments share the sending canister, its controller then has to end those calls first: repair it, or uninstall its code.
 - Taking it out of the settings changes no bridge: the deployments keep sending through it until a controller sets another one.
 - Going back to a snapshot brings back the bridge of that time.
 
