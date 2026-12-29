@@ -50,10 +50,17 @@ rm -rf vendor/email-canister
 unzip -q email-canister_vX.Y.Z.zip -d vendor
 mv vendor/email-canister_vX.Y.Z vendor/email-canister
 sha256sum vendor/email-canister/build/email-canister.wasm
+```
+
+The last command prints the sha256 that the release's title names. If it prints another, download the zip again. Then set it as the backend's `sha256` in `icp.yaml`: this is the pin.
+
+Only when your webmail is [the webmail as one wasm](webmail-canister.md), check and pin that too:
+
+```bash
 sha256sum vendor/email-canister/build/webmail.wasm
 ```
 
-The last two commands print the sha256 of the backend and of the webmail as one wasm. The first must be the one in the release's title, and the second the one in its upgrade notes. If either differs, download the zip again. Then set the first as the backend's `sha256` in `icp.yaml`: this is the pin. When your webmail is [the webmail as one wasm](webmail-canister.md), pin the second as the webmail's `sha256` too.
+It prints the sha256 of `webmail.wasm` that the upgrade notes name. Set it as the webmail's `sha256` in `icp.yaml`. Releases before v1.3.0rc1 have no such file.
 
 ## 4. Upgrade the backend
 
