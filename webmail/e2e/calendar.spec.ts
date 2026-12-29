@@ -2023,19 +2023,19 @@ test('guests are invited, told of changes, and their answers show', async ({
     /pal@example\.org\s*no answer yet/,
   ])
 
-  // A guest taken off is told it is cancelled; the others get the change
+  // A guest taken off is told it is canceled; the others get the change
   await dialog(page)
     .getByRole('button', { name: 'Remove pal@example.org' })
     .click()
   await dialog(page).getByRole('button', { name: 'Save' }).click()
   await dialog(page)
     .getByRole('group', {
-      name: 'Send the change to 1 guest, and tell 1 guest taken off it is cancelled?',
+      name: 'Send the change to 1 guest, and tell 1 guest taken off it is canceled?',
     })
     .getByRole('button', { name: 'Save and send' })
     .click()
   await expect(dialog(page)).toBeHidden()
-  expect(await sentTo('Cancelled: Board games')).toEqual([['pal@example.org']])
+  expect(await sentTo('Canceled: Board games')).toEqual([['pal@example.org']])
   // Newest first
   expect(await sentTo('Invitation: Board games')).toEqual([
     ['friend@example.org'],
@@ -2052,7 +2052,7 @@ test('guests are invited, told of changes, and their answers show', async ({
   await dialog(page).getByRole('button', { name: 'Delete' }).click()
   await dialog(page)
     .getByRole('group', {
-      name: 'Delete the event, and tell 1 guest it is cancelled?',
+      name: 'Delete the event, and tell 1 guest it is canceled?',
     })
     .getByRole('button', { name: 'Delete and tell' })
     .click()
@@ -2060,7 +2060,7 @@ test('guests are invited, told of changes, and their answers show', async ({
   await expect(
     month(page).getByRole('button', { name: /Board games/ })
   ).toHaveCount(0)
-  expect(await sentTo('Cancelled: Board games')).toContainEqual([
+  expect(await sentTo('Canceled: Board games')).toContainEqual([
     'friend@example.org',
   ])
   await context.close()
@@ -2101,7 +2101,7 @@ test('an event another organizer wrote shows its guests and tells them nothing',
   await expect(
     month(page).getByRole('button', { name: /Their meeting/ })
   ).toHaveCount(0)
-  expect(await sentTo('Cancelled: Their meeting')).toEqual([])
+  expect(await sentTo('Canceled: Their meeting')).toEqual([])
   await context.close()
 })
 
@@ -2173,7 +2173,7 @@ test('an invitation without an organizer is deleted and tells no one', async ({
   await expect(month(page).getByRole('button', { name: /Picnic/ })).toHaveCount(
     0
   )
-  expect(await sentTo('Cancelled: Picnic')).toEqual([])
+  expect(await sentTo('Canceled: Picnic')).toEqual([])
   await context.close()
 })
 

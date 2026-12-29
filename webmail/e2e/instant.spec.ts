@@ -1,5 +1,5 @@
 // The webmail tests of changes that show at once, before the canister has made
-// them: a star, Keep for ever, read and unread.
+// them: a star, Keep forever, read and unread.
 // Each spec file runs on a backend of its own (freshBackend in support.ts).
 
 import { expect, type Page, test } from '@playwright/test'
@@ -52,7 +52,7 @@ async function storedAs(query: string) {
   return items[0]
 }
 
-test('a star and Keep for ever show at once, and can be taken back before they are stored', async ({
+test('a star and Keep forever show at once, and can be taken back before they are stored', async ({
   browser,
 }) => {
   deliver({ subject: 'Instant ibis', body: '<p>An ibis.</p>' })
@@ -67,7 +67,7 @@ test('a star and Keep for ever show at once, and can be taken back before they a
     'aria-pressed',
     'true'
   )
-  await rowAction(page, 'Instant ibis', 'Keep for ever')
+  await rowAction(page, 'Instant ibis', 'Keep forever')
   await expect(named(page, 'Stop keeping: Instant ibis')).toBeVisible()
   await nothingBusy(page)
   // Taken off again: the second waits, so that the canister gets them in order
@@ -116,7 +116,7 @@ test('a change shown at once that is refused goes back as it was, with the reaso
   ).toBeVisible()
 
   const keeping = await hold(page, 'mail_keep', { refuse: true })
-  await reader(page).getByRole('button', { name: 'Keep for ever' }).click()
+  await reader(page).getByRole('button', { name: 'Keep forever' }).click()
   await expect(
     reader(page).getByRole('button', { name: 'Stop keeping' })
   ).toBeVisible()
@@ -146,7 +146,7 @@ test('at phone width a refusal that comes while a message is open shows in a not
   await context.close()
 })
 
-test('a Delete waits for the Keep for ever before it, so its Undo keeps the message again', async ({
+test('a Delete waits for the Keep forever before it, so its Undo keeps the message again', async ({
   browser,
 }) => {
   deliver({ subject: 'Instant jay', body: '<p>A jay.</p>' })
@@ -155,9 +155,9 @@ test('a Delete waits for the Keep for ever before it, so its Undo keeps the mess
   await searchShows(page, 'jay', 'Instant jay', 1)
   const moves = watch(page, 'mail_move')
   const keeping = await hold(page, 'mail_keep')
-  await rowAction(page, 'Instant jay', 'Keep for ever')
+  await rowAction(page, 'Instant jay', 'Keep forever')
   await rowAction(page, 'Instant jay', 'Stop keeping')
-  await rowAction(page, 'Instant jay', 'Keep for ever')
+  await rowAction(page, 'Instant jay', 'Keep forever')
   await rowAction(page, 'Instant jay', 'Delete')
   await page.waitForTimeout(500)
   expect(moves).toHaveLength(0)
@@ -181,7 +181,7 @@ test('a message another member kept meanwhile shows as kept once this one keeps 
   const alice = await asAlice()
   await alice.mail_keep('alice', [(await storedAs('knot')).uid], true)
   const keeping = await hold(page, 'mail_keep', { late: true })
-  await rowAction(page, 'Instant knot', 'Keep for ever')
+  await rowAction(page, 'Instant knot', 'Keep forever')
   await keeping.seen
   keeping.release()
   // Longer than the reply takes to show
@@ -264,7 +264,7 @@ test('ticked messages and a swipe show their change at once too', async ({
   for (const n of [1, 2])
     deliver({ subject: `Instant dunlin ${n}`, body: '<p>A dunlin.</p>' })
   await waitDrained()
-  // A swipe to the right is Keep for ever
+  // A swipe to the right is Keep forever
   const alice = await asAlice()
   await alice.mail_swipes_set({ left: 0n, right: 2n })
   const { context, page } = await signedIn(browser, USER_A, { hasTouch: true })
@@ -282,7 +282,7 @@ test('ticked messages and a swipe show their change at once too', async ({
 
   const keeping = await hold(page, 'mail_keep')
   await swipeRow(page, 'Instant dunlin 1', 0.6)
-  await expect(page.getByRole('img', { name: 'Kept for ever' })).toHaveCount(1)
+  await expect(page.getByRole('img', { name: 'Kept forever' })).toHaveCount(1)
   await nothingBusy(page)
   keeping.release()
   await expect.poll(async () => (await storedAs('dunlin 1')).kept).toBe(true)
@@ -305,7 +305,7 @@ test('sent mail is kept at once too, and goes back when that is refused', async 
   const { context, page } = await signedIn(browser, USER_A)
   await navItem(page, 'Sent')
   await messageRow(page, 'Instant osprey').click()
-  const keep = reader(page).getByRole('button', { name: 'Keep for ever' })
+  const keep = reader(page).getByRole('button', { name: 'Keep forever' })
   const stop = reader(page).getByRole('button', { name: 'Stop keeping' })
   const refusing = await hold(page, 'mail_outbox_keep', { refuse: true })
   await keep.click()

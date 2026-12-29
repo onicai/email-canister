@@ -1246,10 +1246,10 @@ function EventDialog({
 
   const question =
     asking === 'delete'
-      ? `Delete the event, and tell ${guestCount(stored.length)} it is cancelled?`
+      ? `Delete the event, and tell ${guestCount(stored.length)} it is canceled?`
       : f.guests.length > 0
-        ? `Send ${isNew ? 'the invitation' : 'the change'} to ${guestCount(f.guests.length)}${removed.length > 0 ? `, and tell ${guestCount(removed.length)} taken off it is cancelled` : ''}?`
-        : `Tell ${guestCount(removed.length)} taken off it is cancelled?`
+        ? `Send ${isNew ? 'the invitation' : 'the change'} to ${guestCount(f.guests.length)}${removed.length > 0 ? `, and tell ${guestCount(removed.length)} taken off it is canceled` : ''}?`
+        : `Tell ${guestCount(removed.length)} taken off it is canceled?`
 
   const label = isNew ? 'New event' : 'Event'
   return (

@@ -1910,7 +1910,7 @@ test('an Undo whose move back is refused part way says what moved back, and leav
       `received_ns = ${BigInt(Date.now()) * 1_000_000n}")`
   )
   const vera = await asUser(VERA, env.url, env.backend)
-  // Kept for ever, which the move to Spam ends and the Undo puts back
+  // Kept forever, which the move to Spam ends and the Undo puts back
   const { items: seeded } = await vera.mail_list('stilt', {
     folder: FOLDER_INBOX,
     cursor: [],
@@ -2015,7 +2015,7 @@ test('an Undo keeps again more kept mail than one call takes', async ({
   await context.close()
 })
 
-test('a new mailbox keeps Inbox and Sent mail for ever, and Spam takes old mail from it with an Undo', async ({
+test('a new mailbox keeps Inbox and Sent mail forever, and Spam takes old mail from it with an Undo', async ({
   browser,
 }) => {
   deliver({ subject: 'Olden ouzel', body: '<p>An ouzel.</p>', to: 'bob' })
@@ -2025,7 +2025,7 @@ test('a new mailbox keeps Inbox and Sent mail for ever, and Spam takes old mail 
   backdate('bob', uid, 'received_ns', 400)
   const { context, page } = await signedIn(browser, USER_B)
   const line = page.locator('.retention-line')
-  await expect(line).toContainText('Mail here is kept for ever.')
+  await expect(line).toContainText('Mail here is kept forever.')
   await rowAction(page, 'Olden ouzel', 'Spam')
   const note = page.getByTestId('toast')
   await expect(note.locator('span')).toContainText('Message moved to Spam')
@@ -2033,7 +2033,7 @@ test('a new mailbox keeps Inbox and Sent mail for ever, and Spam takes old mail 
   await expect(messageRow(page, 'Olden ouzel')).toBeVisible()
 
   await folder(page, 'Sent')
-  await expect(line).toContainText('Mail here is kept for ever.')
+  await expect(line).toContainText('Mail here is kept forever.')
   for (const box of ['Spam', 'Trash']) {
     await folder(page, box)
     await expect(line).toContainText('Mail here is deleted after 30 days.')
@@ -2193,7 +2193,7 @@ test('expired Inbox mail moves to Trash at the daily sweep', async () => {
     .toBe(true)
 })
 
-test('a member keeps a message for ever, past its window, and its row says so', async ({
+test('a member keeps a message forever, past its window, and its row says so', async ({
   browser,
 }) => {
   deliver({ subject: 'Kept gannet', body: '<p>A gannet.</p>' })
@@ -2202,12 +2202,12 @@ test('a member keeps a message for ever, past its window, and its row says so', 
   const uid = await uidOf(alice, 'alice', 'Kept gannet')
   const { context, page } = await signedIn(browser, USER_A)
   await openMail(page, 'gannet')
-  await page.getByRole('button', { name: 'Keep for ever', exact: true }).click()
+  await page.getByRole('button', { name: 'Keep forever', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Stop keeping' })
   ).toHaveAttribute('aria-pressed', 'true')
   await expect(
-    messageRow(page, 'Kept gannet').getByRole('img', { name: 'Kept for ever' })
+    messageRow(page, 'Kept gannet').getByRole('img', { name: 'Kept forever' })
   ).toBeVisible()
   await expect
     .poll(async () => (await alice.mail_get('alice', uid)).summary.kept)
@@ -2255,7 +2255,7 @@ test('Spam from the reader of mail kept after it opened, then Undo, keeps it aga
   const { context, page } = await signedIn(browser, USER_A)
   await openMail(page, 'petrel')
   // Kept after the reader read it, so its own copy says not kept
-  await page.getByRole('button', { name: 'Keep for ever', exact: true }).click()
+  await page.getByRole('button', { name: 'Keep forever', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Stop keeping' })
   ).toHaveAttribute('aria-pressed', 'true')
@@ -2286,7 +2286,7 @@ test('a Delete while a Keep is under way, then Undo, keeps the mail again', asyn
   await openMail(page, 'shearwater')
   // The canister keeps it, and its reply waits
   const keeping = await hold(page, 'mail_keep', { late: true })
-  await page.getByRole('button', { name: 'Keep for ever', exact: true }).click()
+  await page.getByRole('button', { name: 'Keep forever', exact: true }).click()
   await keeping.seen
   const moves = watch(page, 'mail_move')
   await rowAction(page, 'Hasty shearwater', 'Delete')
@@ -2491,7 +2491,7 @@ test('on a touch screen a swipe right in Spam is Not spam, Trash has no swipes, 
   await context.close()
 })
 
-test('Swipe actions… in the account menu sets what each side does, Keep for ever and None among them', async ({
+test('Swipe actions… in the account menu sets what each side does, Keep forever and None among them', async ({
   browser,
 }) => {
   deliver({ subject: 'Chosen whimbrel', body: '<p>A whimbrel.</p>' })
@@ -2667,7 +2667,7 @@ async function chooseSwipes(browser: Browser) {
   await other.context.close()
 }
 
-test("an Inbox row's hover actions are Delete, Spam, Keep for ever, which shows when it is on, and Mark read; a Spam row's are Not spam and Delete forever", async ({
+test("an Inbox row's hover actions are Delete, Spam, Keep forever, which shows when it is on, and Mark read; a Spam row's are Not spam and Delete forever", async ({
   browser,
 }) => {
   deliver({
@@ -2687,7 +2687,7 @@ test("an Inbox row's hover actions are Delete, Spam, Keep for ever, which shows 
     row
       .locator('.row-actions button')
       .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('title')))
-  ).resolves.toEqual(['Delete', 'Spam', 'Keep for ever', 'Mark read'])
+  ).resolves.toEqual(['Delete', 'Spam', 'Keep forever', 'Mark read'])
   // The four fit in the row, right of the sender's name
   const actions = await row.locator('.row-actions').boundingBox()
   const area = await row.boundingBox()
@@ -2695,7 +2695,7 @@ test("an Inbox row's hover actions are Delete, Spam, Keep for ever, which shows 
   expect(actions.x + actions.width).toBeLessThanOrEqual(area.x + area.width)
   expect(actions.width).toBeLessThan(area.width / 2)
 
-  await rowAction(page, 'Hovered gadwall', 'Keep for ever')
+  await rowAction(page, 'Hovered gadwall', 'Keep forever')
   const stop = row.getByRole('button', {
     name: 'Stop keeping: Hovered gadwall',
   })
@@ -2733,7 +2733,7 @@ test("an Inbox row's hover actions are Delete, Spam, Keep for ever, which shows 
   await page.emulateMedia({ forcedColors: 'none' })
   await rowAction(page, 'Hovered gadwall', 'Stop keeping')
   await expect(
-    row.getByRole('button', { name: 'Keep for ever: Hovered gadwall' })
+    row.getByRole('button', { name: 'Keep forever: Hovered gadwall' })
   ).toHaveAttribute('aria-pressed', 'false')
 
   // Spam from the row blocks the sender, as from the reader

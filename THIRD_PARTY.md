@@ -1,6 +1,6 @@
 # Third-party code
 
-| Component | Where | Licence |
+| Component | Where | License |
 |---|---|---|
 | SQLite 3.54.1, with FTS5 | `vendor/sqlite3/` | Public domain |
 | libetpan, commit `13c00bd3` (RFC 5322 and MIME parsers only) | `vendor/libetpan/`, local changes in `PATCHES.md` | BSD-3-Clause, see `vendor/libetpan/COPYRIGHT` |

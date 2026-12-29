@@ -841,7 +841,7 @@ std::optional<std::string> answer_of(const Mailbox &box, const std::string &uid,
     state = select.column_integer(3);
     sequence = select.column_integer(4);
   }
-  if (state == CalledOff) return "the invitation is cancelled";
+  if (state == CalledOff) return "the invitation is canceled";
   if (state != Unanswered && state != Accepted) return "no such invitation";
   if (out.organizer.empty())
     return "this invitation cannot be answered by mail";

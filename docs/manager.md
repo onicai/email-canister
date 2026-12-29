@@ -39,7 +39,7 @@ The settings name the approvers, how many of them each kind of action needs, and
 - A proposal says in full what it does, and has a hash. An approval names both the proposal and its hash, so that nobody approves something else than they read. Work the hash out yourself from the text you read, as one node answers a query: `printf '%s\n%s\n%s' <the manager's id> <the proposal's id> '<the text>' | shasum -a 256`. The text never has a quote in it: do not paste one that does.
 - Proposing counts for no approval. The proposer approves like everyone else.
 - The wait starts with the last approval needed. An approver who is taken off takes their approvals of open proposals with them. When the settings change, the wait of every open proposal starts again, and so does the time after which it expires.
-- One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Cancelling an approved release withdraws it for good, as a version and a wasm are approved only once: a corrected release takes a new version. And an approved restore or hand-back can be cancelled until it begins.
+- One approver can cancel a proposal while it waits, but not one that takes them off the approvers. Canceling an approved release withdraws it for good, as a version and a wasm are approved only once: a corrected release takes a new version. And an approved restore or hand-back can be canceled until it begins.
 - A proposal without enough approvals expires. New settings end every other proposal for settings, as it would undo the change.
 - An urgent release and a restore need at least the approvals of a release. New settings need at least the approvals and the wait of every other action, so that they are no way around them.
 - A pause stops upgrades from starting. It does not stop proposals. Going on ends every other proposal to go on, so that none of them can end a later pause.
@@ -102,7 +102,7 @@ The settings can name a **creator**: a canister that makes empty canisters, for 
 - A setup that fails stops there, and pauses nothing. The manager does not try the same canisters again, and refuses them in another request. `upgrades` says what went wrong. The canisters stay under the manager, with cycles in them.
 - What comes next is worked out anew each time: a `restore` or `hand_back`, then an urgent release, then new deployments in the order they came, then other releases. A pause holds up all but the first.
 - When a call fails before anything is installed, the setup goes back to wait, from a minute up to an hour, and holds nobody up. After a day of that it gives up, and at once when the program itself refuses to be installed. Once its backend is installed, it goes on to its end like an upgrade, and gives up after `hold_seconds` without an answer.
-- The new webmail has a plain look, with the mail domain as its name. Its admin changes the names, the main colour and the logo on the Admin page.
+- The new webmail has a plain look, with the mail domain as its name. Its admin changes the names, the main color and the logo on the Admin page.
 - The new backend is told the ids of its webmail and of the canister on its mail domain, as every upgrade tells it. From them it checks its own names, registers them, and shows its admin which DNS records are missing. The manager has no part in that.
 - An approver can still add a deployment that the creator did not make, with `add_deployment`.
 
@@ -152,7 +152,7 @@ It looks for work each minute, on a timer, and at once after an approval, a conf
 
 ## Its data
 
-Everything is in one SQLite file in stable memory, which survives the manager's own upgrades. An approver downloads it with `backup`, in pieces; a copy opens in any SQLite tool. `events` is the log of what was proposed, approved, cancelled and done. The database refuses to change or delete an event.
+Everything is in one SQLite file in stable memory, which survives the manager's own upgrades. An approver downloads it with `backup`, in pieces; a copy opens in any SQLite tool. `events` is the log of what was proposed, approved, canceled and done. The database refuses to change or delete an event.
 
 ## The creator
 

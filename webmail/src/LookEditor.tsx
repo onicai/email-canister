@@ -155,7 +155,7 @@ function LookForm({ backend, look }: { backend: Backend; look: Look }) {
           />
         </label>
         <label className="row">
-          Main colour
+          Main color
           <input
             type="color"
             value={colour}

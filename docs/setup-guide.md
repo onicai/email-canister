@@ -129,7 +129,7 @@ node vendor/email-canister/webmail/brand.mjs \
 icp deploy webmail --environment ic
 ```
 
-Without a brand of your own, the webmail has its default look: the email-canister logo and icons, in the onicai brand's colours, with "email-canister" in the browser tab and "Mail" on the sign-in page. To show your own name, logo and colours instead, put a `brand.json` and your files in a `brand/` folder, as `vendor/email-canister/webmail/README.md` describes, and add `--brand brand` to the `node` command. To replace only the logo, start from a copy of `vendor/email-canister/webmail/default-brand/` and follow that README's steps, which include deleting the copy's `manifest.json`. The script writes the settings into `settings.json` and writes `.well-known/ic-smtp-canister-id`, which names the backend. To have the webmail also answer on an address of your own, such as `mail.example.com`, see step 9.
+Without a brand of your own, the webmail has its default look: the email-canister logo and icons, in the onicai brand's colors, with "email-canister" in the browser tab and "Mail" on the sign-in page. To show your own name, logo and colors instead, put a `brand.json` and your files in a `brand/` folder, as `vendor/email-canister/webmail/README.md` describes, and add `--brand brand` to the `node` command. To replace only the logo, start from a copy of `vendor/email-canister/webmail/default-brand/` and follow that README's steps, which include deleting the copy's `manifest.json`. The script writes the settings into `settings.json` and writes `.well-known/ic-smtp-canister-id`, which names the backend. To have the webmail also answer on an address of your own, such as `mail.example.com`, see step 9.
 
 The release also has this webmail as one wasm, which shows on the IC which release runs and lets nobody upload files: see [The webmail as one wasm](webmail-canister.md). It can be the domain canister of step 6 too. The rest of this guide is the same.
 
@@ -265,7 +265,7 @@ Each mailbox is created with its first member, by the ID that person's "Not acti
 
 Everyone else signs in once and sends you the ID their page shows. The ID belongs to this webmail's sign-in origin: someone who reads mail on another deployment has another ID here, so ask for the one this webmail shows. Add more members to a mailbox to share it, by name once they are under People; "How people get their mail" in the Admin page walks through both.
 
-**A new mailbox keeps Inbox and Sent mail for ever.** Mail in Spam and Trash is deleted after 30 days, and deleted mail cannot be brought back. Any member can change this for the mailbox at any time, under Retention in the webmail: each box keeps mail for a number of days, or for ever. A mailbox created before this default keeps the windows it had, 30 days in each box unless a member changed them. As mail that is kept fills the mailbox, the webmail warns its members when it is 80% full, and again at 95%.
+**A new mailbox keeps Inbox and Sent mail forever.** Mail in Spam and Trash is deleted after 30 days, and deleted mail cannot be brought back. Any member can change this for the mailbox at any time, under Retention in the webmail: each box keeps mail for a number of days, or forever. A mailbox created before this default keeps the windows it had, 30 days in each box unless a member changed them. As mail that is kept fills the mailbox, the webmail warns its members when it is 80% full, and again at 95%.
 
 ### Meeting rooms (optional)
 

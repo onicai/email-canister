@@ -125,7 +125,7 @@ export function StarButton({
 }
 
 export const keepLabel = (kept: boolean) =>
-  kept ? 'Stop keeping' : 'Keep for ever'
+  kept ? 'Stop keeping' : 'Keep forever'
 
 // A message a member keeps for ever, past its box's window: pressed while it
 // is kept

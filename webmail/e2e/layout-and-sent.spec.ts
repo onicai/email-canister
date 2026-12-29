@@ -767,7 +767,7 @@ test('the compose window minimises and fills the screen, keeping what it holds',
   // The title bar names the message
   await expect(window.getByRole('heading')).toHaveText('Window kestrel')
   await window.getByLabel('Message').fill('Hovering.')
-  await window.getByRole('button', { name: 'Minimise' }).click()
+  await window.getByRole('button', { name: 'Minimize' }).click()
   await expect(window.getByLabel('Subject')).toBeHidden()
   const bar = await window.boundingBox()
   if (!bar) throw new Error('no window')
@@ -827,7 +827,7 @@ test('at phone width the list and the open message take turns, and compose fills
     height: 844,
   })
   await expect(window.getByRole('button', { name: 'Full screen' })).toBeHidden()
-  await window.getByRole('button', { name: 'Minimise' }).click()
+  await window.getByRole('button', { name: 'Minimize' }).click()
   const bar = await window.boundingBox()
   if (!bar) throw new Error('no window')
   expect(bar.height).toBeLessThan(80)
@@ -883,7 +883,7 @@ test('on a touch screen the row box and star are large enough to tap', async ({
   // covers nothing
   await page.getByRole('button', { name: 'Compose' }).click()
   const window = page.getByRole('dialog', { name: 'New message' })
-  for (const name of ['Minimise', 'Close']) {
+  for (const name of ['Minimize', 'Close']) {
     const box = await window.getByRole('button', { name }).boundingBox()
     if (!box) throw new Error(`no ${name}`)
     expect(box.width).toBeGreaterThanOrEqual(44)
@@ -911,7 +911,7 @@ test('on a touch screen the row box and star are large enough to tap', async ({
     expect(box.height).toBeGreaterThanOrEqual(44)
   }
   await window.getByRole('radio', { name: 'Text', exact: true }).check()
-  await window.getByRole('button', { name: 'Minimise' }).click()
+  await window.getByRole('button', { name: 'Minimize' }).click()
   const restore = await window
     .getByRole('button', { name: 'Restore' })
     .boundingBox()
@@ -952,7 +952,7 @@ test("on desktop a list row's icons and its hover actions sit on whole pixels", 
   await search(page, 'Gridded')
   const rows = page.locator('li.message-row', { hasText: 'Gridded' })
   await expect(rows).toHaveCount(3)
-  await rowAction(page, 'Gridded second wigeon', 'Keep for ever')
+  await rowAction(page, 'Gridded second wigeon', 'Keep forever')
   // Off the row: a hovered row hides its date, the mark with it
   await page.mouse.move(0, 0)
   const sized = async (icon: Locator) => {
@@ -972,7 +972,7 @@ test("on desktop a list row's icons and its hover actions sit on whole pixels", 
   )
   await sized(
     messageRow(page, 'Gridded second wigeon').getByRole('img', {
-      name: 'Kept for ever',
+      name: 'Kept forever',
     })
   )
   for (const row of await rows.all()) {
@@ -1320,7 +1320,7 @@ test('at phone width Compose floats at the bottom right, opens compose, and give
   await button.click()
   const window = page.getByRole('dialog', { name: 'New message' })
   await expect(window).toBeVisible()
-  await window.getByRole('button', { name: 'Minimise' }).click()
+  await window.getByRole('button', { name: 'Minimize' }).click()
   await expect(button).toBeHidden()
   await window.getByRole('button', { name: 'Close' }).click()
   await expect(window).toHaveCount(0)
@@ -1334,7 +1334,7 @@ test("at phone width the calendar's New event floats above a minimised message",
   const { context, page } = await signedInPhone(browser, USER_A)
   await page.getByRole('button', { name: 'Compose' }).click()
   const window = page.getByRole('dialog', { name: 'New message' })
-  await window.getByRole('button', { name: 'Minimise' }).click()
+  await window.getByRole('button', { name: 'Minimize' }).click()
   await drawerItem(page, 'Calendar')
   const add = page.getByRole('button', { name: 'New event', exact: true })
   await expect(add).toBeVisible()
@@ -1847,7 +1847,7 @@ test('a send refused while the window is minimised opens it to show why', async 
   await send(page)
   await seen
   const window = page.getByRole('dialog', { name: 'New message' })
-  await window.getByRole('button', { name: 'Minimise' }).click()
+  await window.getByRole('button', { name: 'Minimize' }).click()
   await expect(window.getByLabel('Subject')).toBeHidden()
   release()
   await expect(window.getByRole('alert')).toBeVisible()
@@ -2822,7 +2822,7 @@ test('at phone width, while Admin is shown, the drawer marks Admin alone as curr
 
 const KITTIWAKE = '5c'.repeat(32)
 
-test('sent mail is kept for ever, and stopping that asks first, since it may then go for good', async ({
+test('sent mail is kept forever, and stopping that asks first, since it may then go for good', async ({
   browser,
 }) => {
   joinMailbox('kittiwake', KITTIWAKE)
@@ -2840,12 +2840,12 @@ test('sent mail is kept for ever, and stopping that asks first, since it may the
   await folder(page, 'Sent')
   await messageRow(page, 'Kept kittiwake').click()
   await reader(page)
-    .getByRole('button', { name: 'Keep for ever', exact: true })
+    .getByRole('button', { name: 'Keep forever', exact: true })
     .click()
   const stop = reader(page).getByRole('button', { name: 'Stop keeping' })
   await expect(stop).toHaveAttribute('aria-pressed', 'true')
   const mark = messageRow(page, 'Kept kittiwake').getByRole('img', {
-    name: 'Kept for ever',
+    name: 'Kept forever',
   })
   await expect(mark).toBeVisible()
   // The mark's 18px leaves the row's last line at 16px, and the rows below
@@ -2888,7 +2888,7 @@ test("Sent has Refresh in its bar, which fetches the list and the mailboxes' cou
 
 const SHRIKE = '5f'.repeat(32)
 
-test("a Sent row's hover actions are Delete and Keep for ever, and on a touch screen a swipe left deletes it for good once asked, a swipe right does nothing", async ({
+test("a Sent row's hover actions are Delete and Keep forever, and on a touch screen a swipe left deletes it for good once asked, a swipe right does nothing", async ({
   browser,
 }) => {
   const box = await sentMail('shrike', SHRIKE, ['Shrike 1', 'Shrike 2'])
@@ -2905,7 +2905,7 @@ test("a Sent row's hover actions are Delete and Keep for ever, and on a touch sc
   // does not take the keep back
   const refresh = await hold(page, 'mail_outbox_list', { late: true })
   await refresh.seen
-  await rowAction(page, 'Shrike 1', 'Keep for ever')
+  await rowAction(page, 'Shrike 1', 'Keep forever')
   const stop = row.getByRole('button', { name: 'Stop keeping: Shrike 1' })
   await expect(stop).toHaveAttribute('aria-pressed', 'true')
   refresh.release()
