@@ -1,0 +1,15 @@
+canisters:
+  - name: mcp
+    build:
+      steps:
+        - type: pre-built
+          path: build/mcp.wasm
+networks:
+  - name: local
+    mode: managed
+    gateway:
+      port: 0
+    ii: true
+environments:
+  - name: local
+    network: local

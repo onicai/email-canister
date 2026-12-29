@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Allow an AI app (prototype)</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+      button { font: inherit; padding: 0.5rem 1rem; }
+      [role='alert'] { color: #a00000; }
+    </style>
+  </head>
+  <body>
+    <h1>Allow <span id="app">this app</span>?</h1>
+    <p>This is a prototype with invented mails. The name comes from the app itself. It returns to <strong id="host"></strong>.</p>
+    <fieldset>
+      <legend>It may</legend>
+      <label><input type="radio" name="level" value="mail.read" checked /> read only</label><br />
+      <label><input type="radio" name="level" value="mail.draft" /> read, and write drafts</label>
+    </fieldset>
+    <p>It can't send mail.</p>
+    <p>
+      <button id="allow" disabled>Sign in and allow</button>
+      <button id="cancel" disabled>Cancel</button>
+    </p>
+    <p id="problem" role="alert"></p>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

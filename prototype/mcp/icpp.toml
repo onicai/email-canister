@@ -1,0 +1,11 @@
+# A prototype of an MCP server in a canister: invented mails only.
+[build-wasm]
+canister = "mcp"
+did_path = "mcp.did"
+cpp_paths = ["*.cpp", "gen/*.cpp"]
+cpp_include_dirs = ["gen"]
+cpp_compile_flags = []
+cpp_link_flags = []
+c_paths = []
+c_include_dirs = []
+c_compile_flags = []
