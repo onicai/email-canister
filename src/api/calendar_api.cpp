@@ -142,10 +142,10 @@ void send_to_guests(const char *method, bool cancel) {
   message.to = guests;
   // The same for a change: a guest's calendar tells it by its SEQUENCE
   message.subject =
-      subject_of((cancel ? "Cancelled: " : "Invitation: ") + title);
+      subject_of((cancel ? "Canceled: " : "Invitation: ") + title);
   message.html_body =
       "<p>" + html_text(address) +
-      (cancel ? " cancelled this event: " : " invites you to this event: ") +
+      (cancel ? " canceled this event: " : " invites you to this event: ") +
       "<b>" + html_text(title) + "</b></p>" +
       (cancel ? "" : "<p>Open the attached invitation to answer it.</p>");
   message.attachments = {

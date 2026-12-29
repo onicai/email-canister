@@ -9,14 +9,14 @@ email-canister grows in small releases, driven by running it for real mailboxes.
 - Sending through a relay bridge, with an idempotent outbox and an `UNKNOWN` state for lost outcomes.
 - Webmail with Internet Identity sign-in, an Admin screen, sandboxed HTML and brand settings.
 - Release mechanics (v0.1.0): a webmail built once per release and configured per deployment by a brand script, reproducible wasm builds in Docker, a release workflow with build provenance, and a setup guide for deployment repos that vendor a release.
-- Reader fixes (v0.1.1): plain mail in the brand's colours, and the delivering domain shown as "via" instead of a sender warning.
+- Reader fixes (v0.1.1): plain mail in the brand's colors, and the delivering domain shown as "via" instead of a sender warning.
 - A domain canister for a domain registered outside Caffeine (v0.1.2): it serves the bare domain, where the SMTP gateway looks for the backend, and sends browsers to `www`.
 - Webmail on custom domains with the same principals, and plain mail on the brand's page despite a mail service's tracking pixel (v0.1.3).
 - Relay bridge fixes (v0.1.4): a rate-limited or lost send retried within the mail gateway's replay window, `#rejected` only for mail certainly not sent, strict JSON escaping, and bridge keys that a deleted outbox message never hands on. The storage design for v0.2.0.
 - One SQLite database per mailbox (v0.2.0), as [docs/storage-per-mailbox.md](docs/storage-per-mailbox.md) recommends: a `control.db` beside one file per mailbox, delivery queued in one commit and moved into each recipient's file, search that costs only the mailbox's own mail, a consistency check per mailbox, a download of the mailbox's file, purge by truncation, outbox ids that never repeat, file schema versions upgraded by the ingest timer, and a relay bridge that removes the results it keeps after 7 days. Deployments are reinstalled: there is no migration from v0.1.x's `mail.db`.
 - Shared mailboxes and several mailboxes per person (v0.2.0): members, all equal and managed by admins; shared read state with who opened each message; who sent each message; a mailbox list in the webmail; and names for people.
 - An upgrade path for mailbox files (v0.3.0): a schema step that fails holds its mailbox only on its third failure in a row, upgrades take turns with incoming mail, and a file newer than the release is left alone until a release that knows it runs. Upgrades keep the mail.
-- The mailbox experience (v0.3.0): Trash and Spam folders; Delete with no confirmation and an Undo, Restore, and mail in Trash and Spam deleted after 30 days, in steps of 20 messages as mail arrives or is moved; row actions on hover and checkboxes to act on several messages at once; stars in the list; blocked senders, shared by the mailbox's members, whose mail is filed in Spam; the folder shown stays after a send; a compose window at the bottom right that can be minimised or made full screen; and at phone width, the list and the open message taking turns.
+- The mailbox experience (v0.3.0): Trash and Spam folders; Delete with no confirmation and an Undo, Restore, and mail in Trash and Spam deleted after 30 days, in steps of 20 messages as mail arrives or is moved; row actions on hover and checkboxes to act on several messages at once; stars in the list; blocked senders, shared by the mailbox's members, whose mail is filed in Spam; the folder shown stays after a send; a compose window at the bottom right that can be minimized or made full screen; and at phone width, the list and the open message taking turns.
 - A simpler mailbox (v0.4.0): the reader's toolbar keeps Reply, Delete, a star and Spam in view, with the rest in ⋮ menus; Spam offers to block the sender in its note; Blocked senders, Download a copy and Admin in a header menu; the selected folder bold with a bar in a new brand role, `action-text`.
 - Faster CI: a run takes about 6 minutes instead of 27. The toolchain, the built libraries and `icp`'s downloads come from caches; the test build is made once and handed to the native, replica and webmail tests, which run side by side, the webmail tests split by area over three jobs, each area on a backend of its own, and the replica tests in three parts. A pull request runs only the jobs its files need: none for docs only, the build and the replica tests for `test/canister/`, the build and the webmail tests for `webmail/` except `webmail/src/idl.ts`, the bridge tests for `bridge/` and `test/bridge/`, and every job for any other path. A push to a pull request that changes only docs, such as a release's hashes, reuses the passed run of its earlier head for the same tree outside docs, and a push to `main` reuses the passed run of the pull request it merges, for the same tree, which the release accepts; a merge that changes `.github/`, `scripts/passed-tree.sh` or `scripts/pr-changes.sh` runs the tests again.
 - Spam in one click (v0.5.0): Spam, in the reader or on ticked messages, files the mail and blocks each sender's `From` address, Not spam lifts the block, and one Undo puts back both; Spam never blocks an address of the mailbox's own domain or its subdomains; the Spam folder links to Blocked senders; the message list gives each message's `From` address.
@@ -37,7 +37,7 @@ email-canister grows in small releases, driven by running it for real mailboxes.
 - Aliases: several addresses for one mailbox, and a choice of sending address.
 - Members a mailbox's own owners can manage, roles if they are wanted (`read`, `write`, `owner`), and an audit log of who was added and removed.
 - The user's mailbox experience, further:
-  - plain mail from more mail services in the brand's colours;
+  - plain mail from more mail services in the brand's colors;
   - keyboard shortcuts, and the focus kept inside the compose window in full screen;
   - at phone width, the device's back gesture returning from a message to the list;
   - an `Unopened` folder: Inbox mail that stays unopened for a week moves there, and mail in it moves to Trash 30 days after it arrived in the Inbox, as Spam is cleaned up, with a setting of its own;
@@ -60,13 +60,13 @@ email-canister grows in small releases, driven by running it for real mailboxes.
 - A scheduled check that a domain's MX records still match the gateway's hosts.
 - A consistency check of a mailbox file too large for one call: a whole-file check covers about 2.6 GB, the search index's own check about 0.8 GB.
 - Upstream: a stable-fs that looks up a missing name without scanning its directory. Until then mailbox files fan out over small directories.
-- Upstream: a choice of stable-fs chunk size, through the build toolchain, for new deployments, if its measurements favour another size for both empty mailboxes and files of 1 to 3 GB.
+- Upstream: a choice of stable-fs chunk size, through the build toolchain, for new deployments, if its measurements favor another size for both empty mailboxes and files of 1 to 3 GB.
 
 ## Self-hosting track
 
 - A setup guide that someone new to the Internet Computer can follow to a working domain, with a cost formula and worked examples.
 - A deployment repo template that vendors a release.
-- A strict mode for the brand script that fails the build when a brand's colours fall below the contrast it checks, instead of only warning.
+- A strict mode for the brand script that fails the build when a brand's colors fall below the contrast it checks, instead of only warning.
 - Reply threading, if the relay gains `In-Reply-To` and `References`.
 - More charsets.
 - An optional IMAP and SMTP bridge on the user's own computer, for desktop mail programs.

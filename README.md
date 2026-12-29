@@ -6,7 +6,7 @@ Email for your own domain, run from Internet Computer canisters you control.
 - **Read and send** in a webmail served from an asset canister, signed in with Internet Identity. There are no passwords.
 - **Send** through a small relay app on Caffeine, which hands mail to its mail gateway. A message is typed as text, or is an HTML email (a newsletter, say) whose source is pasted or opened from a file, with a preview, and sent as it is. A message goes to at most 50 recipients; a larger list takes several messages.
 - **Calendar**: every mailbox has one, shared by its members. An invitation that arrives by mail is added to it, marked as not answered, with its repeats, and follows its sender's updates. A member accepts or declines it, and the answer goes to its organizer by mail. A member's own event can have guests: they get the invitation, its changes and its cancellation by mail from the mailbox, and their answers by mail show in the event. An event can have a video meeting in an OpenChat chat, its meeting room: a direct chat with the member, a group or channel the admin set up for everyone, or one the mailbox's members set up. The invitation carries the room's link, and Join opens it; at meeting time someone opens the chat and presses Start. Any calendar app that subscribes by URL can follow it at a private link, as a standard iCalendar (`.ics`) file. Those apps fetch it on their own schedule, some only every few hours.
-- **Brand** the webmail with your own name, logo, fonts and colours, and a picture behind its panels. Each member can choose a picture of their own instead, whether their webmail is light, dark or as their system is set, and what a swipe across a message does on a touch screen.
+- **Brand** the webmail with your own name, logo, fonts and colors, and a picture behind its panels. Each member can choose a picture of their own instead, whether their webmail is light, dark or as their system is set, and what a swipe across a message does on a touch screen.
 
 > **Status: production**, from release 1.0.0 on. Every upgrade from one 1.x release to a later one keeps all mail, with no reinstall, also when it skips releases in between. The backend's Candid interface stays compatible through 1.x: a release can add to it, but what calls it today keeps working. Read the [known limits](docs/design.md#known-limits) before relying on it, and keep your own copy of mail that matters.
 
@@ -77,6 +77,6 @@ Each release on GitHub is a zip with the backend wasm, built reproducibly in Doc
 
   The pull request lists each review's findings and what was done about them. A vulnerability in a released version stays out of it: see [Security vulnerabilities](README-Release-Guide.md#security-vulnerabilities).
 
-## Licence
+## License
 
 MIT, see [LICENSE](LICENSE). It covers the logo and icon files of the webmail's default look (`webmail/brand/default-brand/`), not the rest of the onicai brand or its name. Third-party code is listed in [THIRD_PARTY.md](THIRD_PARTY.md).

@@ -213,7 +213,7 @@ function undo(
       })
       const unkept = rekeep.length - rekept
       const unkeptText =
-        unkept > 0 ? `Couldn't keep ${unkept} for ever again` : ''
+        unkept > 0 ? `Couldn't keep ${unkept} forever again` : ''
       if (error) {
         const blocks = block.length + unblock.length > 0
         return {
@@ -1184,7 +1184,7 @@ export function Inbox({
     run: (uids) => keep(uids, !m.kept),
   })
   const keepAll: Action = {
-    label: 'Keep for ever',
+    label: 'Keep forever',
     icon: 'keep',
     instant: true,
     run: (uids) => keep(uids, true),

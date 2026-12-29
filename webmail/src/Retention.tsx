@@ -42,7 +42,7 @@ const boxOf = (box: Box) => BOXES.find((b) => b.box === box)!
 // is offered too.
 const CHOICES = [1n, 3n, 7n, 14n, 30n, 90n, 365n, 0n]
 const daysText = (days: bigint) =>
-  days === 0n ? 'Keep for ever' : messages(Number(days), '1 day', 'days')
+  days === 0n ? 'Keep forever' : messages(Number(days), '1 day', 'days')
 
 const DAY_MS = 86_400_000
 // A message shows when it goes once that is this close
@@ -87,8 +87,8 @@ export function ExpiryMark({
   box: Box
 }) {
   return kept ? (
-    <span className="expiry" title="Kept for ever">
-      <Icon name="keep" label="Kept for ever" />
+    <span className="expiry" title="Kept forever">
+      <Icon name="keep" label="Kept forever" />
     </span>
   ) : (
     <ExpiryBadge expires={expires} box={box} />
@@ -137,7 +137,7 @@ export function RetentionLine({
   return (
     <p className="hint retention-line">
       {days === 0n
-        ? 'Mail here is kept for ever.'
+        ? 'Mail here is kept forever.'
         : `Mail here ${then} after ${daysText(days)}${keeps(box)}.`}{' '}
       <IconButton
         variant="bare"
@@ -237,7 +237,7 @@ export function RetentionSettings({
       <p className="hint">
         How long each box keeps mail, for everyone in this mailbox. Inbox mail
         then moves to Trash; mail in Sent, Spam and Trash is deleted for good.
-        Mail about to go shows a clock. Keep for ever exempts a message in the
+        Mail about to go shows a clock. Keep forever exempts a message in the
         Inbox or Sent; moving it to Trash or Spam ends that.
       </p>
       {error && (

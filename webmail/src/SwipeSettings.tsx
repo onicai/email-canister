@@ -1,6 +1,6 @@
 // What a swipe to each side does in a mail list, as each member chooses in
 // the account menu's "Swipe actions…". Each folder applies the choice where
-// it can: in Spam, Spam is "Not spam"; Keep for ever only where retention
+// it can: in Spam, Spam is "Not spam"; Keep forever only where retention
 // allows it, the Inbox and Sent; Sent has no Spam or Mark read. Trash and the
 // calendar have no swipes.
 
@@ -21,7 +21,7 @@ const DEFAULT_SWIPES: Swipes = { left: 'trash', right: 'spam' }
 const SWIPE_CHOICES: [SwipeChoice, string][] = [
   ['trash', 'Trash'],
   ['spam', 'Spam'],
-  ['keep', 'Keep for ever'],
+  ['keep', 'Keep forever'],
   ['read', 'Mark read or unread'],
   ['none', 'None'],
 ]
@@ -213,8 +213,8 @@ export function SwipeDialog({
       <div className="export-body">
         <p className="hint">
           On a touch screen, swipe a message in a list to the left or right. In
-          Spam, Spam takes it back to the Inbox. Keep for ever works in the
-          Inbox and Sent.
+          Spam, Spam takes it back to the Inbox. Keep forever works in the Inbox
+          and Sent.
         </p>
         {ready === 'reading' && (
           <p className="hint" role="status">

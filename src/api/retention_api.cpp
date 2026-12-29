@@ -36,7 +36,7 @@ int64_t window(uint64_t days) {
   if (days > static_cast<uint64_t>(store::k_max_retention_days))
     IC_API::trap("a box keeps mail at most " +
                  std::to_string(store::k_max_retention_days) +
-                 " days, or 0 for ever");
+                 " days, or 0 forever");
   return static_cast<int64_t>(days);
 }
 

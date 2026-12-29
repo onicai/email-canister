@@ -673,7 +673,7 @@ std::optional<bool> add_invitation(const Mailbox &box, int64_t uid,
     return false;
   }
   if (applied == Applied::Outdated) {
-    refused = "its sender has changed or cancelled this invitation since";
+    refused = "its sender has changed or canceled this invitation since";
     return false;
   }
   // Also when the calendar has it: the message remembers its invitation

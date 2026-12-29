@@ -195,7 +195,7 @@ export function Compose({
           {minimised && sending && <Spinner />}
           <IconButton
             className="bare"
-            label={minimised ? 'Restore' : 'Minimise'}
+            label={minimised ? 'Restore' : 'Minimize'}
             icon={minimised ? 'chevronUp' : 'minus'}
             onClick={() => setSize(minimised ? 'normal' : 'minimised')}
           />

@@ -636,7 +636,7 @@ def test__a_message_adds_no_outdated_invitation(method: str) -> None:
     mail("mail_cal_delete", "alice", f'("{only_event()}")', USER_A)
     # What its sender sends after the delete counts
     send(ics(f"{name}@sender.example", "After", method, sequence=1), subject="Later")
-    assert "changed or cancelled" in add(message_uid(name))
+    assert "changed or canceled" in add(message_uid(name))
     assert uids_in(events()) == []
 
 
@@ -1250,7 +1250,7 @@ def test__a_cancelled_invitation_is_not_answered(bridge: None) -> None:
     send(ics("off@sender.example"))
     uid = only_event()
     send(ics("off@sender.example", method="CANCEL", sequence=1))
-    assert "the invitation is cancelled" in answer(uid)
+    assert "the invitation is canceled" in answer(uid)
     assert "no such invitation" in answer("no-such")
 
 
@@ -1408,7 +1408,7 @@ def test__guests_taken_off_are_told_it_is_cancelled(bridge: None) -> None:
         to_guests("party", ("two@guest.example",), cancel=True)
     )
     assert 'to = vec { "two@guest.example" }' in sent
-    assert 'subject = "Cancelled: Party"' in sent
+    assert 'subject = "Canceled: Party"' in sent
     lines = cancel.replace("\r\n ", "").split("\r\n")
     assert lines[3] == "METHOD:CANCEL"
     event = lines[lines.index("BEGIN:VEVENT") : lines.index("END:VEVENT")]
