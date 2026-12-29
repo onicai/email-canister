@@ -50,9 +50,10 @@ rm -rf vendor/email-canister
 unzip -q email-canister_vX.Y.Z.zip -d vendor
 mv vendor/email-canister_vX.Y.Z vendor/email-canister
 sha256sum vendor/email-canister/build/email-canister.wasm
+sha256sum vendor/email-canister/build/webmail.wasm
 ```
 
-The last command prints the sha256 that the release's title names. If it prints another, download the zip again. Then set it as the backend's `sha256` in `icp.yaml`: this is the pin. When your webmail is [the webmail as one wasm](webmail-canister.md), set its `sha256` too, to what `sha256sum vendor/email-canister/build/webmail.wasm` prints: the upgrade notes name it.
+The last two commands print the sha256 of the backend and of the webmail as one wasm. The first must be the one in the release's title, and the second the one in its upgrade notes. If either differs, download the zip again. Then set the first as the backend's `sha256` in `icp.yaml`: this is the pin. When your webmail is [the webmail as one wasm](webmail-canister.md), pin the second as the webmail's `sha256` too.
 
 ## 4. Upgrade the backend
 
@@ -161,3 +162,5 @@ icp canister start email-canister --environment ic
 ```
 
 Then vendor the earlier release as in step 3, with its pin, and run `icp build email-canister --environment ic`, so that a later install does not put the newer wasm back. Deploy its webmail as in step 5.
+
+**No snapshot holds a name's registration** with the IC's custom-domain service. If a name was registered, or moved to another canister, since the snapshot, restoring does not undo that. So check each name after a restore: `curl -sS https://icp0.io/custom-domains/v1/<name>` prints the `canister_id` that should answer there.

@@ -37,7 +37,7 @@ trap 'rm -rf "$stage"' EXIT
 root="$stage/$name"
 mkdir -p "$root/build" "$root/webmail" "$root/domain" "$root/scripts" "$root/docs/release-notes"
 
-cp version.txt README.md README-Release-Guide.md LICENSE THIRD_PARTY.md ROADMAP.md "$root/"
+cp version.txt README.md README-Release-Guide.md LICENSE THIRD_PARTY.md ROADMAP.md SECURITY.md "$root/"
 cat out/BUILD-PROVENANCE.txt out/webmail/PROVENANCE.txt >"$root/BUILD-PROVENANCE.txt"
 cp out/email-canister.wasm out/email-canister.wasm.sha256 out/email-canister.did \
   out/webmail.wasm out/webmail.wasm.sha256 out/webmail.did "$root/build/"
@@ -48,7 +48,7 @@ cp -R out/webmail/default-brand "$root/webmail/default-brand"
 cp -R bridge "$root/bridge"
 cp domain/domain.mjs "$root/domain/"
 cp scripts/configure.sh scripts/check.sh "$root/scripts/"
-cp docs/design.md docs/setup-guide.md docs/upgrade-guide.md docs/webmail-canister.md docs/manager.md docs/how-it-works.html "$root/docs/"
+cp docs/design.md docs/storage-per-mailbox.md docs/setup-guide.md docs/upgrade-guide.md docs/webmail-canister.md docs/manager.md docs/how-it-works.html "$root/docs/"
 cp docs/release-notes/v*.md "$root/docs/release-notes/"
 # macOS metadata files, present when the repo is on a drive such as exFAT
 find "$root" \( -name '._*' -o -name .DS_Store \) -delete

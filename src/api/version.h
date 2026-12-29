@@ -4,4 +4,4 @@
 
 #pragma once
 
-constexpr const char *k_version = "1.3.0rc1";
+constexpr const char *k_version = "1.3.0rc2";
