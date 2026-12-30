@@ -365,8 +365,9 @@ type CyclesGiven = record { at_ns : nat64; canister : principal; amount : nat };
 // is still there; null before the first count. problem: why the last report
 // could not count, or not send the excess on. days_left: how long the balance
 // lasts, a fifth and at least a week less than the average use says; null on
-// the first day. penalties: the last 20, the oldest first. given: what went to
-// the webmail and the domain canister in the last 30 days, at most 1T to each.
+// the first day, and off by what came in another way since at_ns. penalties:
+// the last 20, the oldest first. given: what went to the webmail and the domain
+// canister in the last 30 days, at most 1T to each.
 type CyclesStatus = record {
   at_ns : nat64;
   total : nat;
