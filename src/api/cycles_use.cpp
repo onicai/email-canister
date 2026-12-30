@@ -132,8 +132,9 @@ std::optional<bool> keep_reading(uint64_t now, Cycles used, Cycles storage) {
   std::vector<Day> days = read_days();
   Day last = days.empty() ? Day{} : days.back();
   last.at_ns = now;
-  last.used = used;
-  last.storage = storage;
+  // Reports can overlap, and the network's older numbers come last then
+  last.used = std::max(last.used, used);
+  last.storage = std::max(last.storage, storage);
   add_counted(last);
   const size_t n = days.size();
   if (n > 1 && days[n - 1].at_ns - days[n - 2].at_ns < k_reading_ns)

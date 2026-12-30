@@ -360,7 +360,7 @@ void undo(const Penalty &penalty, const std::string &problem) {
 // asked how much it has: one that does not answer, as a webmail of an earlier
 // release, is left alone. But one that has no cycles left to answer with gets
 // what it may.
-IC_Task<void> top_up(std::string canister, uint64_t epoch) {
+IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
   IC_CallResult<IC_CallReply> reply =
       co_await IC_Call::bounded_wait(CandidTypePrincipal{canister}, "cycles");
   if (epoch != g_epoch || hold::active()) co_return;
@@ -379,8 +379,10 @@ IC_Task<void> top_up(std::string canister, uint64_t epoch) {
              std::string::npos) {
     co_return;
   }
-  // This canister goes first: it keeps twice the amount above its own reserve
-  if (amount < k_least || g_own < read_status().reserve + 3 * amount) co_return;
+  // This canister goes first: it keeps twice the amount above its own reserve,
+  // also after what it used since the report
+  const Cycles own = std::min(g_own, ic_api.get_canister_self_cycle_balance());
+  if (amount < k_least || own < read_status().reserve + 3 * amount) co_return;
   const Given given{IC_API::time(), amount, canister};
   all.push_back(given);
   if (!keep_given(all, read_count().given + amount)) co_return;
@@ -555,7 +557,7 @@ IC_Async add_cycles_async() {
     for (const char *key : {"webmail", "domain_canister"}) {
       const std::string canister = db::setting(key);
       if (!canister.empty() && canister != self && epoch == g_epoch)
-        co_await top_up(canister, epoch);
+        co_await top_up(ic_api, canister, epoch);
     }
   }
   ic_api.to_wire(status_now(ic_api, reading.problem));

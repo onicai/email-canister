@@ -610,6 +610,18 @@ void has(const std::string &canister, Cycles balance, Cycles frozen) {
   g_ic->expect_call(canister, "cycles", MockIC::MockResponse::reply(hex(r)));
 }
 
+void test_older_numbers_come_last() {
+  const std::string test = "the network's older numbers come last";
+  check(test, cycles::forget_use(), "not stored");
+  const uint64_t now = IC_API::time();
+  check(test, cycles::keep_reading(now, 110, 11).has_value(), "not stored");
+  check(test, cycles::keep_reading(now + 1, 100, 10).has_value(), "not stored");
+  const cycles::Used used = cycles::use(0);
+  expect_equal(test, IC_API::to_string_128(used.total), "0");
+  expect_equal(test, IC_API::to_string_128(used.storage), "0");
+  check(test, cycles::forget_use(), "not stored");
+}
+
 void test_the_other_canisters() {
   const std::string webmail = "rrkah-fqaaa-aaaaa-aaaaq-cai";
   const std::string domain = "ryjl3-tyaaa-aaaaa-aaaba-cai";
@@ -747,6 +759,22 @@ void test_the_other_canisters() {
   }
   check("the domain canister goes", db::set_setting("domain_canister", ""),
         "not stored");
+  {
+    const std::string test = "cycles that are used while the webmail is asked";
+    begin_with(test);
+    use(15 * k_t);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("the only one");
+    for (int i = 0; i < 4; ++i)
+      g_ic->drain_one();
+    // 5.25T were enough, 2.25T are not
+    use(3 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    expect_sent_on(test, 0);
+  }
   {
     // It has enough of its own, whatever a newer report finds beside it
     const std::string test =
@@ -978,6 +1006,7 @@ void test_cycles(MockIC &mock_ic) {
   test_what_it_went_to();
   test_a_change_meanwhile();
   test_the_other_canisters();
+  test_older_numbers_come_last();
   set_payer_to("the payer goes", "", "");
   check("the payer goes", db::set_setting("managed", ""), "not stored");
   mock_ic.sub_cycles_balance(mock_ic.get_canister_self_cycle_balance());
