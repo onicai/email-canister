@@ -663,19 +663,42 @@ def test__a_restore_leaves_out_what_is_no_part_any_more(group: Group) -> None:
     group.went("restored")
     assert hashes(group) == {**old, DOMAIN: wanted[DOMAIN]}
     group.settle("resume")
-
-    def keeps_one() -> bool:
-        return any(group.snapshot(DOMAIN, back) for back in range(5))
-
-    # It can be handed back by itself, and its snapshots go with it
-    assert keeps_one()
-    group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
-    hand_back(group, DOMAIN)
-    group.went("done")
-    assert not keeps_one() and group.snapshots(DOMAIN)
     hand_back(group)
     group.went("done")
     group.add(FAR)
+
+
+def test__what_goes_back_by_itself_takes_its_snapshots_along(group: Group) -> None:
+    def controller(part: str, change: str) -> None:
+        ours = (f"--{change}-controller", group.ids[MANAGER], "-f")
+        group.run("canister", "settings", "update", part, *ours)
+
+    def added_without(part: str, *others: str) -> None:
+        """The manager loses the part, and people add the deployment anew"""
+        controller(part, "remove")
+        group.fail("", "", grace=5)
+        release(group)
+        group.went("failed")
+        assert group.ended_at(FAR)
+        group.withdraw()
+        group.settle("resume")
+        controller(part, "add")
+        group.settle(deployment(*(group.ids[other] for other in others)))
+
+    put_old(group, FAR)
+    release(group)
+    group.went("done")
+    undone = group.newest()
+    added_without(DOMAIN, FAR, WEB)
+    assert group.snapshot(DOMAIN, 1)
+    hand_back(group, DOMAIN)
+    group.went("done")
+    assert not group.snapshot(DOMAIN, 2) and group.snapshots(DOMAIN)
+    # Once it is a part again, no restore leaves it out without a word
+    controller(DOMAIN, "add")
+    added_without(WEB, FAR, WEB, DOMAIN)
+    restore = f"(variant {{ restore = {undone} : nat64 }})"
+    assert "no snapshot of all its parts" in group.call(MANAGER, "propose", restore)
 
 
 def test__the_real_webmail_keeps_its_settings(group: Group) -> None:

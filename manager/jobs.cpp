@@ -418,8 +418,9 @@ void handed_back(Job &job) {
   run("UPDATE jobs SET step = 'cancelled', ended_ns = ? WHERE canister = ? AND "
       "ended_ns = 0 AND (step IN ('queued', 'watch') OR aside = 1)",
       now(), job.canister);
-  // Its snapshots are its controllers' now
-  run("UPDATE job_parts SET delete_ns = 0, snapshot = '' WHERE job IN "
+  // Its snapshots are its controllers' now, and no restore finds them
+  run("UPDATE job_parts SET delete_ns = 0, "
+      "deleted = max(deleted, snapshot != ''), snapshot = '' WHERE job IN "
       "(SELECT id FROM jobs WHERE canister = ?) OR target IN "
       "(SELECT target FROM job_parts WHERE job = ?)",
       job.canister, job.id);

@@ -314,7 +314,8 @@ bool waits_for_first_admin() {
 bool claim_open(const std::string &code, int64_t now_ns) {
   // Whoever hashed an empty code by mistake has given it to everyone
   if (code.empty()) return false;
-  if (!db::setting("claim_first_only").empty() && !waits_for_first_admin())
+  if (!db::setting("claim_first_only").empty() &&
+      db::setting(k_first_admin).empty())
     return false;
   const std::string hash = db::setting("claim_hash");
   const std::string until = db::setting("claim_until_ns");
