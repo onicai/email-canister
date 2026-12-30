@@ -414,7 +414,7 @@ def test__what_is_being_handed_back_gets_no_other_attempt(
     assert ended(group, parts[0]) == "failed"
     group.fail("hand_back", "refuse refuse refuse", grace=5)
     group.settle(hand_back_of(group, parts[1]))
-    assert "is being handed back" in asked(group, number_of, parts, attempt=2)
+    assert "being handed back" in asked(group, number_of, parts, attempt=2)
 
     def over() -> bool:
         group.ask("wake")
@@ -423,6 +423,27 @@ def test__what_is_being_handed_back_gets_no_other_attempt(
     wait_until(over, "the end of the hand-back", 600)
     assert text(group.job(), "step") == "done", group.job()
     assert group.ids[MANAGER] not in group.run("canister", "status", parts[1])
+
+
+def test__what_got_another_deployment_fails_another_attempt(
+    group: Group, creator: str
+) -> None:
+    parts, number_of = fresh(group), next(NUMBERS)
+    group.fail("found", "ok ok crash", grace=5)
+    assert asked(group, number_of, parts) == "queued"
+    assert ended(group, parts[0]) == "failed"
+    group.settle(deployment(parts[0], parts[1]))
+
+    def taken_in() -> bool:
+        group.ask("wake")
+        return asked(group, number_of, parts, attempt=2) in ("queued", "failed")
+
+    wait_until(taken_in, "the end of the upgrade of the deployment", 600)
+    # It ends, as the creator would ask again for ever after a refusal
+    assert ended(group, parts[0]) == "failed"
+    assert "part of a deployment" in job_of(group, parts[0])
+    assert not group.paused()
+    given_to_me(group, parts[0])
 
 
 def test__a_pause_holds_new_deployments_up(group: Group, creator: str) -> None:

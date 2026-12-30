@@ -228,6 +228,20 @@ bool in_hand(const std::string &deployment) {
                 deployment) != 0;
 }
 
+// Whether the canister is part of another deployment than this one. A webmail
+// can go to another backend once its own deployment ended and no job of that
+// can touch it any more, but a backend names its deployment until it is handed
+// back. One that is being handed back by itself is taken too.
+bool taken(const std::string &canister, const std::string &deployment) {
+  if (setups::holds(canister) || (canister != deployment && in_hand(canister)))
+    return true;
+  Query row("SELECT d.canister, d.ended_ns = 0 OR p.part = 0 FROM parts p "
+            "JOIN deployments d ON d.canister = p.deployment "
+            "WHERE p.canister = ? AND d.canister != ?",
+            canister, deployment);
+  return row.next() && (row.integer(1) != 0 || in_hand(row.text(0)));
+}
+
 // Whether a deployment or a setup under way has it
 bool in_use(const std::string &canister) {
   return setups::holds(canister) ||
@@ -249,7 +263,7 @@ bool add_deployment(const rules::Deployment &added) {
                                           added.domain};
   // Another proposal may have taken one of them meanwhile
   for (const std::string &canister : parts)
-    if (!canister.empty() && rules::taken(canister, added.backend)) {
+    if (!canister.empty() && taken(canister, added.backend)) {
       log("", added.backend + " is not added: " + canister +
                   " is part of another deployment, or is being handed back");
       return false;
@@ -435,16 +449,6 @@ int64_t next_due() {
 } // namespace
 
 namespace rules {
-
-bool taken(const std::string &canister, const std::string &deployment) {
-  if (setups::holds(canister) || (canister != deployment && in_hand(canister)))
-    return true;
-  Query row("SELECT d.canister, d.ended_ns = 0 OR p.part = 0 FROM parts p "
-            "JOIN deployments d ON d.canister = p.deployment "
-            "WHERE p.canister = ? AND d.canister != ?",
-            canister, deployment);
-  return row.next() && (row.integer(1) != 0 || in_hand(row.text(0)));
-}
 
 void begin(const Settings &settings, const std::string &self) {
   require_valid(settings, self);
