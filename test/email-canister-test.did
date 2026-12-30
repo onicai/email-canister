@@ -397,6 +397,7 @@ type CyclesStatus = record {
   penalties : vec CyclesPenalty;
   given : vec CyclesGiven;
   top_up_url : text;
+  reminders_to : vec text; // each admin's mailbox for reminders, once
   dns_wrong_since_ns : opt nat64; // as admin_names has it
 };
 
@@ -500,6 +501,13 @@ service : () -> {
     // This one is for controllers only: the bridge sees all that is sent
     "admin_set_bridge" : (principal) -> ();
     "admin_settings" : () -> (Settings) query;
+    // Where the calling admin reads the reminders of whoever runs a hosted
+    // deployment, as a mailbox's local: the one they chose, else the oldest
+    // that only they are in, else the oldest they share; null when they are
+    // in none
+    "admin_reminder_mailbox" : () -> (opt text) query;
+    // One that they are a member of
+    "admin_set_reminder_mailbox" : (text) -> ();
     // Null when the deployment was not told its webmail's id, and so checks
     // nothing. Once the one-time link is used, or an admin changes the mail
     // domain, it checks by itself, for four weeks or until everything works.

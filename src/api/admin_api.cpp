@@ -22,6 +22,7 @@
 #include "outbox.h"
 #include "outbox_store.h"
 #include "owner.h"
+#include "reminder_store.h"
 #include "queue_store.h"
 #include "setup.h"
 
@@ -136,6 +137,26 @@ void admin_settings() {
                                         : std::optional<std::string>{bridge}});
   r.append("managed", CandidTypeBool{setup::managed()});
   ic_api.to_wire(r);
+}
+
+// Where the caller, an admin, reads the operator's reminders
+void admin_reminder_mailbox() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  require_admin(ic_api);
+  const std::string local =
+      store::reminder_mailbox(ic_api.get_caller().get_text());
+  ic_api.to_wire(CandidTypeOptText{
+      local.empty() ? std::nullopt : std::optional<std::string>{local}});
+}
+
+void admin_set_reminder_mailbox() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_admin(ic_api);
+  std::string local;
+  ic_api.from_wire(CandidTypeText{&local});
+  if (!store::set_reminder_mailbox(ic_api.get_caller().get_text(), local))
+    IC_API::trap(k_no_mailbox);
+  ic_api.to_wire();
 }
 
 void admin_create_mailbox() {

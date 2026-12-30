@@ -57,6 +57,8 @@ ADMIN_CALLS = {
     "admin_set_domain": '("x.example")',
     "admin_set_bridge": '(principal "aaaaa-aa")',
     "admin_settings": "()",
+    "admin_reminder_mailbox": "()",
+    "admin_set_reminder_mailbox": '("alice")',
     "admin_look": "()",
     "admin_set_look": '(blob "x")',
     "admin_names": "()",

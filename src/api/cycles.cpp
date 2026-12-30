@@ -17,6 +17,7 @@
 #include "ic_async.h"
 #include "lines.h"
 #include "owner.h"
+#include "reminder_store.h"
 #include "setup.h"
 
 namespace {
@@ -470,6 +471,10 @@ CandidTypeRecord status_now(IC_API &ic_api, const std::string &problem) {
   r.append("penalties", CandidTypeVecOf(record(Penalty{}), penalties));
   r.append("given", CandidTypeVecOf(record(Given{0, 0, "aaaaa-aa"}), given));
   r.append("top_up_url", CandidTypeText{db::setting(k_url)});
+  std::vector<std::string> reminders = store::reminder_mailboxes();
+  for (std::string &local : reminders)
+    local += "@" + store::domain();
+  r.append("reminders_to", CandidTypeVecText{reminders});
   r.append("dns_wrong_since_ns", CandidTypeOptNat64{names::wrong_since()});
   return r;
 }
