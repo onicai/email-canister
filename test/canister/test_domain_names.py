@@ -361,10 +361,7 @@ def test__a_hosted_deployment_is_checked_every_day(built: Deployment) -> None:
     built.hosts(f"MX {DOMAIN}", [*HOSTS, "10 mx3.gateway.example."])
     built.answer(GATEWAY, 500, b"")
     told = built.check()
-    assert "wrong_since_ns = null" in told and listed(told, "mx_wanted") == WANTED
-    # but records of another service are wrong all the same
-    built.hosts(f"MX {DOMAIN}", ["10 mx.elsewhere.example."])
-    assert "wrong_since_ns = opt" in built.check()
+    assert "wrong_since_ns = null" in told and "mx_wanted = null" in told
     assert built.still
 
 
@@ -373,6 +370,9 @@ def test__what_is_repaired_is_not_wrong_any_more(
 ) -> None:
     built.install(managed=True, bridge=stub_id)
     built.all_ready()
+    # What the bridge has yet to look for is not wrong
+    says("preparing", CNAME % "false")
+    assert "wrong_since_ns = null" in built.check()
     says("records", CNAME % "false")
     since = re.search(r"wrong_since_ns = opt \(([\d_]+)", built.check())
     assert since

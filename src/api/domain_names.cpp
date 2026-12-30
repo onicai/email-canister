@@ -56,6 +56,7 @@ const char *const k_registering = "registering"; // the service is at it
 const char *const k_failed = "failed";           // it refused, or gave up
 const char *const k_records = "records";         // a DNS record is missing
 const char *const k_website = "website";         // its website does not name us
+const char *const k_paused = "paused";           // the bridge sends nothing now
 const char *const k_unknown = "unknown";         // no answer; asked again later
 
 struct Name {
@@ -101,30 +102,19 @@ bool leads_to(const Hosts &found, const Hosts &gateway) {
          std::includes(can.begin(), can.end(), has.begin(), has.end());
 }
 
-// Also while the bridge is at something else, such as a pause
+// Also while it is paused, as the record is still missing then
 bool sending_wrong(const Sending &s) {
   return s.state == k_records || s.state == k_website ||
-         (s.state != k_unknown &&
-          std::any_of(
-              s.records.begin(), s.records.end(),
-              [](const SendingRecord &r) { return r.needed && !r.found; }));
-}
-
-bool share_a_host(const Hosts &a, const Hosts &b) {
-  const std::set<std::string> one = without_priority(a);
-  const std::set<std::string> other = without_priority(b);
-  return std::any_of(one.begin(), one.end(), [&](const std::string &host) {
-    return other.contains(host);
-  });
+         (s.state == k_paused && std::any_of(s.records.begin(), s.records.end(),
+                                             [](const SendingRecord &r) {
+                                               return r.needed && !r.found;
+                                             }));
 }
 
 struct Found {
   std::vector<Name> names;
   std::optional<std::vector<std::string>> mx_wanted; // none: no answer
   std::optional<std::vector<std::string>> mx_found;
-  // The gateway's name did not answer, and the domain has some of the hosts it
-  // had before, and others: it may have those by now
-  bool mx_unsure = false;
   std::string problem;            // why the webmail's addresses are not known
   std::optional<Sending> sending; // none: the bridge does not say
   uint64_t checked_ns = 0;
@@ -139,7 +129,7 @@ struct Found {
   }
   // Not the opposite of ready, as something may be under way
   [[nodiscard]] bool wrong() const {
-    return (mx_wanted && mx_found && !mx_ready() && !mx_unsure) ||
+    return (mx_wanted && mx_found && !mx_ready()) ||
            (sending && sending_wrong(*sending)) ||
            std::any_of(names.begin(), names.end(), [](const Name &n) {
              return n.state == k_records || n.state == k_website ||
@@ -148,7 +138,7 @@ struct Found {
   }
   // Something did not answer, or is under way: it can still turn out wrong
   [[nodiscard]] bool undecided() const {
-    return !problem.empty() || !mx_wanted || !mx_found || mx_unsure ||
+    return !problem.empty() || !mx_wanted || !mx_found ||
            (sending && sending->state == k_unknown) ||
            std::any_of(names.begin(), names.end(), [](const Name &n) {
              return n.state == k_unknown || n.state == k_registering;
@@ -173,7 +163,6 @@ std::map<std::string, uint64_t> g_registered_ns;
 // The gateway's mail hosts, and when they were read
 std::vector<std::string> g_gateway;
 uint64_t g_gateway_ns = 0;
-bool g_gateway_silent = false; // it did not answer the last time
 
 std::string webmail() { return db::setting("webmail"); }
 
@@ -292,8 +281,10 @@ gateway_hosts(std::optional<std::vector<std::string>> found) {
     if (now && !now->empty()) {
       g_gateway = *now;
       g_gateway_ns = IC_API::time();
+    } else if (found && !leads_to(*found, g_gateway)) {
+      // It may have others by now, so nothing says which records are wrong
+      co_return std::nullopt;
     }
-    g_gateway_silent = !now || now->empty();
   }
   if (g_gateway.empty()) co_return std::nullopt;
   co_return g_gateway;
@@ -518,9 +509,6 @@ IC_Task<void> check() {
   }
   found.mx_found = co_await hosts_of(domain);
   found.mx_wanted = co_await gateway_hosts(found.mx_found);
-  found.mx_unsure = g_gateway_silent && found.mx_wanted && found.mx_found &&
-                    !found.mx_ready() &&
-                    share_a_host(*found.mx_found, *found.mx_wanted);
   if (dns::valid_name(domain)) found.sending = co_await ask_bridge(domain);
   found.checked_ns = IC_API::time();
   // Another began meanwhile, as this one took very long, or the domain changed
