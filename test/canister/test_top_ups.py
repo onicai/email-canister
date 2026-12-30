@@ -13,6 +13,7 @@ state.
 # pylint: disable=missing-function-docstring, redefined-outer-name
 
 import re
+import time
 from typing import NamedTuple
 
 import pytest
@@ -184,7 +185,11 @@ def test__what_the_cycles_went_to(counting: Deployment) -> None:
     assert used("received") == 3
     # Some of it for each mail, and never more than the network counted
     assert T // 10_000 < used("receiving") < used("total")
-    assert used("storage") > 0
+    # The network takes the cost of storage every so many seconds
+    until = time.monotonic() + 60
+    while not (storage := used("storage")) and time.monotonic() < until:
+        time.sleep(1)
+    assert storage > 0
 
 
 @pytest.mark.parametrize("frozen", [T, 7 * T // 2], ids=["low", "out"])
