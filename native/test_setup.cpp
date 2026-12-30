@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "allowlist.h"
 #include "api.h"
@@ -65,5 +66,43 @@ void test_setup() {
     TRAPS(test, claim_admin, link, USER_A, k_refused);
     CALL(test, admin_remove_admin, role, CONTROLLER);
     expect(test, CALL(test, mail_me, "()", USER_B), "is_admin = false");
+  }
+  const auto renewed = [](const std::string &code) {
+    const std::vector<uint8_t> raw(code.begin(), code.end());
+    const std::string hash = sha256_hex(raw.data(), raw.size());
+    std::string blob;
+    for (size_t i = 0; i < hash.size(); i += 2)
+      blob += "\\" + hash.substr(i, 2);
+    return "(blob \"" + blob + "\")";
+  };
+  const std::string other = "another code of a link, long enough";
+  const std::string other_link = "(\"" + other + "\")";
+  {
+    const std::string test = "a new link before the first admin";
+    // Not where nobody said that it waits for one, as in an older deployment
+    expect(test, CALL(test, claim_renew, renewed(k_code), CONTROLLER), "false");
+    check(test, store::wait_for_first_admin(), "the mark was not stored");
+    TRAPS(test, claim_renew, renewed(k_code), USER_B, "controllers only");
+    TRAPS(test, claim_renew, "(blob \"short\")", CONTROLLER, "32 bytes");
+    expect(test, CALL(test, claim_renew, renewed(k_code), CONTROLLER), "true");
+    // The newest one works, and no other
+    expect(test, CALL(test, claim_renew, renewed(other), CONTROLLER), "true");
+    TRAPS(test, claim_admin, link, USER_B, k_refused);
+    CALL(test, claim_admin, other_link, USER_B);
+    expect(test, CALL(test, claim_renew, renewed(k_code), CONTROLLER), "false");
+    // Nor once that admin is gone
+    CALL(test, admin_remove_admin, role, CONTROLLER);
+    expect(test, CALL(test, claim_renew, renewed(k_code), CONTROLLER), "false");
+    TRAPS(test, claim_admin, link, USER_A, k_refused);
+  }
+  {
+    const std::string test = "a new link where a controller added an admin";
+    check(test, store::wait_for_first_admin(), "the mark was not stored");
+    expect(test, CALL(test, claim_renew, renewed(other), CONTROLLER), "true");
+    CALL(test, admin_add_admin, role, CONTROLLER);
+    TRAPS(test, claim_admin, other_link, USER_A, k_refused); // it is over
+    expect(test, CALL(test, claim_renew, renewed(k_code), CONTROLLER), "false");
+    CALL(test, admin_remove_admin, role, CONTROLLER);
+    expect(test, CALL(test, claim_renew, renewed(k_code), CONTROLLER), "false");
   }
 }

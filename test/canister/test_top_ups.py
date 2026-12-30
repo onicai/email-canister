@@ -197,11 +197,11 @@ def test__what_the_cycles_went_to(counting: Deployment) -> None:
     assert storage > 0
 
 
-@pytest.mark.parametrize("frozen", [T, 7 * T // 2], ids=["low", "out"])
+@pytest.mark.parametrize("frozen", [T, 5 * T // 2], ids=["low", "out"])
 def test__a_webmail_that_runs_low_gets_cycles(
     frozen: int, counting: Deployment
 ) -> None:
-    """It has 3T, of which it cannot use so much, or nothing at all until then"""
+    """It has 2T, of which it cannot use so much, or nothing at all until then"""
     deployment = counting
     webmail = created(deployment.identity)
     icp(

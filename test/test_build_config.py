@@ -209,10 +209,14 @@ def test__the_manager_makes_only_these_calls() -> None:
     # IC refuses when there is a program. Never as a reinstall, which erases.
     kinds = re.findall(r"IC_InstallMode::Kind::(\w+)", code)
     assert sorted(kinds) == ["Install", "Upgrade"]
-    assert code.count("first_mode()") == code.count("upgrade_mode()") == 2
+    # Where they are made, and used: upgrades, and what an earlier attempt at a
+    # setup installed
+    assert code.count("first_mode()") == 2
+    assert code.count("upgrade_mode()") == 3
     assert len(re.findall(r"\bInstall\b", code)) == 1
     assert not re.search(r"\bReinstall\b", code)
     assert calls_of(code) == [
+        ("canister", "claim_renew"),
         ("canister", "info"),
         ("canister", "upgrade_health"),
         ("job.canister", "upgrade_finish"),
@@ -228,7 +232,10 @@ def test__the_creator_makes_only_these_calls() -> None:
     assert re.findall(r"settings\.controllers = (.*);", code) == [
         "std::vector<std::string>{orders::manager()}"
     ]
-    assert calls_of(code) == [("orders::manager()", "set_up")]
+    assert calls_of(code) == [
+        ("orders::manager()", "new_link"),
+        ("orders::manager()", "set_up"),
+    ]
 
 
 def test__only_the_store_opens_database_files() -> None:

@@ -55,7 +55,9 @@ type Action = variant {
   };
   // Back to the snapshots of this upgrade, for all parts: the mail that came in since is lost
   restore : nat64;
-  // All its parts' controllers from then on, instead of the manager and all others
+  // All its parts' controllers from then on, instead of the manager and all
+  // others. A canister that is in no deployment, as after a setup that failed,
+  // goes back by itself.
   hand_back : record { canister : principal; controllers : vec principal };
   settings : Settings; // in place of all of the present ones
 };
@@ -167,16 +169,16 @@ type Status = record {
 
 // A deployment in canisters that nobody used yet: each was made by the creator,
 // with the manager as its only controller, a freezing threshold of 90 to 360
-// days, no other settings of its own, and nothing done to it since
+// days, no other settings of its own, and nothing done to it since but by the
+// manager itself. The webmail's address is mail.<mail_domain>, and it works at
+// its canister's own address too. The bare domain has no website yet.
 type NewDeployment = record {
   number : nat64; // the creator's own
+  attempt : nat64; // 1, and more to try again in the same canisters
   backend : principal;
   webmail : principal;
-  domain : opt principal; // that answers on the bare domain, with its website
-  website : opt text; // https://www.example.com
+  domain : principal; // that answers on the bare domain
   mail_domain : text; // example.com
-  address : text; // of the webmail: mail.example.com
-  claim_hash : blob; // the SHA-256 of the code in the first admin's link
 };
 
 type Page = record { before : opt nat64; limit : nat64 }; // newest first, up to 100
@@ -217,11 +219,20 @@ service : (Settings) -> {
     // once the database changed.
     "backup" : (record { offset : nat64; mark : opt text }) -> (BackupPiece) query;
 
-    // For the creator only. Replies how it goes: queued, a step, done, failed or
-    // cancelled. The same number with the same content asks for nothing new, so
-    // it is also how to look again. One that failed is not tried again, and its
-    // canisters cannot be used for another.
+    // For the creator only
+
+    // Replies how it goes: queued, a step, done, failed or cancelled. The same
+    // again asks for nothing new, so it is also how to look again. After failed
+    // or cancelled, the same with a higher attempt tries again; each counts for
+    // new_per_day. When the call is refused, nothing of that attempt was begun,
+    // nor will be.
     "set_up" : (NewDeployment) -> (text);
+    // A new one-time link for the first admin of a deployment that is done, by
+    // its number and the SHA-256 of the link's code, 32 bytes: it takes the
+    // place of the last one, and works for an hour. Replies false when the
+    // deployment has had an admin, or has a mailbox: then it changes nothing.
+    // Refused while the deployment is being upgraded: try again later.
+    "new_link" : (nat64, blob) -> (bool);
 
     // For approvers and operators
     "deployments" : () -> (vec Deployment) query;

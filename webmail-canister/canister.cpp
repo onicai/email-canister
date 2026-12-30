@@ -75,6 +75,14 @@ void set_look() {
   ic_api.to_wire();
 }
 
+void set_website() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_controller_or_backend(ic_api);
+  settings::keep_website(ic_api.get_B_in());
+  start(ic_api);
+  ic_api.to_wire();
+}
+
 // How many cycles it has, and how many of them it can use: the backend tops it
 // up when they run low
 void cycles() {

@@ -19,12 +19,13 @@ namespace {
 
 const size_t k_max_operators = 20;
 const uint64_t k_max_per_day = 100;
-const uint64_t k_max_deployments = 1000; // of one person
+const uint64_t k_max_deployments = 100'000; // of one person
+const size_t k_max_key = 100;
+const int64_t k_max_links = 50; // calls for one order a day
 
 const char *const k_columns =
-    "id, person, mail_domain, website, address, claim_hash, backend, "
-    "webmail, domain, step, note, asked_ns, next_ns, tries, created_ns, "
-    "ended_ns FROM orders ";
+    "id, person, key, mail_domain, attempt, taken, backend, webmail, domain, "
+    "step, note, asked_ns, next_ns, tries, created_ns, ended_ns FROM orders ";
 
 void store(const std::string &self, const orders::Settings &settings) {
   require(settings.per_day <= k_max_per_day, "per_day is at most 100");
@@ -45,10 +46,10 @@ std::vector<orders::Order> rows(Query &row) {
     orders::Order o;
     o.id = row.integer(0);
     o.person = row.text(1);
-    o.mail_domain = row.text(2);
-    o.website = row.text(3);
-    o.address = row.text(4);
-    o.claim_hash = row.blob(5);
+    o.key = row.text(2);
+    o.mail_domain = row.text(3);
+    o.attempt = row.integer(4);
+    o.taken = row.integer(5);
     o.backend = row.text(6);
     o.webmail = row.text(7);
     o.domain = row.text(8);
@@ -70,6 +71,19 @@ std::vector<orders::Order> where(const std::string &end, const Args &...args) {
   const std::string sql = std::string("SELECT ") + k_columns + end;
   Query row(sql.c_str(), args...);
   return rows(row);
+}
+
+template <class... Args>
+std::optional<orders::Order> one(const std::string &end, const Args &...args) {
+  const std::vector<orders::Order> found = where(end, args...);
+  if (found.empty()) return std::nullopt;
+  return found[0];
+}
+
+orders::Order known(int64_t id) {
+  const std::optional<orders::Order> found = one("WHERE id = ?", id);
+  require(found.has_value(), "no such order");
+  return *found;
 }
 
 } // namespace
@@ -121,12 +135,16 @@ bool is_operator(const std::string &principal) {
 void allow(const std::string &who, const std::string &person,
            uint64_t deployments) {
   require(!texts::nobody(person), "name a person");
-  require(deployments <= k_max_deployments, "at most 1000 deployments");
+  require(deployments <= k_max_deployments, "at most 100000 deployments");
   run("INSERT INTO people VALUES(?1, ?2, ?3) ON CONFLICT(principal) DO "
       "UPDATE SET deployments = ?2, allowed_ns = ?3",
       person, deployments, now());
   log(who, "allows " + person + " " + std::to_string(deployments) +
                " deployments in all");
+}
+
+int64_t ordered(const std::string &person) {
+  return number("SELECT count(*) FROM orders WHERE person = ?", person);
 }
 
 int64_t allowed(const std::string &person) {
@@ -140,31 +158,70 @@ int64_t left_today() {
   return std::max<int64_t>(number("SELECT per_day FROM settings") - made, 0);
 }
 
-Order place(const Order &wanted) {
+Order place(const std::string &person, const std::string &key,
+            const std::string &mail_domain) {
   // First: who ordered all that they may can still ask for one again
-  for (const Order &known : where("WHERE claim_hash = ?", wanted.claim_hash)) {
-    require(known.person == wanted.person &&
-                known.mail_domain == wanted.mail_domain &&
-                known.website == wanted.website &&
-                known.address == wanted.address,
-            "this code was for another order: make a new one");
-    return known;
+  if (const std::optional<Order> before = find(person, key)) {
+    require(before->mail_domain == mail_domain,
+            "this key was for another order: choose a new one");
+    return *before;
   }
-  const std::string wrong = texts::wrong_with(
-      wanted.mail_domain, wanted.address, wanted.website, wanted.claim_hash);
+  require(!key.empty() && key.size() <= k_max_key,
+          "give the order a key of 1 to 100 bytes");
+  const std::string wrong = texts::wrong_with(mail_domain);
   require(wrong.empty(), wrong);
-  require(number("SELECT count(*) FROM orders WHERE person = ?",
-                 wanted.person) < allowed(wanted.person),
+  require(ordered(person) < allowed(person),
           "you have ordered all the deployments that you may");
   require(left_today() > 0, "no more new deployments today: try tomorrow");
-  run("INSERT INTO orders(person, mail_domain, website, address, claim_hash, "
-      "step, created_ns) VALUES(?, ?, ?, ?, ?, 'backend', ?)",
-      wanted.person, wanted.mail_domain, wanted.website, wanted.address,
-      wanted.claim_hash, now());
+  run("INSERT INTO orders(person, key, mail_domain, step, created_ns) "
+      "VALUES(?, ?, ?, 'backend', ?)",
+      person, key, mail_domain, now());
   const int64_t id = db::last_insert_id(database::connection());
-  log(wanted.person,
-      "ordered number " + std::to_string(id) + " for " + wanted.mail_domain);
-  return where("WHERE id = ?", id).at(0);
+  log(person, "ordered number " + std::to_string(id) + " for " + mail_domain);
+  return known(id);
+}
+
+std::optional<Order> find(const std::string &person, const std::string &key) {
+  return one("WHERE person = ? AND key = ?", person, key);
+}
+
+void count_link(int64_t id) {
+  const int64_t day_ago = now() - 86'400 * k_second_ns;
+  run("UPDATE orders SET links = iif(links_ns > ?1, links + 1, 1), "
+      "links_ns = iif(links_ns > ?1, links_ns, ?2) WHERE id = ?3",
+      day_ago, now(), id);
+  require(number("SELECT links FROM orders WHERE id = ?", id) <= k_max_links,
+          "too many links for this order today: try tomorrow");
+}
+
+std::string next_step(const Order &order) {
+  return order.backend.empty()   ? "backend"
+         : order.webmail.empty() ? "webmail"
+         : order.domain.empty()  ? "domain"
+                                 : "installing";
+}
+
+void try_again(const std::string &who, int64_t id) {
+  Order order = known(id);
+  require(order.step == "failed", "the order has not failed: " + order.step);
+  order.step = next_step(order);
+  ++order.attempt; // the manager takes any higher one
+  order.taken = 0;
+  order.note = "";
+  order.next_ns = order.tries = order.ended_ns = 0;
+  save(order);
+  log(who, "tries order " + std::to_string(id) + " again");
+}
+
+void give_up(const std::string &who, int64_t id) {
+  Order order = known(id);
+  // Not while the manager may go on with it, nor while a call is out: a mail
+  // server could come of that after all
+  require(order.step == "failed" ||
+              (order.ended_ns == 0 && order.asked_ns == 0 && order.taken == 0),
+          "the order cannot be given up now: " + order.step);
+  log(who, "gives order " + std::to_string(id) + " up");
+  end(order, "given_up");
 }
 
 std::vector<Order> list(int64_t before, int64_t limit) {
@@ -176,12 +233,9 @@ std::vector<Order> of(const std::string &person) {
 }
 
 std::optional<Order> due() {
-  const std::vector<Order> found =
-      where("WHERE ended_ns = 0 AND asked_ns = 0 AND next_ns <= ? "
-            "ORDER BY next_ns, id LIMIT 1",
-            now());
-  if (found.empty()) return std::nullopt;
-  return found[0];
+  return one("WHERE ended_ns = 0 AND asked_ns = 0 AND next_ns <= ? "
+             "ORDER BY next_ns, id LIMIT 1",
+             now());
 }
 
 bool waits(const Order &order) {
@@ -192,10 +246,10 @@ bool waits(const Order &order) {
 
 void save(const Order &o) {
   run("UPDATE orders SET backend = ?, webmail = ?, domain = ?, step = ?, "
-      "note = ?, asked_ns = ?, next_ns = ?, tries = ?, ended_ns = ? "
-      "WHERE id = ?",
+      "note = ?, asked_ns = ?, next_ns = ?, tries = ?, ended_ns = ?, "
+      "attempt = ?, taken = ? WHERE id = ?",
       o.backend, o.webmail, o.domain, o.step, o.note, o.asked_ns, o.next_ns,
-      o.tries, o.ended_ns, o.id);
+      o.tries, o.ended_ns, o.attempt, o.taken, o.id);
 }
 
 void end(Order &order, const std::string &how) {

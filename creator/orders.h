@@ -1,8 +1,8 @@
 // Who may order a deployment, and the orders.
 //
-// An order is known by the hash of the code in the first admin's link: whoever
-// orders makes that code, so the same order twice is one, and no deployment is
-// made twice. Every step is written down before it is done (work.cpp).
+// An order is known by a key that whoever orders chose, so the same order twice
+// is one, and no deployment is made twice. Every step is written down before it
+// is done (work.cpp).
 
 #pragma once
 
@@ -31,20 +31,23 @@ bool is_operator(const std::string &principal);
 void allow(const std::string &who, const std::string &person,
            uint64_t deployments);
 int64_t allowed(const std::string &person);
+// How many it ordered so far
+int64_t ordered(const std::string &person);
 
-// The steps: backend, webmail and domain make that canister, and asking waits
-// for the manager. It ends as done, failed or cancelled, the manager's words.
+// The steps: backend, webmail and domain make that canister, and installing
+// waits for the manager. It ends as done or failed. People can try a failed one
+// again, or end it for good: given_up.
 struct Order {
   int64_t id{0};
   std::string person;
+  std::string key;
   std::string mail_domain;
-  std::string website; // with it, a canister for the bare domain
-  std::string address; // of the webmail
-  std::vector<uint8_t> claim_hash;
   std::string backend;
   std::string webmail;
   std::string domain;
   std::string step;
+  int64_t attempt{1};
+  int64_t taken{0}; // 1 when the manager may have taken this attempt in
   std::string note; // what went wrong last
   int64_t asked_ns{0};
   int64_t next_ns{0};
@@ -55,7 +58,20 @@ struct Order {
 
 // Takes the order in, or finds it when it was there already. Traps when it is
 // refused.
-Order place(const Order &wanted);
+Order place(const std::string &person, const std::string &key,
+            const std::string &mail_domain);
+// The person's own order of this key
+std::optional<Order> find(const std::string &person, const std::string &key);
+// Counts another call for a first link, or traps when the order had too many
+// today: each costs three canisters cycles, also one that is refused
+void count_link(int64_t id);
+// The first step that is left to do
+std::string next_step(const Order &order);
+// A failed order goes on where it stopped
+void try_again(const std::string &who, int64_t id);
+// Ends an order for good that failed, or that nothing can come of any more
+// unless it is asked for again
+void give_up(const std::string &who, int64_t id);
 
 // Newest first
 std::vector<Order> list(int64_t before, int64_t limit);

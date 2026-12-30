@@ -374,8 +374,9 @@ IC_Async stub_create_async() {
   if (wrong == "variable")
     settings.environment_variables =
         std::vector<IC_EnvironmentVariable>{{"name", "value"}};
-  const __uint128_t cycles =
-      wrong == "poor" ? 400'000'000'000 : 3'000'000'000'000;
+  const __uint128_t cycles = wrong == "poor"        ? 400'000'000'000
+                             : wrong == "3000_days" ? 3'000'000'000'000
+                                                    : 2'000'000'000'000;
   auto created = co_await IC_Management::create_canister(settings, cycles);
   if (!created) {
     ic_api.to_wire(CandidTypeText{"error: " + created.error().to_string()});
@@ -405,8 +406,25 @@ IC_Async stub_set_up_async() {
   else answer = "error: " + result.error().to_string();
   ic_api.to_wire(CandidTypeText{answer});
 }
+
+IC_Async stub_new_link_async() {
+  IC_API ic_api(CanisterUpdate{"stub_new_link"}, false);
+  IC_CallResult<IC_CallReply> result =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{g_manager}, "new_link")
+          .with_raw_args(ic_api.get_B_in().vec_uint8_t());
+  std::string answer;
+  if (result) {
+    bool opened = false;
+    result->decode(CandidTypeBool{&opened});
+    answer = opened ? "true" : "false";
+  } else {
+    answer = "error: " + result.error().to_string();
+  }
+  ic_api.to_wire(CandidTypeText{answer});
+}
 } // namespace
 
+void stub_new_link() { stub_new_link_async(); }
 void stub_create() { stub_create_async(); }
 void stub_set_up() { stub_set_up_async(); }
 

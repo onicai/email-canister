@@ -28,6 +28,9 @@ const char *const k_webmail_policy =
 const char *const k_redirect_policy =
     "default-src 'none'; script-src 'self'; base-uri 'none'; form-action "
     "'none'; frame-ancestors 'none'";
+const char *const k_plain_policy =
+    "default-src 'none'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'";
 // A picture is no page: one that is opened by itself runs and loads nothing
 const char *const k_file_policy =
     "default-src 'none'; style-src 'unsafe-inline'; sandbox";
@@ -290,13 +293,32 @@ void add_redirect(CertifiedAssets &assets, const std::string &website) {
            "\">" + home + "</a>.</p>\n</body>\n</html>\n"});
 }
 
+// A bare domain without a website yet: plain, and for no search engine. The
+// host was checked, so it is safe in the page.
+void add_coming_soon(CertifiedAssets &assets, const std::string &host) {
+  assets.set(
+      "/",
+      {200,
+       headers(k_plain_policy, "text/html; charset=utf-8", k_check_each_time),
+       "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta "
+       "charset=\"utf-8\">\n<meta name=\"viewport\" "
+       "content=\"width=device-width, initial-scale=1\">\n<meta "
+       "name=\"robots\" content=\"noindex\">\n<title>" +
+           host + "</title>\n</head>\n<body>\n<h1>" + host +
+           "</h1>\n<p>Website coming soon</p>\n</body>\n</html>\n"});
+  assets.set_fallback({404,
+                       headers(k_plain_policy, "text/plain; charset=utf-8"),
+                       "Not found\n"});
+}
+
 } // namespace
 
 std::unique_ptr<CertifiedAssets> make(const Settings &s,
                                       const std::string &self) {
   auto assets = std::make_unique<CertifiedAssets>();
-  if (s.website) add_redirect(*assets, *s.website);
-  else add_webmail(*assets, s, self);
+  if (!s.website) add_webmail(*assets, s, self);
+  else if (s.website->empty()) add_coming_soon(*assets, s.domains.front());
+  else add_redirect(*assets, *s.website);
   set_backend_and_domains(*assets, s,
                           s.website ? k_redirect_policy : k_webmail_policy);
   return assets;

@@ -19,6 +19,7 @@ namespace {
 const char *const k_first = "settings";
 const char *const k_domains = "domains";
 const char *const k_look = "look";
+const char *const k_website = "website";
 
 const size_t k_max_domains = 10; // Internet Identity reads no more of them
 const size_t k_max_text = 200;
@@ -240,12 +241,13 @@ void check_domains(const std::vector<std::string> &domains) {
 
 void check_website(const std::string &website,
                    const std::vector<std::string> &domains) {
+  if (domains.empty()) fail("a website needs the domain it is reached from");
+  if (website.empty()) return; // there is none yet
   const std::string scheme = "https://";
   const std::string host =
       website.starts_with(scheme) ? website.substr(scheme.size()) : "";
   if (!is_domain(host))
     fail("website " + website + ": give one like https://www.example.com");
-  if (domains.empty()) fail("a website needs the domain it is reached from");
   if (std::find(domains.begin(), domains.end(), host) != domains.end())
     fail("website " + website + " is one of the domains: browsers would loop");
 }
@@ -509,6 +511,7 @@ std::string content_type(const std::string &file) {
 void keep_first(const VecBytes &argument) { keep(k_first, argument); }
 void keep_domains(const VecBytes &argument) { keep(k_domains, argument); }
 void keep_look(const VecBytes &argument) { keep(k_look, argument); }
+void keep_website(const VecBytes &argument) { keep(k_website, argument); }
 
 CandidTypeRecord to_candid(const Look &look) {
   using Fields = std::vector<std::pair<const char *, std::string>>;
@@ -601,6 +604,10 @@ Settings read(const std::string &self) {
     decode(*own, reader.type());
     s.look = reader.take();
   }
+  if (const std::optional<VecBytes> own = kept(k_website)) {
+    if (!s.website) fail("only a bare domain has a website");
+    decode(*own, CandidTypeText{&*s.website});
+  }
 
   if (s.backend == self || !s.backend.ends_with("-cai"))
     fail("backend " + s.backend + ": give the mail backend's canister id");
@@ -609,12 +616,8 @@ Settings read(const std::string &self) {
   check_domains(s.domains);
   if (s.mail_domain && !is_domain(*s.mail_domain))
     fail("mail_domain " + *s.mail_domain + ": give one like example.com");
-  if (s.look) {
-    LookCheck(*s.look).run();
-  } else {
-    check_website(*s.website, s.domains);
-    if (s.mail_domain) fail("only controllers change a bare domain");
-  }
+  if (s.look) LookCheck(*s.look).run();
+  else check_website(*s.website, s.domains);
   return s;
 }
 

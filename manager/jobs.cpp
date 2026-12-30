@@ -128,16 +128,21 @@ void fill(jobs::Job &job) {
     run("INSERT INTO job_parts(job, part, target) "
         "SELECT ?1, 0, backend FROM setups WHERE id = ?2 UNION ALL "
         "SELECT ?1, 1, webmail FROM setups WHERE id = ?2 UNION ALL "
-        "SELECT ?1, 2, domain FROM setups WHERE id = ?2 AND domain != ''",
+        "SELECT ?1, 2, domain FROM setups WHERE id = ?2",
         job.id, job.of);
   else
     run("INSERT INTO job_parts(job, part, target) SELECT ?, part, canister "
         "FROM parts WHERE deployment = ?",
         job.id, job.canister);
-  if (job.kind == k_hand_back)
+  if (job.kind == k_hand_back) {
+    // A canister that is in no deployment, by itself
+    run("INSERT INTO job_parts(job, part, target) SELECT ?1, 0, ?2 WHERE NOT "
+        "EXISTS (SELECT 1 FROM job_parts WHERE job = ?1)",
+        job.id, job.canister);
     run("UPDATE jobs SET part = (SELECT max(part) FROM job_parts WHERE "
         "job = ?1) WHERE id = ?1",
         job.id);
+  }
   const std::optional<Job> filled = one("WHERE id = ?", job.id);
   if (!filled) IC_API::trap("the job has no part");
   job = *filled;
@@ -364,8 +369,11 @@ void end(Job &job, const std::string &how) {
         "job IN (SELECT id FROM jobs WHERE canister = ? AND "
         "kind = 'upgrade')",
         now() + keep * k_second_ns, job.id, job.canister);
-  // Every deployment runs the same code: the next one would fail as well
-  if ((how == "failed" || how == "restored") && job.kind != k_setup)
+  // Every deployment runs the same code: the next one would fail as well. Not so
+  // a new one, or a canister that is in none.
+  if ((how == "failed" || how == "restored") && job.kind != k_setup &&
+      number("SELECT count(*) FROM deployments WHERE canister = ?",
+             job.canister) != 0)
     rules::halt(name_of(job) + " " + how + ": " + job.note);
 }
 
@@ -403,14 +411,19 @@ void handed_back(Job &job) {
                   left.text(0);
   }
   run("DELETE FROM deployments WHERE canister = ?", job.canister);
-  run("DELETE FROM parts WHERE deployment = ?", job.canister);
+  // Also what is known of one that was part of another deployment before
+  run("DELETE FROM parts WHERE deployment = ? OR (deployment = '' AND "
+      "canister IN (SELECT target FROM job_parts WHERE job = ?))",
+      job.canister, job.id);
   run("UPDATE jobs SET step = 'cancelled', ended_ns = ? WHERE canister = ? AND "
       "ended_ns = 0 AND (step IN ('queued', 'watch') OR aside = 1)",
       now(), job.canister);
-  // Its snapshots are its controllers' now
-  run("UPDATE job_parts SET delete_ns = 0, snapshot = '' WHERE job IN "
-      "(SELECT id FROM jobs WHERE canister = ?)",
-      job.canister);
+  // Its snapshots are its controllers' now, and no restore finds them
+  run("UPDATE job_parts SET delete_ns = 0, "
+      "deleted = max(deleted, snapshot != ''), snapshot = '' WHERE job IN "
+      "(SELECT id FROM jobs WHERE canister = ?) OR target IN "
+      "(SELECT target FROM job_parts WHERE job = ?)",
+      job.canister, job.id);
   rules::drop_proposals(job.canister);
   end(job, "done");
 }

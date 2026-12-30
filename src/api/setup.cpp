@@ -18,6 +18,10 @@
 namespace {
 
 const int64_t k_claim_ns = 7LL * 24 * 3600 * 1'000'000'000;
+// A later one is made when the customer is about to use it
+const int64_t k_renewed_ns = 3600LL * 1'000'000'000;
+const char *const k_hash_size =
+    "claim_hash is the SHA-256 of the link's code, 32 bytes";
 
 // A call without an argument sends no bytes, or an empty Candid message
 bool no_argument(IC_API &ic_api) {
@@ -107,12 +111,13 @@ void install(IC_API &ic_api) {
   ic_api.from_wire(in);
   domain = lower(domain);
   if (!valid_domain(domain)) IC_API::trap("not a domain");
-  if (claim_hash.size() != 32)
-    IC_API::trap("claim_hash is the SHA-256 of the link's code, 32 bytes");
+  // Empty: no link yet, see claim_renew
+  if (!claim_hash.empty() && claim_hash.size() != 32) IC_API::trap(k_hash_size);
   common.keep();
-  if (!store::set_domain(domain) ||
-      !store::set_claim(hex(claim_hash),
-                        static_cast<int64_t>(IC_API::time()) + k_claim_ns))
+  if (!store::set_domain(domain) || !store::wait_for_first_admin() ||
+      (!claim_hash.empty() &&
+       !store::set_claim(hex(claim_hash),
+                         static_cast<int64_t>(IC_API::time()) + k_claim_ns)))
     IC_API::trap("could not store the settings");
 }
 
@@ -151,4 +156,22 @@ void claim_admin() {
   if (!refused.empty()) IC_API::trap(refused);
   names::begin();
   ic_api.to_wire();
+}
+
+// Puts a new link in the place of the last one, for whoever installed the
+// deployment for somebody else. Only before it has its first admin: from then
+// on, no method lets anyone in but an admin's own.
+void claim_renew() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_controller(ic_api);
+  std::vector<uint8_t> claim_hash;
+  ic_api.from_wire(CandidTypeVecNat8{&claim_hash});
+  if (claim_hash.size() != 32) IC_API::trap(k_hash_size);
+  hold::refuse();
+  const bool waits = store::waits_for_first_admin();
+  if (waits && !store::set_claim(
+                   hex(claim_hash),
+                   static_cast<int64_t>(IC_API::time()) + k_renewed_ns, true))
+    IC_API::trap("could not store the link");
+  ic_api.to_wire(CandidTypeBool{waits});
 }

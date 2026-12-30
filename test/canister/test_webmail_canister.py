@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 from functools import partial
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Callable, Dict, Tuple
 
 import pytest
 
@@ -259,6 +259,7 @@ def test__only_a_controller_changes_a_setting(fresh: None, identity: str) -> Non
     for method, value in (
         ("set_domains", domains),
         ("set_look", f"({look()})"),
+        ("set_website", '("https://www.example.com")'),
     ):
         assert CONTROLLERS_ONLY in ask(method, value, USER_A), method
     assert "domains = vec {}" in ask("info", "()", USER_A)
@@ -266,10 +267,8 @@ def test__only_a_controller_changes_a_setting(fresh: None, identity: str) -> Non
     assert '"mail.example.com"' in ask("info", "()", USER_A)
 
 
-def test__the_backend_changes_the_look_but_no_domain(
-    network: str, identity: str, argument: Path
-) -> None:
-    # The local network's proxy canister makes the calls, as the backend
+def as_backend(identity: str) -> Tuple[str, Callable[[str, str], str]]:
+    """The id of the local network's proxy canister, and a call that it makes"""
     proxy = local_network()["proxy_canister_principal"]
 
     def by_proxy(method: str, value: str) -> str:
@@ -277,6 +276,14 @@ def test__the_backend_changes_the_look_but_no_domain(
             *("canister", "call", WEBMAIL, method, value, "--proxy", proxy),
             identity=identity,
         )
+
+    return proxy, by_proxy
+
+
+def test__the_backend_changes_the_look_but_no_domain(
+    network: str, identity: str, argument: Path
+) -> None:
+    proxy, by_proxy = as_backend(identity)
 
     def listed(*domains: str) -> str:
         return f"(vec {{ {'; '.join(json.dumps(d) for d in domains)} }})"
@@ -499,15 +506,8 @@ def test__a_wrong_domain_changes_nothing(
         ("network x", {"network": '"x"'}),
         ("mail backend's canister id", {"backend": 'principal "2vxsx-fae"'}),
         ("give one like example.com", {"mail_domain": 'opt "example"'}),
-        (
-            "only controllers change a bare domain",
-            {
-                "shows": website("https://www.example.com"),
-                "domains": 'vec { "example.com" }',
-                "mail_domain": 'opt "example.com"',
-            },
-        ),
         ("needs the domain", {"shows": website("https://www.example.com")}),
+        ("needs the domain", {"shows": website("")}),
         *(
             (why, {"shows": website(address), "domains": 'vec { "example.com" }'})
             for why, address in (
@@ -558,3 +558,63 @@ def test__a_bare_domain_sends_browsers_on(
     assert "website = opt" in ask("info")
     # It stays what it is
     assert "a bare domain has no look" in ask("set_look", f"({look()})", identity)
+
+
+def test__a_bare_domain_before_and_after_it_has_a_website(
+    network: str, identity: str, argument: Path
+) -> None:
+    principal_of(USER_A)
+    proxy, by_proxy = as_backend(identity)
+    bare = {
+        "backend": f'principal "{proxy}"',
+        "domains": 'vec { "example.com" }',
+        "shows": website(""),
+    }
+    there = '("https://www.example.com")'
+    # Without a mail domain, only controllers give it a website
+    argument.write_text(settings(**bare))
+    install(identity, argument)
+    assert CONTROLLERS_ONLY in by_proxy("set_website", there)
+
+    argument.write_text(settings(**bare, mail_domain='opt "example.com"'))
+    install(identity, argument)
+    browser = Browser(identity)
+
+    def soon() -> None:
+        page = browser.page("/")
+        assert "Website coming soon" in page and "<h1>example.com</h1>" in page
+        assert "noindex" in page and "<script" not in page
+        for path in ("/a/page", "/settings.json", "/redirect.js"):
+            assert browser.get(path)[0] == 404, path
+        _, headers, _ = browser.get("/")
+        assert "script-src" not in headers["content-security-policy"]
+        # Mail finds its way all the same
+        assert browser.page("/.well-known/ic-smtp-canister-id") == proxy
+        assert browser.page("/.well-known/ic-domains") == "example.com\n"
+        # Which tells it apart from a webmail
+        assert 'website = opt ""' in ask("info", "()", USER_A)
+
+    soon()
+    assert CONTROLLERS_ONLY in ask("set_website", there, USER_A)
+    by_proxy("set_website", there)
+    assert 'website = opt "https://www.example.com"' in ask("info")
+    assert "https://www.example.com" in browser.page("/a/page")
+    for wrong, why in (
+        ("http://a.example", NO_WEBSITE),
+        ("https://example.com", "loop"),
+    ):
+        assert why in by_proxy("set_website", f'("{wrong}")')
+    # An upgrade keeps it
+    icp(
+        *("canister", "install", WEBMAIL, "--mode", "upgrade", "--yes"),
+        identity=identity,
+    )
+    assert 'website = opt "https://www.example.com"' in ask("info")
+    assert ask("set_website", '("")', identity) == "()"
+    soon()
+
+
+def test__a_webmail_has_no_website(fresh: None, identity: str) -> None:
+    refused = ask("set_website", '("https://www.example.com")', identity)
+    assert "only a bare domain has a website" in refused
+    assert "website = null" in ask("info")

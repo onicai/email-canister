@@ -15,6 +15,7 @@ void upgrade_finish() WASM_SYMBOL_EXPORTED("canister_update upgrade_finish");
 
 // The one-time link of a new deployment: setup.h
 void claim_admin() WASM_SYMBOL_EXPORTED("canister_update claim_admin");
+void claim_renew() WASM_SYMBOL_EXPORTED("canister_update claim_renew");
 
 void smtp_request_validate()
     WASM_SYMBOL_EXPORTED("canister_query smtp_request_validate");

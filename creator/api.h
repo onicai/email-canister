@@ -11,8 +11,12 @@ void canister_inspect_message()
 
 void change_settings() WASM_SYMBOL_EXPORTED("canister_update change_settings");
 void allow() WASM_SYMBOL_EXPORTED("canister_update allow");
+void try_again() WASM_SYMBOL_EXPORTED("canister_update try_again");
+void give_up() WASM_SYMBOL_EXPORTED("canister_update give_up");
 void order() WASM_SYMBOL_EXPORTED("canister_update order");
+void new_link() WASM_SYMBOL_EXPORTED("canister_update new_link");
 
+void my_order() WASM_SYMBOL_EXPORTED("canister_query my_order");
 void my_orders() WASM_SYMBOL_EXPORTED("canister_query my_orders");
 void people() WASM_SYMBOL_EXPORTED("canister_query people");
 void all_orders() WASM_SYMBOL_EXPORTED("canister_query orders");

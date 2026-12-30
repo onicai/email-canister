@@ -21,7 +21,8 @@ The settings are the argument of the first installation. An upgrade keeps them. 
 
 | Setting                                                     | Who changes it later                                                      |
 |-------------------------------------------------------------|---------------------------------------------------------------------------|
-| The backend's id, the network, the mail domain, the website | Nobody. Only a reinstall sets them again                                  |
+| The backend's id, the network, the mail domain              | Nobody. Only a reinstall sets them again                                  |
+| The website of a bare domain                                | A controller, with `set_website`; the backend with a mail domain          |
 | The addresses it answers on, up to 10                       | A controller, with `set_domains`                                          |
 | The look: names, colors, sizes, fonts, pictures             | A controller, with `set_look`; the backend with a mail domain             |
 | The program, the page, the headers, the sign-in's origin    | Nobody. They are in the wasm                                              |
@@ -131,11 +132,26 @@ icp deploy domain --environment ic --args '(record {
   mail_domain = null; shows = variant { website = "https://www.example.com" } })'
 ```
 
+- **Without a website yet**, give an empty one, `website = ""`: browsers then see a page that says that the website is coming soon. Mail works as with a website.
+- **Later**, a controller gives it one, another one, or none again:
+
+  ```bash
+  icp canister call domain set_website '("https://www.example.com")' --environment ic
+  ```
+
+- With `mail_domain = opt "example.com"` the backend may call `set_website` too. It cannot change where the mail goes. As with the look, only a reinstall adds or removes this.
+
 **Whoever controls this canister decides where the domain's new mail goes.** Moving from an asset canister works as above, with these settings as `--args`, but no one signs in there. So check this instead before you delete the snapshot: the first command must print your backend's id, and the second an address on your website:
 
 ```bash
 curl -sS https://example.com/.well-known/ic-smtp-canister-id
 curl -sS https://example.com/ | grep canonical
+```
+
+Without a website yet, the second prints nothing. Check for the page instead:
+
+```bash
+curl -sS https://example.com/ | grep "Website coming soon"
 ```
 
 ## Limits

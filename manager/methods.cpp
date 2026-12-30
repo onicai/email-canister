@@ -199,27 +199,21 @@ void set_up() {
   setups::Setup asked;
   asked.creator = who;
   uint64_t number = 0;
-  std::optional<std::string> domain;
-  std::optional<std::string> website;
+  uint64_t attempt = 0;
   CandidTypeRecord in;
   in.append("number", CandidTypeNat64{&number});
+  in.append("attempt", CandidTypeNat64{&attempt});
   in.append("backend", CandidTypePrincipal{&asked.backend});
   in.append("webmail", CandidTypePrincipal{&asked.webmail});
-  in.append("domain", CandidTypeOptPrincipal{&domain});
-  in.append("website", CandidTypeOptText{&website});
+  in.append("domain", CandidTypePrincipal{&asked.domain});
   in.append("mail_domain", CandidTypeText{&asked.mail_domain});
-  in.append("address", CandidTypeText{&asked.address});
-  in.append("claim_hash", CandidTypeVecNat8{&asked.claim_hash});
   ic_api.from_wire(in);
-  if (number > static_cast<uint64_t>(INT64_MAX))
+  if (number > static_cast<uint64_t>(INT64_MAX) ||
+      attempt > static_cast<uint64_t>(INT64_MAX))
     IC_API::trap("the number is too large");
-  if (domain.has_value() != website.has_value())
-    IC_API::trap("a domain canister needs its website, and only that one");
   asked.number = static_cast<int64_t>(number);
-  asked.domain = domain.value_or("");
-  asked.website = website.value_or("");
   const std::string state = setups::request(
-      asked, g_self,
+      asked, static_cast<int64_t>(attempt), g_self,
       steps::can_pay(ic_api.get_canister_liquid_cycle_balance()));
   steps::wake();
   ic_api.to_wire(CandidTypeText{state});

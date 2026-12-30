@@ -29,9 +29,7 @@ bool is_domain(std::string_view name) {
 
 namespace texts {
 
-std::string wrong_with(const std::string &mail_domain,
-                       const std::string &address, const std::string &website,
-                       const std::vector<uint8_t> &claim_hash) {
+std::string wrong_with(const std::string &mail_domain) {
   // The webmail refuses a longer name for its look, and addresses under these:
   // better before the backend is installed
   if (!is_domain(mail_domain) || mail_domain.size() > 200)
@@ -39,15 +37,12 @@ std::string wrong_with(const std::string &mail_domain,
   for (const char *gateway : {"icp0.io", "ic0.app", "icp-api.io"})
     if (("." + mail_domain).ends_with("." + std::string(gateway)))
       return "a mail domain cannot be under " + std::string(gateway);
-  if (claim_hash.size() != 32)
-    return "claim_hash is the SHA-256 of the link's code, 32 bytes";
-  if (!is_domain(address) || !address.ends_with("." + mail_domain))
-    return "give an address under the mail domain, like mail.example.com";
-  if (!website.empty() && (!website.starts_with("https://") ||
-                           !is_domain(std::string_view(website).substr(8)) ||
-                           website.substr(8) == mail_domain))
-    return "give a website like https://www.example.com";
   return "";
+}
+
+std::string wrong_hash(const std::vector<uint8_t> &claim_hash) {
+  if (claim_hash.size() == 32) return "";
+  return "claim_hash is the SHA-256 of the link's code, 32 bytes";
 }
 
 bool nobody(const std::string &principal) {
@@ -59,6 +54,11 @@ std::string plain(const std::string &text) {
   for (const char c : text.substr(0, 300))
     out += c >= ' ' && c <= '~' ? c : '?';
   return out;
+}
+
+bool lost(const IC_CallError &error) {
+  return error.kind == IC_CallError::Kind::CallRejected &&
+         error.reject_code == IC_RejectCode::SysUnknown;
 }
 
 } // namespace texts

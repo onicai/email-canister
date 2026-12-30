@@ -99,10 +99,18 @@ std::string remove_admin(const std::string &principal);
 // What the user of a link that does not work is told. The webmail knows it by
 // its first words (webmail/src/claim.ts).
 inline const char *const k_claim_refused =
-    "this link does not work: it was used, is older than 7 days, or is wrong";
+    "this link does not work: it was used, is too old, or is wrong";
 // The one-time link that makes its first user the admin of a new deployment:
-// the SHA-256, in hex, of the link's code, which works until `until_ns`
-bool set_claim(const std::string &code_hash, int64_t until_ns);
+// the SHA-256, in hex, of the link's code, which works until `until_ns`,
+// and, when it is for the first admin only, until anybody has the admin role
+bool set_claim(const std::string &code_hash, int64_t until_ns,
+               bool first_only = false);
+// Marks a new deployment as one that waits for its first admin. It does so
+// until it has one, however that came about, and never again after that.
+bool wait_for_first_admin();
+// Whether it waits still, and has no mailbox either: only then can a new link
+// take the place of the last one
+bool waits_for_first_admin();
 // Whether the link with this code still works
 bool claim_open(const std::string &code, int64_t now_ns);
 // Gives `principal` the admin role for the code, and ends the link. Returns

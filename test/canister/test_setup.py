@@ -134,11 +134,44 @@ def test__a_domain_that_is_none_refuses_the_installation(
 
 
 def test__a_hash_of_another_length_refuses_the_installation(identity: str) -> None:
-    for claim_hash in (b"", HASH[:31], HASH + b"\0"):
+    for claim_hash in (HASH[:31], HASH + b"\0"):
         told = reinstall(identity, settings_argument(claim_hash=claim_hash), ok=False)
         assert "32 bytes" in told
     # So does an argument that names no link at all
     reinstall(identity, '(record { domain = "mail.example" })', ok=False)
+
+
+def test__an_installation_without_a_link_gets_one_later(identity: str) -> None:
+    def renewed(code: str) -> str:
+        claim = candid_blob(hashlib.sha256(code.encode()).digest())
+        return call("claim_renew", f'(blob "{claim}")')
+
+    reinstall(identity, settings_argument(claim_hash=b""))
+    assert NO_LINK in call("claim_admin", '("")', USER_A)
+    # Not while an upgrade is checked, as going back would undo it
+    call("dev_hold", "(600 : nat64)")
+    assert "busy" in renewed("one that comes too early")
+    call("upgrade_finish")
+    assert renewed("one that was lost") == "(true)"
+    assert upgrade(identity) == ""
+    assert renewed(CODE) == "(true)"
+    assert NO_LINK in call("claim_admin", '("one that was lost")', USER_B)
+
+    # Not where mail can be already
+    assert (
+        call(
+            "admin_create_mailbox",
+            '(record { local = "bob"; quota_bytes = null; first_member = null })',
+        )
+        == "()"
+    )
+    assert renewed("one for somebody else's mail") == "(false)"
+
+    assert call("claim_admin", LINK, USER_A) == "()"
+    assert renewed("one after the first admin") == "(false)"
+    # Nor in a deployment that was installed without settings
+    reinstall(identity)
+    assert renewed(CODE) == "(false)"
 
 
 def test__an_upgrade_changes_only_what_it_names(identity: str) -> None:

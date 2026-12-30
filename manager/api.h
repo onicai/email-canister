@@ -13,6 +13,7 @@ void upload_start() WASM_SYMBOL_EXPORTED("canister_update upload_start");
 void upload_chunk() WASM_SYMBOL_EXPORTED("canister_update upload_chunk");
 void propose() WASM_SYMBOL_EXPORTED("canister_update propose");
 void set_up() WASM_SYMBOL_EXPORTED("canister_update set_up");
+void new_link() WASM_SYMBOL_EXPORTED("canister_update new_link");
 void approve() WASM_SYMBOL_EXPORTED("canister_update approve");
 void confirm_check() WASM_SYMBOL_EXPORTED("canister_update confirm_check");
 void try_again() WASM_SYMBOL_EXPORTED("canister_update try_again");

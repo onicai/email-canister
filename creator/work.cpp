@@ -8,13 +8,15 @@
 // Whether a canister was made cannot be looked up later. The IC always answers
 // that call, without a time limit, so the answer is only lost when the creator
 // traps on it. The call is on record before it goes out: without an answer
-// after an hour, the order ends, and no other canister is made for it.
+// after an hour, the order fails, and no other canister is made for it unless
+// people say so.
 
 #include "work.h"
 
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "api.h"
 #include "database.h"
@@ -34,9 +36,14 @@ const uint64_t k_every_ns = 60 * k_second_ns;
 const __uint128_t k_trillion = 1'000'000'000'000;
 // What each new canister starts with, on top of what making it costs: the setup
 // uses some, and its first upgrade needs more than a trillion (docs/manager.md)
-const __uint128_t k_first_cycles = 3 * k_trillion;
-static_assert(k_first_cycles >= texts::k_new_cycles);
+const __uint128_t k_backend_cycles = 3 * k_trillion;
+const __uint128_t k_webmail_cycles = 3 * k_trillion / 2; // the domain's too
+static_assert(k_webmail_cycles >= texts::k_new_cycles);
 const __uint128_t k_own_cycles = k_trillion / 2; // that the creator keeps
+
+__uint128_t first_cycles(const Order &order) {
+  return order.step == "backend" ? k_backend_cycles : k_webmail_cycles;
+}
 
 int64_t g_lost_ns = 3600 * k_second_ns; // without an answer for so long
 
@@ -59,9 +66,11 @@ template <class T>
 IC_Task<IC_CallResult<T>> made(IC_Task<IC_CallResult<T>> call) {
 #ifdef CREATOR_TEST_HOOKS
   if (injected("ok")) co_return co_await std::move(call);
-  if (injected("refuse")) {
+  const bool missed = injected("miss"); // it never got there
+  if (missed || injected("refuse")) {
     IC_CallError error;
-    error.reject_code = IC_RejectCode::CanisterReject;
+    error.reject_code =
+        missed ? IC_RejectCode::SysTransient : IC_RejectCode::CanisterReject;
     error.reject_message = "injected by a test";
     co_return error;
   }
@@ -94,8 +103,8 @@ IC_Task<void> make(Order order) {
   IC_CanisterSettings settings;
   settings.controllers = std::vector<std::string>{orders::manager()};
   settings.freezing_threshold = texts::k_new_reserve;
-  IC_CallResult<CandidTypePrincipal> result =
-      co_await made(IC_Management::create_canister(settings, k_first_cycles));
+  IC_CallResult<CandidTypePrincipal> result = co_await made(
+      IC_Management::create_canister(settings, first_cycles(order)));
   if (!orders::waits(order)) {
     // It ended meanwhile. The canister is the manager's, and nobody uses it.
     database::log("", "order " + std::to_string(order.id) +
@@ -110,67 +119,62 @@ IC_Task<void> make(Order order) {
   const std::string id = result->get_text();
   database::log("", "order " + std::to_string(order.id) + ": made " + id +
                         " for its " + order.step);
-  if (order.step == "backend") {
-    order.backend = id;
-    order.step = "webmail";
-  } else if (order.step == "webmail") {
-    order.webmail = id;
-    order.step = order.website.empty() ? "asking" : "domain";
-  } else {
-    order.domain = id;
-    order.step = "asking";
-  }
+  if (order.step == "backend") order.backend = id;
+  else if (order.step == "webmail") order.webmail = id;
+  else order.domain = id;
+  order.step = orders::next_step(order);
   order.note = "";
   order.tries = 0;
   again(order, 0);
 }
 
-// The request of manager.did. The same number with the same content is one.
+// The request of manager.did. The same again asks for nothing new.
 IC_Task<IC_CallResult<IC_CallReply>> set_up_call(CandidTypeRecord wanted) {
   co_return co_await IC_Call::bounded_wait(
       CandidTypePrincipal{orders::manager()}, "set_up")
       .with_arg(wanted);
 }
 
-IC_Task<void> ask(Order order) {
-  std::optional<std::string> domain;
-  std::optional<std::string> website;
-  if (!order.website.empty()) {
-    domain = order.domain;
-    website = order.website;
-  }
+// `taken` is what was known before this call: a manager that took the attempt in
+// can still refuse a later call, as while it is stopped
+IC_Task<void> ask(Order order, int64_t taken) {
   CandidTypeRecord wanted;
   wanted.append("number", CandidTypeNat64{static_cast<uint64_t>(order.id)});
+  wanted.append("attempt",
+                CandidTypeNat64{static_cast<uint64_t>(order.attempt)});
   wanted.append("backend", CandidTypePrincipal{order.backend});
   wanted.append("webmail", CandidTypePrincipal{order.webmail});
-  wanted.append("domain", CandidTypeOptPrincipal{domain});
-  wanted.append("website", CandidTypeOptText{website});
+  wanted.append("domain", CandidTypePrincipal{order.domain});
   wanted.append("mail_domain", CandidTypeText{order.mail_domain});
-  wanted.append("address", CandidTypeText{order.address});
-  wanted.append("claim_hash", CandidTypeVecNat8{order.claim_hash});
   IC_CallResult<IC_CallReply> result = co_await made(set_up_call(wanted));
   if (!orders::waits(order)) co_return;
   if (!result) {
     // Also when the manager refuses it for now, as at its limit for a day. The
-    // creator never gives up here, or the two could disagree about how it went.
+    // creator never gives up here by itself.
+    if (!texts::lost(result.error())) order.taken = taken;
     retry(order, result.error());
     co_return;
   }
   std::string how;
   result->decode(CandidTypeText{&how});
   order.tries = 0;
-  if (how == "done" || how == "failed" || how == "cancelled") {
-    order.note = how == "done" ? "" : "the manager's upgrades say why";
+  if (how == "done") {
+    order.note = "";
     orders::end(order, how);
     co_return;
   }
+  if (how == "failed" || how == "cancelled") {
+    order.note = how + " at the manager: its upgrades say why";
+    orders::end(order, "failed");
+    co_return;
+  }
   order.note = "";
-  again(order, 30); // however old it is: it may have waited for long before
+  again(order, 10); // however old it is: it may have waited for long before
 }
 
 void end_silent() {
   for (Order order : orders::silent_since(now() - g_lost_ns)) {
-    if (order.step == "asking") {
+    if (order.step == "installing") {
       again(order, 0); // asking again makes nothing twice
       continue;
     }
@@ -181,9 +185,9 @@ void end_silent() {
 }
 
 // Whether the creator has the cycles for one more canister
-bool can_pay(__uint128_t own_cycles) {
+bool can_pay(const Order &order, __uint128_t own_cycles) {
   return own_cycles >=
-         IC_API::cost_create_canister() + k_first_cycles + k_own_cycles;
+         IC_API::cost_create_canister() + first_cycles(order) + k_own_cycles;
 }
 
 IC_Async run_order() {
@@ -191,21 +195,57 @@ IC_Async run_order() {
   end_silent();
   std::optional<Order> order = orders::due();
   if (!order) co_return;
-  if (order->step != "asking" &&
-      !can_pay(ic_api.get_canister_liquid_cycle_balance())) {
+  if (order->step != "installing" &&
+      !can_pay(*order, ic_api.get_canister_liquid_cycle_balance())) {
     order->note = "the creator has too few cycles";
     again(*order, 60);
     work::wake(); // for the others
     co_return;
   }
   order->asked_ns = now();
+  const int64_t taken = order->taken;
+  // Before the answer: with none, it may have
+  if (order->step == "installing") order->taken = 1;
   orders::save(*order);
   if (orders::due()) work::wake();
-  if (order->step == "asking") co_await ask(*order);
+  if (order->step == "installing") co_await ask(*order, taken);
   else co_await make(*order);
 }
 
+// Only whoever ordered it, and only for a deployment that is done. The mail
+// server itself refuses it once it has had an admin.
+IC_Async new_link_async() {
+  IC_API ic_api(CanisterUpdate{"new_link"}, false);
+  std::string key;
+  std::vector<uint8_t> claim_hash;
+  CandidArgs args;
+  args.append(CandidTypeText{&key});
+  args.append(CandidTypeVecNat8{&claim_hash});
+  ic_api.from_wire(args);
+  const std::string wrong_hash = texts::wrong_hash(claim_hash);
+  database::require(wrong_hash.empty(), wrong_hash);
+  const std::optional<Order> order =
+      orders::find(ic_api.get_caller().get_text(), key);
+  if (!order) IC_API::trap("you have no order with this key");
+  if (order->step != "done")
+    IC_API::trap("the deployment is not set up: " + order->step);
+  orders::count_link(order->id);
+  CandidArgs wanted;
+  wanted.append(CandidTypeNat64{static_cast<uint64_t>(order->id)});
+  wanted.append(CandidTypeVecNat8{claim_hash});
+  IC_CallResult<IC_CallReply> reply =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{orders::manager()},
+                                     "new_link")
+          .with_args(wanted);
+  if (!reply) IC_API::trap(texts::plain(reply.error().to_string()));
+  bool opened = false;
+  reply->decode(CandidTypeBool{&opened});
+  ic_api.to_wire(CandidTypeBool{opened});
+}
+
 } // namespace
+
+void new_link() { new_link_async(); }
 
 namespace work {
 

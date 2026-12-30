@@ -57,10 +57,8 @@ CandidTypeRecord order_value(const Order &o, bool staff) {
   CandidTypeRecord r;
   r.append("id", nat64(o.id));
   r.append("person", CandidTypePrincipal{o.person});
+  r.append("key", CandidTypeText{o.key});
   r.append("mail_domain", CandidTypeText{o.mail_domain});
-  r.append("address", CandidTypeText{o.address});
-  r.append("website", CandidTypeOptText{given(o.website)});
-  r.append("claim_hash", CandidTypeVecNat8{o.claim_hash});
   r.append("backend", CandidTypeOptPrincipal{given(o.backend)});
   r.append("webmail", CandidTypeOptPrincipal{given(o.webmail)});
   r.append("domain", CandidTypeOptPrincipal{given(o.domain)});
@@ -83,6 +81,13 @@ void reply_orders(IC_API &ic_api, const std::vector<Order> &found, bool staff) {
   for (const Order &order : found)
     values.push_back(order_value(order, staff));
   ic_api.to_wire(CandidTypeVecOf(order_value(no_order(), staff), values));
+}
+
+int64_t read_id(IC_API &ic_api) {
+  uint64_t id = 0;
+  ic_api.from_wire(CandidTypeNat64{&id});
+  if (id > static_cast<uint64_t>(INT64_MAX)) IC_API::trap("no such order");
+  return static_cast<int64_t>(id);
 }
 
 void start() {
@@ -112,8 +117,11 @@ void canister_post_upgrade() {
 
 void canister_inspect_message() {
   IC_API ic_api(CanisterInspectMessage{std::string(__func__)}, false);
-  // Before a call costs anything. No public method is an update.
-  if (!is_staff(ic_api) && orders::allowed(ic_api.get_caller().get_text()) == 0)
+  // Before a call costs anything. No public method is an update. Who may order no
+  // more can still let the first admin in.
+  const std::string who = ic_api.get_caller().get_text();
+  if (!is_staff(ic_api) && orders::allowed(who) == 0 &&
+      orders::ordered(who) == 0)
     IC_API::trap("you are not on the list of people who may order");
   ic_api.accept_message();
 }
@@ -142,23 +150,44 @@ void allow() {
 
 void order() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  Order wanted;
-  wanted.person = ic_api.get_caller().get_text();
-  if (orders::allowed(wanted.person) == 0)
+  const std::string person = ic_api.get_caller().get_text();
+  if (orders::allowed(person) == 0)
     IC_API::trap("you are not on the list of people who may order");
-  std::optional<std::string> website;
+  std::string key;
+  std::string mail_domain;
   CandidTypeRecord in;
-  in.append("mail_domain", CandidTypeText{&wanted.mail_domain});
-  in.append("address", CandidTypeText{&wanted.address});
-  in.append("website", CandidTypeOptText{&website});
-  in.append("claim_hash", CandidTypeVecNat8{&wanted.claim_hash});
+  in.append("key", CandidTypeText{&key});
+  in.append("mail_domain", CandidTypeText{&mail_domain});
   ic_api.from_wire(in);
-  if (website && website->empty())
-    IC_API::trap("give a website like https://www.example.com");
-  wanted.website = website.value_or("");
-  const Order placed = orders::place(wanted);
+  const Order placed = orders::place(person, key, mail_domain);
   work::wake();
   ic_api.to_wire(order_value(placed, false));
+}
+
+void try_again() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  const std::string who = require_staff(ic_api);
+  orders::try_again(who, read_id(ic_api));
+  work::wake();
+  ic_api.to_wire();
+}
+
+void give_up() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  const std::string who = require_staff(ic_api);
+  orders::give_up(who, read_id(ic_api));
+  ic_api.to_wire();
+}
+
+void my_order() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  std::string key;
+  ic_api.from_wire(CandidTypeText{&key});
+  const std::optional<Order> found =
+      orders::find(ic_api.get_caller().get_text(), key);
+  const CandidType type = order_value(no_order(), false);
+  ic_api.to_wire(found ? CandidTypeOptOf(type, order_value(*found, false))
+                       : CandidTypeOptOf(type));
 }
 
 void my_orders() {
