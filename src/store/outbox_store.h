@@ -114,6 +114,9 @@ struct OutboxRequest {
   std::vector<std::pair<std::string, std::string>> attachments; // base64
 };
 
+// What a message takes, with its attachments as they are
+int64_t payload_bytes(const NewOutbox &m);
+
 std::string bridge();
 // Remembers the one before it, which may still have an outcome to tell
 bool set_bridge(const std::string &principal);

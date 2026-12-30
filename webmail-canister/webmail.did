@@ -75,6 +75,9 @@ service : (Settings) -> {
     "set_domains" : (vec text) -> (); // for controllers
     "set_look" : (Look) -> (); // also for the backend when there is a mail_domain
 
+    // For the backend, which tops it up when the cycles it can use run low
+    "cycles" : () -> (record { balance : nat; liquid : nat }) query;
+
     // For everyone
     "look" : () -> (Look) query; // with every role and family; none on a bare domain
     "info" : () -> (Info) query;

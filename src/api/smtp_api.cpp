@@ -9,6 +9,7 @@
 
 #include "allowlist.h"
 #include "api.h"
+#include "cycles_use.h"
 #include "db.h"
 #include "dev_hooks.h"
 #include "hold.h"
@@ -45,6 +46,10 @@ bool caller_allowed(IC_API &ic_api) {
 struct Domains {
   std::string self;
   std::string custom;
+
+  bool serve(const std::string &domain) const {
+    return domain == self || (!custom.empty() && domain == custom);
+  }
 };
 
 Domains served_domains(IC_API &ic_api) {
@@ -55,10 +60,7 @@ Domains served_domains(IC_API &ic_api) {
 // The mailbox of a recipient on this domain
 store::Lookup recipient_mailbox(const Domains &domains, const SmtpAddress &to,
                                 int64_t &mailbox) {
-  const std::string domain = lower(to.domain);
-  if (to.user.size() > k_max_local_part ||
-      (domain != domains.self &&
-       (domains.custom.empty() || domain != domains.custom))) {
+  if (to.user.size() > k_max_local_part || !domains.serve(lower(to.domain))) {
     return store::Lookup::Missing;
   }
   return store::deliverable_mailbox(lower(to.user), mailbox);
@@ -69,6 +71,17 @@ std::string header_value(const SmtpRequest &request, const std::string &name) {
     if (lower(header.name) == name) return trim(header.value);
   }
   return "";
+}
+
+// Whether its From address is on this domain: such a mail comes back from the
+// gateway, whose own address is on the envelope. Only for the count of what the
+// cycles went to, so a From address that somebody made up does no harm.
+bool from_here(const Domains &domains, const SmtpRequest &request) {
+  const std::string from = lower(header_value(request, "from"));
+  const size_t at = from.rfind('@');
+  if (at == std::string::npos) return false;
+  return domains.serve(
+      from.substr(at + 1, from.find_first_of("> \t\r\n(", at) - at - 1));
 }
 
 // The message as it was sent. The gateway keeps each header value's leading
@@ -222,6 +235,7 @@ void smtp_request() {
   if (!transaction.commit())
     return smtp_reply_err(ic_api, 450, "try again later");
   if (stored) ingest::arm();
+  if (stored) cycles::count_received(raw.size(), from_here(domains, request));
   dev_record_cost(__func__);
   smtp_reply_ok(ic_api);
 }

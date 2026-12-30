@@ -8,6 +8,7 @@
 
 #include "allowlist.h"
 #include "api.h"
+#include "cycles_use.h"
 #include "dev_hooks.h"
 #include "ic_api.h"
 #include "ingest.h"
@@ -146,6 +147,7 @@ int64_t queue_message(const store::Mailbox &box,
     }
     outbox::crash_at("after_enqueue");
     outbox::arm();
+    cycles::count_queued(static_cast<size_t>(store::payload_bytes(message)));
     break;
   case store::Enqueue::Duplicate:
     break;

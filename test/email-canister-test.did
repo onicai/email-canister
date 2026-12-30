@@ -353,15 +353,48 @@ type HttpResponse = record {
 type CyclesReport = record { total : nat; top_up_url : opt text };
 // came_in: cycles that came in another way; taken: how many of them went on
 type CyclesPenalty = record { at_ns : nat64; came_in : nat; taken : nat };
-// excess: what came in another way and is still there; null when it could not
-// be worked out, or not be sent on, as problem says. penalties: the last 20,
-// the oldest first.
+// What it used since since_ns: the last 30 days, or since the first report.
+// receiving and sending are counted by the canister itself; mail between its
+// own mailboxes counts as sending. sending_fee: what a bridge asked for, 0 as
+// none does. other: the rest, with what went to the webmail and the domain
+// canister. received: mails. sent: mails that members sent. per_day: the higher
+// average of the last 7 days and the last 30, 0 on the first day.
+type CyclesUsed = record {
+  since_ns : nat64;
+  total : nat;
+  storage : nat;
+  receiving : nat;
+  sending : nat;
+  sending_fee : nat;
+  other : nat;
+  received : nat64;
+  sent : nat64;
+  receiving_last_day : nat;
+  per_day : nat;
+};
+type CyclesGiven = record { at_ns : nat64; canister : principal; amount : nat };
+// As the last report that could count found it at at_ns, but total, balance and
+// days_left are of now. reserve: what the deployment keeps, for 90 days without
+// any use or for its freezing threshold. excess: what came in another way and
+// is still there; null before the first count. problem: why the last report
+// could not count, or not send the excess on; both can come with an excess, the
+// last one known or the one that stayed. days_left: how long the balance
+// lasts, a fifth and at least a week less than the average use says; null on
+// the first day, and off by what came in another way since at_ns. penalties:
+// the last 20, the oldest first. given: what went to the webmail and the domain
+// canister in the last 30 days, at most 1T to each.
 type CyclesStatus = record {
+  at_ns : nat64;
   total : nat;
   balance : nat;
+  reserve : nat;
   excess : opt nat;
+  days_left : opt nat64;
   problem : text;
+  used : CyclesUsed;
   penalties : vec CyclesPenalty;
+  given : vec CyclesGiven;
+  top_up_url : text;
 };
 
 type UpgradeHealth = record {
@@ -422,6 +455,8 @@ service : () -> {
     // excess_to, if there is one, and the rest stays. For this the canister has
     // to be a controller of itself, or problem says that it is not.
     "add_cycles" : (CyclesReport) -> (CyclesStatus);
+    // For admins: the same as the payer gets, null without a payer
+    "admin_cycles" : () -> (opt CyclesStatus) query;
     // For controllers, and only for a managed deployment: both in place of the
     // ones before. Another payer goes on from the total of the one before, or
     // is named after a call without one. Without a payer the count ends; with a
