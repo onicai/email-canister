@@ -337,8 +337,9 @@ IC_Async stub_create_async() {
   if (wrong == "variable")
     settings.environment_variables =
         std::vector<IC_EnvironmentVariable>{{"name", "value"}};
-  const __uint128_t cycles =
-      wrong == "poor" ? 400'000'000'000 : 2'000'000'000'000;
+  const __uint128_t cycles = wrong == "poor"        ? 400'000'000'000
+                             : wrong == "3000_days" ? 3'000'000'000'000
+                                                    : 2'000'000'000'000;
   auto created = co_await IC_Management::create_canister(settings, cycles);
   if (!created) {
     ic_api.to_wire(CandidTypeText{"error: " + created.error().to_string()});

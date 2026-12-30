@@ -120,10 +120,8 @@ void canister_inspect_message() {
   // Before a call costs anything. No public method is an update. Who may order no
   // more can still let the first admin in.
   const std::string who = ic_api.get_caller().get_text();
-  const bool may = ic_api.get_msg_method_name() == "new_link"
-                       ? orders::ordered(who) > 0
-                       : orders::allowed(who) > 0;
-  if (!is_staff(ic_api) && !may)
+  if (!is_staff(ic_api) && orders::allowed(who) == 0 &&
+      orders::ordered(who) == 0)
     IC_API::trap("you are not on the list of people who may order");
   ic_api.accept_message();
 }

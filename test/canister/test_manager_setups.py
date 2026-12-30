@@ -382,7 +382,7 @@ def test__what_is_left_of_a_setup_goes_back_to_people(
         given_to_me(group, part)
         assert group.ids[MANAGER] not in group.run("canister", "status", part)
     # One that is not there stops nothing else
-    gone, other = fake_principal(4711), fake_principal(4712)
+    gone, other = fake_principal(4609), fake_principal(4865)
     adding = f"(variant {{ {deployment(other, gone)} }})"
     before = new_id(group.ask("propose", adding))
     group.settle(hand_back_of(group, gone))
@@ -523,7 +523,7 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
     assert asked(group, number_of, stuck) == "queued"
     assert ended(group, stuck[0]) == "failed"
     # The next attempt also brings the sending canister of its own time
-    other = fake_principal(258)
+    other = fake_principal(513)
     group.change(sender=f'opt principal "{other}"')
     group.approve(real("backend", THIRD), THIRD, real("webmail", THIRD))
     for reached in (1, 2):
