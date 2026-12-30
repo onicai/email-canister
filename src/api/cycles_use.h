@@ -25,7 +25,7 @@ void count_background();
 // The end of a call that took a mail to send from a member, or gave it to the
 // bridge
 void count_queued(size_t bytes);
-void count_relayed(size_t bytes, bool sent);
+void count_relayed(size_t bytes);
 
 struct Used {
   uint64_t since_ns = 0; // of the last 30 days, or of what was measured
@@ -35,7 +35,7 @@ struct Used {
   Cycles sending = 0;
   uint64_t received = 0; // mails
   uint64_t sent = 0;
-  Cycles received_day = 0; // receiving, since the reading a day before
+  Cycles received_day = 0; // receiving, of the last day
   // The higher average of the last 7 and the last 30 days, and what was given.
   // 0: less than a day was measured.
   Cycles per_day = 0;

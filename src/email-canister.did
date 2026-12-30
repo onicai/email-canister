@@ -343,8 +343,8 @@ type CyclesPenalty = record { at_ns : nat64; came_in : nat; taken : nat };
 // receiving and sending are counted by the canister itself; mail between its
 // own mailboxes counts as sending. sending_fee: what a bridge asked for, 0 as
 // none does. other: the rest, with what went to the webmail and the domain
-// canister. received, sent: mails. per_day: the higher average of the last 7
-// days and the last 30, 0 on the first day.
+// canister. received: mails. sent: mails that members sent. per_day: the higher
+// average of the last 7 days and the last 30, 0 on the first day.
 type CyclesUsed = record {
   since_ns : nat64;
   total : nat;

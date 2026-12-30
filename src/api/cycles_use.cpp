@@ -105,12 +105,13 @@ const Day &start_of(const std::vector<Day> &days, uint64_t now,
 
 void count_received(size_t bytes, bool own) {
   Counted &c = g_counted;
+  const Cycles cost = this_call() + k_ingress + k_ingress_byte * bytes;
   c.bytes += bytes;
   if (own) {
     c.own_bytes += bytes;
-    c.sending += this_call();
+    c.sending += cost;
   } else {
-    c.receiving += this_call();
+    c.receiving += cost;
     ++c.received;
   }
 }
@@ -119,11 +120,11 @@ void count_background() { g_counted.background += this_call(); }
 
 void count_queued(size_t bytes) {
   g_counted.sending += this_call() + k_ingress + k_ingress_byte * bytes;
+  ++g_counted.sent;
 }
 
-void count_relayed(size_t bytes, bool sent) {
+void count_relayed(size_t bytes) {
   g_counted.sending += this_call() + k_call + k_call_byte * bytes;
-  if (sent) ++g_counted.sent;
 }
 
 // One a day is kept, and the last one: it goes when the next comes on its day
@@ -160,8 +161,9 @@ Used use(Cycles given) {
   out.sending = last.sending - first.sending;
   out.received = last.received - first.received;
   out.sent = last.sent - first.sent;
-  out.received_day =
-      last.receiving - start_of(days, last.at_ns, k_day_ns).receiving;
+  const Day &yesterday = start_of(days, last.at_ns, k_day_ns);
+  out.received_day = (last.receiving - yesterday.receiving) * k_day_ns /
+                     std::max(last.at_ns - yesterday.at_ns, k_day_ns);
   for (const uint64_t time_ns : {k_week_ns, k_month_ns}) {
     const Day &from = start_of(days, last.at_ns, time_ns);
     const uint64_t time = last.at_ns - from.at_ns;

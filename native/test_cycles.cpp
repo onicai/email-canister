@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "api.h"
+#include "cycles_use.h"
 #include "db.h"
 #include "ic0.h"
 #include "ic_api.h"
@@ -520,6 +521,36 @@ void test_time_left() {
   expect(test, CALL(test, admin_cycles, "()", CONTROLLER), "(null)");
 }
 
+void test_what_it_went_to() {
+  const std::string test = "what the cycles went to";
+  begin(test);
+  // The network's price for a mail of 1 MB, without the work
+  const Cycles price = 2'006'200'000;
+  g_ic->set_performance_counter([](uint32_t) { return 0; });
+  cycles::count_received(1'000'000, false);
+  cycles::count_received(1'000'000, true);
+  later(k_day);
+  std::string reply = report(test, 0);
+  const auto number = [&](const std::string &name) {
+    return *IC_API::string_to_int128_t(field(reply, name));
+  };
+  const auto near = [&](const std::string &name, Cycles wanted) {
+    const auto n = static_cast<Cycles>(number(name));
+    check(test, n >= wanted && n < wanted + wanted / 5,
+          name + " is " + IC_API::to_string_128(n));
+  };
+  expect_equal(test, field(reply, "received"), "1");
+  near("receiving", price);
+  near("sending", price);
+  // The day's reading is 22 hours old, so it goes by the one before it
+  cycles::count_received(1'000'000, false);
+  later(22 * k_hour_ns);
+  reply = report(test, 0);
+  near("receiving", 2 * price);
+  near("receiving_last_day", 2 * price * 24 / 47);
+  g_ic->clear_performance_counter();
+}
+
 void test_a_change_meanwhile() {
   const std::string test = "another payer while the network is read";
   begin(test);
@@ -600,6 +631,34 @@ void test_the_other_canisters() {
     later(k_day);
     expect_excess(test, report(test, 0), 0);
     expect_sent_on(test, k_t);
+  }
+  {
+    // It may have enough, and then would miss its share when it runs low
+    const std::string test = "a webmail that cannot be reached";
+    begin_with(test);
+    g_ic->expect_call(webmail, "cycles",
+                      MockIC::MockResponse::reject(2, "the queue is full"));
+    later(k_day);
+    expect_excess(test, report(test, 0), 0);
+    expect_sent_on(test, 0);
+  }
+  {
+    const std::string test = "a report that ends after a newer one";
+    begin_with(test);
+    has(webmail, 10 * k_t, k_t / 5);
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("older");
+    start_report("newer");
+    // The older one has seen no excess, and now asks the webmail
+    for (int i = 0; i < 7; ++i)
+      g_ic->drain_one();
+    deposit(5 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    expect_equal(test,
+                 field(CALL(test, admin_cycles, "()", CONTROLLER), "excess"),
+                 IC_API::to_string_128(5 * k_t));
   }
   {
     const std::string test = "a webmail that answers nonsense";
@@ -683,6 +742,7 @@ void test_cycles(MockIC &mock_ic) {
   test_what_cannot_be_read();
   test_the_address();
   test_time_left();
+  test_what_it_went_to();
   test_a_change_meanwhile();
   test_the_other_canisters();
   set_payer_to("the payer goes", "", "");

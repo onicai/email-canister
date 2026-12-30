@@ -147,6 +147,7 @@ int64_t queue_message(const store::Mailbox &box,
     }
     outbox::crash_at("after_enqueue");
     outbox::arm();
+    cycles::count_queued(static_cast<size_t>(store::payload_bytes(message)));
     break;
   case store::Enqueue::Duplicate:
     break;
@@ -155,7 +156,6 @@ int64_t queue_message(const store::Mailbox &box,
   case store::Enqueue::Failed:
     IC_API::trap("the message could not be stored");
   }
-  cycles::count_queued(static_cast<size_t>(store::payload_bytes(message)));
   return id;
 }
 

@@ -215,6 +215,9 @@ struct Seen {
 Seen g_seen;
 // Another one when the count was given up, for a call that is still under way
 uint64_t g_epoch = 0;
+// How many reports have read the network. Only the last one stores what it
+// found: an earlier one may still wait for another canister.
+uint64_t g_reports = 0;
 
 bool forget() {
   ++g_epoch;
@@ -365,7 +368,8 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, Cycles kept,
     const Cycles frozen = has->balance - has->liquid;
     if (has->balance >= 2 * frozen + k_low) co_return;
     amount = std::min(amount, 3 * frozen + k_full - has->balance);
-  } else if (reply.error().reject_code != IC_RejectCode::SysTransient) {
+  } else if (reply.error().reject_message.find("out of cycles") ==
+             std::string::npos) {
     co_return;
   }
   // This canister goes first: it keeps twice the amount above its own reserve
@@ -491,6 +495,7 @@ IC_Async add_cycles_async() {
   if (epoch != g_epoch)
     reading.problem = "the deployment has another payer since";
   // From here to the next call is one step: nothing comes between
+  const uint64_t number = ++g_reports;
   Status status = read_status();
   status.excess.reset();
   std::optional<Cycles> found;
@@ -536,7 +541,7 @@ IC_Async add_cycles_async() {
                                 reading.idle_day)};
   }
   // Nothing of it for a deployment that has no payer any more
-  if (epoch == g_epoch &&
+  if (epoch == g_epoch && number == g_reports &&
       (!keep_status(status) || !db::set_setting(k_problem, reading.problem)))
     reading.problem = "could not store the status";
   ic_api.to_wire(status_now(ic_api, reading.problem));

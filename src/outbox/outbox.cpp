@@ -230,8 +230,7 @@ IC_Async outbox_pump_async() {
        .later_first_ns = static_cast<int64_t>(later_first_ns),
        .later_most_ns = static_cast<int64_t>(g_later_most_ns),
        .later_give_up_ns = static_cast<int64_t>(g_later_give_up_ns)});
-  if (!request.bridge.empty())
-    cycles::count_relayed(size_of(request), outcome == store::Outcome::Sent);
+  if (!request.bridge.empty()) cycles::count_relayed(size_of(request));
   outbox::arm();
   ic_api.to_wire();
 }
