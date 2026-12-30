@@ -346,6 +346,24 @@ type HttpResponse = record {
     upgrade : opt bool;
 };
 
+// The top-ups of a deployment that somebody else runs and pays for.
+// total: every official cycle sent since its installation, those of this call
+// included. top_up_url: where its admins top it up, an https:// address; null
+// leaves it, and "" removes it.
+type CyclesReport = record { total : nat; top_up_url : opt text };
+// came_in: cycles that came in another way; taken: how many of them went on
+type CyclesPenalty = record { at_ns : nat64; came_in : nat; taken : nat };
+// excess: what came in another way and is still there; null when it could not
+// be worked out, or not be sent on, as problem says. penalties: the last 20,
+// the oldest first.
+type CyclesStatus = record {
+  total : nat;
+  balance : nat;
+  excess : opt nat;
+  problem : text;
+  penalties : vec CyclesPenalty;
+};
+
 type UpgradeHealth = record {
   version : text; // the release, as version.txt names it
   held_until_ns : opt nat64; // while it refuses mail: until when at most
@@ -367,21 +385,24 @@ service : () -> {
     // it up. With the argument
     //   (record { domain : text; claim_hash : blob; managed : opt bool;
     //             bridge : opt principal; webmail : opt principal;
-    //             domain_canister : opt principal })
+    //             domain_canister : opt principal;
+    //             payer : opt principal; excess_to : opt principal })
     // it has these settings from the start. claim_hash is the SHA-256 of a
     // random code: whoever is signed in and calls claim_admin with that code
     // first, within 7 days, is given the admin role. managed: others install
     // its releases, so it does not look for newer ones. webmail and
     // domain_canister are the deployment's other canisters, the second the
     // one that answers on the mail domain itself, if there is one: with the
-    // webmail's id it checks its own names, see admin_names.
+    // webmail's id it checks its own names, see admin_names. payer and
+    // excess_to: see add_cycles.
     "claim_admin" : (text) -> ();
 
     // For whoever upgrades the canister, a controller. An upgrade with the
     // argument
     //   (record { hold_seconds : nat64; managed : opt bool;
     //             bridge : opt principal; webmail : opt principal;
-    //             domain_canister : opt principal })
+    //             domain_canister : opt principal;
+    //             payer : opt principal; excess_to : opt principal })
     // stores the others unless they are null or left out, but a webmail without
     // a domain_canister means that there is none; and with
     // hold_seconds above 0, at most 1800, holds the
@@ -391,6 +412,20 @@ service : () -> {
     // with upgrade_finish, or by itself after that time.
     "upgrade_health" : () -> (UpgradeHealth);
     "upgrade_finish" : () -> ();
+
+    // For the payer only, the canister that the deployment's controllers named.
+    // It calls this for each top-up, with the cycles, and once a day without
+    // any. Of the cycles sent along it takes what the total grew by. When the
+    // deployment has stopped, the payer first raises its total, then deposits
+    // the cycles, and reports after. What came in another way is due once two
+    // reports at least an hour apart have seen 0.1T or more of it: 90% then goes to
+    // excess_to, if there is one, and the rest stays. For this the canister has
+    // to be a controller of itself, or problem says that it is not.
+    "add_cycles" : (CyclesReport) -> (CyclesStatus);
+    // For controllers, and only for a managed deployment: both in place of the
+    // ones before. Without a payer the count ends; with a new start, what the
+    // deployment holds then is official.
+    "set_payer" : (record { payer : opt principal; excess_to : opt principal }) -> ();
 
     "smtp_request_validate" : (SmtpRequest) -> (SmtpResponse) query;
     "smtp_request" : (SmtpRequest) -> (SmtpResponse);
@@ -639,4 +674,5 @@ service : () -> {
     "dev_names_tick" : () -> (bool); // the timer's check, now; replies whether they still run
     "dev_names_pause" : (nat64) -> (nat64) query; // the timer's wait after so long
     "dev_release_set" : (text) -> (); // the newest release known, "" for none
+    "dev_cycles_apart" : (nat64) -> (); // how far apart two reports have to be, in ns
 }

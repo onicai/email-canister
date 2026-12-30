@@ -1,0 +1,453 @@
+// Official cycles and the others (src/api/cycles.h), against a network that
+// these tests play: the balance, the counters of what was used, and the
+// canister that gets the 90%.
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "api.h"
+#include "db.h"
+#include "ic0.h"
+#include "ic_api.h"
+#include "support.h"
+
+using namespace native;
+
+namespace {
+
+using Cycles = __uint128_t;
+
+const Cycles k_t = 1'000'000'000'000;
+const Cycles k_free = k_t / 4; // let through once, see excess_of
+const std::string k_management = "aaaaa-aa";
+const std::string PAYER = USER_A;
+const std::string RECEIVER = USER_C;
+const uint64_t k_hour_ns = 3'600'000'000'000;
+
+MockIC *g_ic = nullptr;
+Cycles g_used = 0;
+Cycles g_idle = 0; // what a day costs without any use
+
+std::string hex(const CandidTypeRecord &r) {
+  CandidArgs args;
+  args.append(r);
+  return CandidSerialize(args).get_B().as_hex_string();
+}
+
+CandidTypeNat nat(Cycles n) { return CandidTypeNat{n}; }
+
+// What the network now says of the canister
+void tell() {
+  CandidTypeRecord consumed;
+  for (const char *kind : {"memory", "compute_allocation", "ingress_induction",
+                           "request_and_response_transmission", "uninstall",
+                           "canister_creation", "burned_cycles"})
+    consumed.append(kind, nat(0));
+  consumed.append("instructions", nat(g_used));
+  // More than was charged: it must not count
+  consumed.append("http_outcalls", nat(1000 * k_t));
+  CandidTypeRecord metrics;
+  metrics.append("cycles_consumed", consumed);
+  g_ic->expect_call(k_management, "canister_metrics",
+                    MockIC::MockResponse::reply(hex(metrics)));
+
+  CandidTypeRecord settings;
+  settings.append("controllers",
+                  CandidTypeVecPrincipal{std::vector<std::string>{SELF}});
+  settings.append("freezing_threshold", nat(30 * 86'400));
+  CandidTypeRecord status;
+  status.append("status", CandidTypeVariant{"running"});
+  status.append("settings", settings);
+  status.append("module_hash",
+                CandidTypeOptVec{CandidTypeVecNat8{IC_Blob(32, 0xab)}});
+  status.append("memory_size", nat(1));
+  status.append("cycles", nat(0));
+  status.append("reserved_cycles", nat(0));
+  status.append("idle_cycles_burned_per_day", nat(g_idle));
+  g_ic->expect_call(k_management, "canister_status",
+                    MockIC::MockResponse::reply(hex(status)));
+}
+
+void use(Cycles amount) {
+  g_ic->sub_cycles_balance(amount);
+  g_used += amount;
+  tell();
+}
+
+// What anyone can do, without telling the canister
+void deposit(Cycles amount) { g_ic->add_cycles_balance(amount); }
+
+void later(uint64_t ns = k_hour_ns) {
+  ic0mock_set_time_override(IC_API::time() + ns);
+}
+
+std::string report_args(Cycles total, const std::string &url = "null") {
+  return "(record { total = " + IC_API::to_string_128(total) +
+         "; top_up_url = " + url + " })";
+}
+
+std::string report(const std::string &test, Cycles total) {
+  return CALL(test, add_cycles, report_args(total), PAYER);
+}
+
+// The same with cycles; returns those that went back
+Cycles pay(const std::string &test, Cycles total, Cycles sent) {
+  g_ic->set_msg_cycles_available(sent);
+  report(test, total);
+  const Cycles back = g_ic->get_msg_cycles_available();
+  g_ic->set_msg_cycles_available(0);
+  return back;
+}
+
+void expect_excess(const std::string &test, const std::string &reply,
+                   Cycles wanted) {
+  expect_equal(test, field(reply, "excess"), IC_API::to_string_128(wanted));
+  expect(test, reply, "problem = \"\"");
+}
+
+Cycles sent_on() {
+  return g_ic->last_call_cycles(k_management, "deposit_cycles");
+}
+
+void expect_sent_on(const std::string &test, Cycles wanted) {
+  check(test, sent_on() == wanted,
+        "sent on " + IC_API::to_string_128(sent_on()) + ", not " +
+            IC_API::to_string_128(wanted));
+}
+
+void receiver_takes() {
+  g_ic->expect_call(k_management, "deposit_cycles",
+                    MockIC::MockResponse::reply("4449444c0000", 1000 * k_t));
+}
+
+void set_payer_to(const std::string &test, const std::string &payer,
+                  const std::string &excess_to) {
+  const auto opt = [](const std::string &id) {
+    return id.empty() ? std::string("null") : "opt principal \"" + id + "\"";
+  };
+  CALL(test, set_payer,
+       "(record { payer = " + opt(payer) + "; excess_to = " + opt(excess_to) +
+           " })",
+       CONTROLLER);
+}
+
+// A count that begins now, with 20T that are official. The official total is
+// 0, and what is let through once is used up.
+void begin(const std::string &test, const std::string &excess_to = RECEIVER) {
+  g_idle = k_t / 1000;
+  g_ic->sub_cycles_balance(g_ic->get_canister_self_cycle_balance());
+  deposit(20 * k_t);
+  tell();
+  receiver_takes();
+  set_payer_to(test, "", "");
+  set_payer_to(test, PAYER, excess_to);
+  expect_excess(test, report(test, 0), 0);
+  deposit(k_free);
+  later();
+  expect_excess(test, report(test, 0), 0);
+}
+
+void test_who_may() {
+  const std::string test = "who may report cycles, and name the payer";
+  const std::string named =
+      "(record { payer = opt principal \"" + PAYER + "\"; excess_to = null })";
+  const std::string only = "only the canister that pays for this deployment";
+  TRAPS(test, set_payer, named, CONTROLLER,
+        "only a managed deployment has a payer");
+  TRAPS(test, add_cycles, report_args(0), PAYER, only);
+  TRAPS(test, add_cycles, report_args(0), CONTROLLER, only);
+  check(test, db::set_setting("managed", "1"), "not stored");
+  TRAPS(test, add_cycles, report_args(0), PAYER, only);
+  TRAPS(test, set_payer, named, USER_B, "controllers only");
+  begin(test);
+  for (const std::string &caller : {CONTROLLER, USER_B, ANONYMOUS})
+    TRAPS(test, add_cycles, report_args(0), caller, only);
+  // No longer managed: its releases are its own, and so are its cycles
+  check(test, db::set_setting("managed", ""), "not stored");
+  TRAPS(test, add_cycles, report_args(0), PAYER, only);
+  check(test, db::set_setting("managed", "1"), "not stored");
+}
+
+void test_the_penalty() {
+  {
+    const std::string test = "90% of a direct top-up goes at the second report";
+    begin(test);
+    deposit(5 * k_t);
+    use(2 * k_t);
+    later();
+    expect_excess(test, report(test, 0), 5 * k_t);
+    expect_sent_on(test, 0);
+    later(k_hour_ns / 2);
+    expect_excess(test, report(test, 0), 5 * k_t);
+    expect_sent_on(test, 0);
+    later(k_hour_ns / 2);
+    const std::string reply = report(test, 0);
+    expect_sent_on(test, k_t * 45 / 10);
+    expect_excess(test, reply, 0);
+    expect_equal(test, field(reply, "came_in"), IC_API::to_string_128(5 * k_t));
+    expect_equal(test, field(reply, "taken"),
+                 IC_API::to_string_128(k_t * 45 / 10));
+    // 20 + the 0.25 let through + 5 - 2 - 4.5
+    expect_equal(test, field(reply, "balance"),
+                 IC_API::to_string_128(k_t * 1875 / 100));
+    // The 10% that stayed is official: nothing more goes
+    for (int i = 0; i < 3; ++i) {
+      later();
+      expect_excess(test, report(test, 0), 0);
+      expect_sent_on(test, 0);
+    }
+  }
+  {
+    const std::string test = "only what both reports saw goes";
+    begin(test);
+    deposit(2 * k_t);
+    later();
+    report(test, 0);
+    deposit(3 * k_t);
+    later();
+    expect_excess(test, report(test, 0), 3 * k_t);
+    expect_sent_on(test, k_t * 18 / 10);
+    later();
+    expect_excess(test, report(test, 0), 0);
+    expect_sent_on(test, k_t * 27 / 10);
+  }
+  {
+    // The use of a day never hides what came in on that day
+    const std::string test = "a little each day adds up";
+    begin(test);
+    Cycles gone = 0;
+    for (int day = 0; day < 20; ++day) {
+      deposit(k_t / 20);
+      use(k_t / 20);
+      later(24 * k_hour_ns);
+      report(test, 0);
+      gone += sent_on();
+    }
+    // All but what the last report saw first
+    check(test, gone >= k_t * 8 / 10 && gone <= k_t * 9 / 10,
+          "sent on " + IC_API::to_string_128(gone));
+  }
+  {
+    const std::string test = "less than 0.1T waits";
+    begin(test);
+    deposit(k_t / 10 - 1);
+    for (int i = 0; i < 3; ++i) {
+      later();
+      expect_excess(test, report(test, 0), k_t / 10 - 1);
+      expect_sent_on(test, 0);
+    }
+  }
+  {
+    const std::string test = "the reserve of 90 days stays";
+    begin(test);
+    deposit(10 * k_t);
+    use(20 * k_t);
+    g_idle = k_t / 10; // 9T for 90 days, and 10.25T are left
+    tell();
+    later();
+    report(test, 0);
+    later();
+    report(test, 0);
+    check(test, sent_on() > k_t && sent_on() <= k_t * 115 / 100,
+          "sent on " + IC_API::to_string_128(sent_on()));
+    check(test, g_ic->get_canister_self_cycle_balance() >= 9 * k_t,
+          "the reserve is gone");
+    g_idle = k_t; // more than there is
+    tell();
+    later();
+    report(test, 0);
+    later();
+    report(test, 0);
+    expect_sent_on(test, 0);
+  }
+  {
+    const std::string test = "without a receiver the excess only shows";
+    begin(test, "");
+    deposit(5 * k_t);
+    for (int i = 0; i < 3; ++i) {
+      later();
+      expect_excess(test, report(test, 0), 5 * k_t);
+      expect_sent_on(test, 0);
+    }
+  }
+  {
+    const std::string test = "a receiver that is gone";
+    begin(test);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    for (int i = 0; i < 2; ++i) {
+      later();
+      const std::string reply = report(test, 0);
+      expect(test, reply, "no such canister");
+      expect(test, reply, "penalties = vec {}");
+      expect_equal(test, field(reply, "excess"),
+                   IC_API::to_string_128(5 * k_t));
+      expect_equal(test, field(reply, "balance"),
+                   IC_API::to_string_128(25 * k_t + k_free));
+    }
+    receiver_takes();
+    later();
+    expect_excess(test, report(test, 0), 0);
+    expect_sent_on(test, k_t * 45 / 10);
+  }
+  {
+    // The second one runs while the first one's cycles are on their way
+    const std::string test = "two reports at once take it once";
+    begin(test);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    later();
+    g_ic->set_auto_drain(false);
+    CandidTypeRecord in;
+    in.append("total", nat(0));
+    in.append("top_up_url", CandidTypeOptText{std::optional<std::string>{}});
+    g_ic->start_call("one", add_cycles, hex(in), PAYER);
+    g_ic->start_call("two", add_cycles, hex(in), PAYER);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    const std::string reply = report(test, 0);
+    expect_equal(test, field(reply, "balance"),
+                 IC_API::to_string_128(k_t * 2075 / 100));
+    check(test, count(reply, "came_in = ") == 1, reply);
+  }
+}
+
+void test_official() {
+  {
+    const std::string test = "official cycles are never taken";
+    begin(test);
+    check(test, pay(test, 10 * k_t, 10 * k_t) == 0, "not all were taken");
+    for (Cycles total = 10; total < 40; total += 10) {
+      later();
+      expect_excess(test, report(test, total * k_t), 0);
+      expect_sent_on(test, 0);
+      use(3 * k_t);
+      check(test, pay(test, (total + 10) * k_t, 10 * k_t) == 0,
+            "not all were taken");
+    }
+  }
+  {
+    const std::string test = "the same report again takes nothing";
+    begin(test);
+    check(test, pay(test, 10 * k_t, 10 * k_t) == 0, "not all were taken");
+    check(test, pay(test, 10 * k_t, 10 * k_t) == 10 * k_t, "taken twice");
+    check(test, pay(test, 11 * k_t, 10 * k_t) == 9 * k_t,
+          "more than the total grew by");
+  }
+  {
+    // As for a deployment that had stopped
+    const std::string test = "cycles that were deposited first";
+    begin(test);
+    use(k_t);
+    deposit(10 * k_t);
+    later();
+    expect_excess(test, report(test, 10 * k_t), 0);
+    later();
+    expect_excess(test, report(test, 10 * k_t), 0);
+    expect_sent_on(test, 0);
+  }
+  {
+    // The next report brings the total that a restored snapshot has not
+    const std::string test = "a total that a snapshot took back";
+    begin(test);
+    const std::string before = db::setting("cycles_count");
+    pay(test, 10 * k_t, 10 * k_t);
+    later();
+    report(test, 10 * k_t);
+    check(test, db::set_setting("cycles_count", before), "not stored");
+    later();
+    expect_excess(test, report(test, 10 * k_t), 0);
+    expect_sent_on(test, 0);
+  }
+  {
+    const std::string test = "a total that cannot be right";
+    begin(test);
+    pay(test, 10 * k_t, 10 * k_t);
+    TRAPS(test, add_cycles, report_args(10 * k_t - 1), PAYER,
+          "the total is lower than the one before");
+    TRAPS(test, add_cycles, report_args(k_t * k_t + 1), PAYER,
+          "the total is too large");
+  }
+  {
+    const std::string test = "what a deployment has when it joins is official";
+    begin(test);
+    deposit(5 * k_t);
+    set_payer_to(test, "", "");
+    set_payer_to(test, PAYER, RECEIVER);
+    for (int i = 0; i < 3; ++i) {
+      later();
+      expect_excess(test, report(test, 7 * k_t), 0);
+      expect_sent_on(test, 0);
+    }
+  }
+  {
+    // Else the excess would never go away again
+    const std::string test = "a call that was open at the first report";
+    begin(test);
+    set_payer_to(test, "", "");
+    set_payer_to(test, PAYER, RECEIVER);
+    g_ic->sub_cycles_balance(k_t / 5);
+    report(test, 0);
+    deposit(k_t / 5);
+    later();
+    expect_excess(test, report(test, 0), 0);
+  }
+}
+
+void test_what_cannot_be_read() {
+  const std::string test = "a deployment that is no controller of itself";
+  begin(test);
+  deposit(5 * k_t);
+  g_ic->expect_call(k_management, "canister_metrics",
+                    MockIC::MockResponse::reject(5, "Only the controllers"));
+  for (int i = 0; i < 3; ++i) {
+    later();
+    const std::string reply = report(test, k_t);
+    expect(test, reply, "Only the controllers");
+    expect(test, reply, "excess = null");
+    expect_sent_on(test, 0);
+  }
+  // The total was kept meanwhile
+  tell();
+  expect_excess(test, report(test, k_t), 4 * k_t);
+}
+
+void test_the_address() {
+  const std::string test = "the address of the top-up page";
+  begin(test);
+  for (const std::string &url :
+       {"http://pay.example/x", "javascript:alert(1)", "https://pay.example/ x",
+        "https://pay.example/<b>"})
+    TRAPS(test, add_cycles, report_args(0, "opt \"" + url + "\""), PAYER,
+          "top_up_url is no https:// address");
+  CALL(test, add_cycles, report_args(0, "opt \"https://pay.example/x?c=1\""),
+       PAYER);
+  report(test, 0);
+  expect_equal(test, db::setting("top_up_url"), "https://pay.example/x?c=1");
+  CALL(test, add_cycles, report_args(0, "opt \"\""), PAYER);
+  check(test, db::setting("top_up_url").empty(), "still there");
+}
+
+} // namespace
+
+void test_cycles(MockIC &mock_ic) {
+  g_ic = &mock_ic;
+  const Cycles balance = mock_ic.get_canister_self_cycle_balance();
+  test_who_may();
+  test_the_penalty();
+  test_official();
+  test_what_cannot_be_read();
+  test_the_address();
+  set_payer_to("the payer goes", "", "");
+  check("the payer goes", db::set_setting("managed", ""), "not stored");
+  mock_ic.sub_cycles_balance(mock_ic.get_canister_self_cycle_balance());
+  mock_ic.add_cycles_balance(balance);
+  mock_ic.clear_expected_calls();
+  ic0mock_clear_time_override();
+}

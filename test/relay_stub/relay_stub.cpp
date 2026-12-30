@@ -308,6 +308,43 @@ IC_Async stub_forward_async() {
 void stub_forward() { stub_forward_async(); }
 
 namespace {
+IC_Async stub_pay_async() {
+  IC_API ic_api(CanisterUpdate{"stub_pay"}, false);
+  std::string canister;
+  __uint128_t total = 0, cycles = 0;
+  CandidArgs args;
+  args.append(CandidTypePrincipal{&canister});
+  args.append(CandidTypeNat{&total});
+  args.append(CandidTypeNat{&cycles});
+  ic_api.from_wire(args);
+  CandidTypeRecord report;
+  report.append("total", CandidTypeNat{total});
+  report.append("top_up_url", CandidTypeOptText{std::optional<std::string>{}});
+  IC_CallResult<IC_CallReply> result =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{canister},
+                                     "add_cycles")
+          .with_arg(report)
+          .with_cycles(cycles);
+  if (!result) {
+    ic_api.to_wire(CandidTypeText{"error: " + result.error().to_string()});
+    co_return;
+  }
+  std::optional<__uint128_t> excess;
+  std::string problem;
+  CandidTypeRecord status; // its other fields are skipped
+  status.append("excess", CandidTypeOptNat{&excess});
+  status.append("problem", CandidTypeText{&problem});
+  result->decode(status);
+  ic_api.to_wire(CandidTypeText{
+      "back: " + IC_API::to_string_128(result->cycles_refunded) +
+      "; excess: " + (excess ? IC_API::to_string_128(*excess) : "none") +
+      "; problem: " + problem});
+}
+} // namespace
+
+void stub_pay() { stub_pay_async(); }
+
+namespace {
 std::string g_manager;
 
 IC_Async stub_create_async() {
