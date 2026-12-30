@@ -604,7 +604,7 @@ def test__a_deployment_that_was_told_nothing_checks_nothing(built: Deployment) -
     assert "(null)" in call("admin_look")
     assert "was not told" in call("admin_set_look", '(blob "x")')
     assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
-    assert "false" in call("dev_names_tick")
+    assert call("dev_names_tick") == '("no")'
     assert not asked()
     # An upgrade can tell it, and what it leaves out stays
     webmail = f'opt principal "{built.webmail}"'
