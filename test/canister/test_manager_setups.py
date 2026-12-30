@@ -13,7 +13,7 @@ import hashlib
 import re
 import time
 from itertools import count
-from typing import Any, Optional, Sequence
+from typing import Any, Sequence, Tuple
 
 import pytest
 
@@ -23,7 +23,6 @@ from .manager_group import (
     NEAR,
     SLEEPER,
     WEBMAIL,
-    WEBSITE,
     Group,
     as_long,
     called,
@@ -47,7 +46,6 @@ from .support import (
 from .test_manager import deployment
 
 CODE = "a code of the first admin's link"
-CLAIM = candid_blob(hashlib.sha256(CODE.encode()).digest())
 FIRST, SECOND, THIRD = as_long("3.1.1"), as_long("3.1.2"), as_long("3.1.5")
 URGENT = {True: as_long("3.1.4"), False: as_long("3.1.3")}
 NUMBERS = count(100)
@@ -64,12 +62,12 @@ def said(output: str) -> str:
 def job_of(group: Group, backend_id: str) -> str:
     """The setup of this backend, as the manager shows it"""
     page = "(record { before = null; limit = 20 : nat64 })"
-    [found] = [
+    found = [
         outer(each)
         for each in records(group.ask("upgrades", page))
         if 'kind = "setup"' in each and backend_id in outer(each)
     ]
-    return found
+    return found[0]  # of its last attempt
 
 
 def ended(group: Group, backend_id: str) -> str:
@@ -109,40 +107,47 @@ def made(group: Group, wrong: str = "") -> str:
     return told
 
 
-def asked(  # pylint: disable=too-many-arguments
+def fresh(group: Group) -> Tuple[str, str, str]:
+    """The canisters of a new deployment: a backend, a webmail and the one of the
+    bare domain"""
+    return made(group), made(group), made(group)
+
+
+def asked(
     group: Group,
     wanted: int,
     parts: Sequence[str],
-    website: Optional[str] = None,
     mail_domain: str = "example.com",
-    address: str = "",
-    claim: str = CLAIM,
+    attempt: int = 1,
 ) -> str:
-    """Asks for a deployment in a backend, a webmail and perhaps a domain
-    canister, and returns the manager's answer"""
-    backend_id, webmail_id, domain_id = (*parts, "")[:3]
-    if domain_id and website is None:
-        website = WEBSITE
-    address = address or f"mail.{mail_domain}"
-    last = f'opt principal "{domain_id}"' if domain_id else "null"
-    where = f'opt "{website}"' if website is not None else "null"
+    """Asks for a deployment in a backend, a webmail and a domain canister, and
+    returns the manager's answer"""
+    backend_id, webmail_id, domain_id = parts
     return said(
         group.call(
             CREATOR,
             "stub_set_up",
-            f"(record {{ number = {wanted} : nat64; "
+            f"(record {{ number = {wanted} : nat64; attempt = {attempt} : nat64; "
             f'backend = principal "{backend_id}"; webmail = principal "{webmail_id}"; '
-            f'domain = {last}; website = {where}; mail_domain = "{mail_domain}"; '
-            f'address = "{address}"; claim_hash = blob "{claim}" }})',
+            f'domain = principal "{domain_id}"; mail_domain = "{mail_domain}" }})',
         )
+    )
+
+
+def linked(group: Group, wanted: int, code: str = CODE) -> str:
+    """Asks for a new link of the deployment with this number"""
+    claim = candid_blob(hashlib.sha256(code.encode()).digest())
+    return said(
+        group.call(CREATOR, "stub_new_link", f'({wanted} : nat64, blob "{claim}")')
     )
 
 
 def test__a_new_deployment_from_the_request_to_its_admin(
     group: Group, creator: str
 ) -> None:
-    parts = [made(group) for _ in range(3)]
+    parts = fresh(group)
     address = "mail.example.com"
+    refused = "this link does not work"
 
     def ask() -> str:
         return asked(group, 1, parts)
@@ -154,6 +159,7 @@ def test__a_new_deployment_from_the_request_to_its_admin(
         assert group.group_reached() == reached
         group.confirm(FIRST, reached)
     assert ask() == "queued"
+    assert "not set up yet" in linked(group, 1)
     assert ended(group, parts[0]) == "done", job_of(group, parts[0])
     assert ask() == "done", "the same request again only tells how it went"
     assert not group.paused()
@@ -161,7 +167,25 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     told = listed(group, parts[2])
     assert all(part in told for part in parts) and "group = 3" in told
     passed(group, parts[0], real("backend", FIRST))
+    # Nobody gets in before the creator asks for a link. Whoever has the newest
+    # one becomes the admin, and from then on there is no other.
+    assert refused in group.call(parts[0], "claim_admin", '("")')
+    assert "no such deployment" in linked(group, 2)
+    short = group.call(CREATOR, "stub_new_link", '(1 : nat64, blob "x")')
+    assert "32 bytes" in short
+    assert linked(group, 1, "a code that got lost") == "true"
+    assert linked(group, 1) == "true"
+    assert refused in group.call(parts[0], "claim_admin", '("a code that got lost")')
+    assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
+    assert linked(group, 1, "a code of somebody else") == "false"
+    # A part goes back only with its deployment
+    alone = (
+        f'(variant {{ hand_back = record {{ canister = principal "{parts[1]}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }} }})'
+    )
+    assert "name the backend" in group.call(MANAGER, "propose", alone)
     given_to_me(group, parts[0])
+    assert "no longer under the manager" in linked(group, 1)
     health = called(group, parts[0], "upgrade_health")
     assert f'version = "{FIRST}"' in health and "held_until_ns = null" in health
     webmail, domain = (called(group, part, "info") for part in parts[1:])
@@ -169,9 +193,9 @@ def test__a_new_deployment_from_the_request_to_its_admin(
         assert f'version = "{FIRST}"' in info and parts[0] in info
     assert f'"{address}"' in webmail
     assert 'mail_domain = opt "example.com"' in webmail and "website = null" in webmail
-    assert f'website = opt "{WEBSITE}"' in domain and '"example.com"' in domain
-    # Whoever has the link becomes its admin, once
-    assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
+    # Its admin can give the bare domain a website later
+    assert 'website = opt ""' in domain and 'domains = vec { "example.com" }' in domain
+    assert 'mail_domain = opt "example.com"' in domain
     # It sends its mail through the canister that the settings name
     assert SENDER in called(group, parts[0], "admin_settings")
     # It knows its other canisters, and so checks its own names
@@ -203,7 +227,7 @@ WRONG = {
 def test__only_new_canisters_of_the_creator(
     group: Group, creator: str, wrong: str
 ) -> None:
-    good = made(group)
+    good, last = made(group), made(group)
     if wrong in WRONG:
         bad, why = made(group, wrong), WRONG[wrong]
     else:
@@ -216,7 +240,7 @@ def test__only_new_canisters_of_the_creator(
         why = "the creator did not make it" if wrong == "by hand" else ": "
     group.fail("", "", grace=5)
     number_of = next(NUMBERS)
-    assert asked(group, number_of, (good, bad)) == "queued"
+    assert asked(group, number_of, (good, bad, last)) == "queued"
     assert ended(group, good) == "failed"
     note = text(job_of(group, good), "note")
     assert "its webmail" in note and why in note, note
@@ -226,8 +250,13 @@ def test__only_new_canisters_of_the_creator(
     assert f"{job} of {good}: vet" in log and f"{job} of {good}: send" not in log
     assert not group.paused() and good not in listed(group, good)
     # Nor does it get better with another try
-    assert asked(group, number_of, (good, bad)) == "failed"
-    assert "known to the manager" in asked(group, next(NUMBERS), (good, made(group)))
+    assert asked(group, number_of, (good, bad, last)) == "failed"
+    again = asked(group, number_of, (good, bad, last), attempt=2)
+    assert again == "queued"
+    assert ended(group, good) == "failed"
+    assert why in text(job_of(group, good), "note")
+    other = (good, made(group), made(group))
+    assert "known to the manager" in asked(group, next(NUMBERS), other)
 
 
 @pytest.mark.parametrize(
@@ -252,7 +281,7 @@ def test__only_new_canisters_of_the_creator(
 def test__a_step_that_fails_is_done_again(
     group: Group, creator: str, step: str, how: str
 ) -> None:
-    parts = made(group), made(group)
+    parts = fresh(group)
     call, failure = how.split(maxsplit=1)
     # The history is asked for each part, and again before each installation
     skips = "ok ok " if step == "found" and call == "history" else ""
@@ -263,7 +292,7 @@ def test__a_step_that_fails_is_done_again(
 
 
 def test__an_outage_ends_no_setup(group: Group, creator: str) -> None:
-    each = [(made(group), made(group)) for _ in range(3)]
+    each = [fresh(group) for _ in range(3)]
     # The first of these is met at the second canister of the first one
     group.fail("status", " ".join(["ok"] + ["vanish"] * 12), grace=5)
     for parts in each:
@@ -273,7 +302,7 @@ def test__an_outage_ends_no_setup(group: Group, creator: str) -> None:
 
 
 def test__a_setup_that_never_gets_anywhere_ends(group: Group, creator: str) -> None:
-    parts, others = ((made(group), made(group)) for _ in range(2))
+    parts, others = (fresh(group) for _ in range(2))
     # A day is two minutes here
     group.fail(f"send {parts[0]}", " ".join(["refuse"] * 500), grace=5)
     assert asked(group, next(NUMBERS), parts) == "queued"
@@ -297,7 +326,7 @@ def test__a_setup_that_never_gets_anywhere_ends(group: Group, creator: str) -> N
 
 
 def test__a_program_that_refuses_its_settings(group: Group, creator: str) -> None:
-    parts = made(group), made(group)
+    parts = fresh(group)
     group.fail("found", "ok crash", grace=5)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "failed"
@@ -313,8 +342,58 @@ def test__a_program_that_refuses_its_settings(group: Group, creator: str) -> Non
     assert parts[0] not in theirs and "example.com" not in theirs
 
 
+def test__another_attempt_uses_the_same_canisters(group: Group, creator: str) -> None:
+    parts, number_of = fresh(group), next(NUMBERS)
+    group.fail("found", "ok crash", grace=5)  # at the webmail
+    assert asked(group, number_of, parts) == "queued"
+    early = asked(group, number_of, parts, attempt=2)
+    assert "has not ended yet" in early
+    assert ended(group, parts[0]) == "failed"
+    before = number(job_of(group, parts[0]), "id")
+    # Only when it is asked for, and for the same
+    assert asked(group, number_of, parts) == "failed"
+    other = asked(group, number_of, parts, mail_domain="example.org", attempt=2)
+    assert "was for another deployment" in other
+    # It counts for the limit of a day like a new one
+    group.change(new_per_day="0 : nat64")
+    assert "the limit of new" in asked(group, number_of, parts, attempt=2)
+    group.change(new_per_day="100 : nat64")
+    assert asked(group, number_of, parts, attempt=2) == "queued"
+    assert ended(group, parts[0]) == "done", job_of(group, parts[0])
+    assert number(job_of(group, parts[0]), "id") > before
+    assert "a later attempt" in asked(group, number_of, parts, attempt=1)
+    assert asked(group, number_of, parts, attempt=3) == "done"
+    here = listed(group, parts[0])
+    assert all(part in here for part in parts)
+    passed(group, parts[0], real("backend", FIRST))
+    # It has no admin yet, and its first link works
+    assert linked(group, number_of) == "true"
+    assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
+
+
+def test__what_is_left_of_a_setup_goes_back_to_people(
+    group: Group, creator: str
+) -> None:
+    parts, number_of = fresh(group), next(NUMBERS)
+    group.fail("found", "ok crash", grace=5)
+    assert asked(group, number_of, parts) == "queued"
+    hand_back = (
+        f'(variant {{ hand_back = record {{ canister = principal "{parts[0]}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }} }})'
+    )
+    assert "part of a deployment" in group.call(MANAGER, "propose", hand_back)
+    assert ended(group, parts[0]) == "failed"
+    for part in parts:
+        given_to_me(group, part)
+        assert group.ids[MANAGER] not in group.run("canister", "status", part)
+    # From then on it is no canister for the manager alone
+    assert asked(group, number_of, parts, attempt=2) == "queued"
+    assert ended(group, parts[0]) == "failed"
+    assert not group.paused()
+
+
 def test__a_pause_holds_new_deployments_up(group: Group, creator: str) -> None:
-    parts = made(group), made(group)
+    parts = fresh(group)
     group.ask("pause", '("a bad release")')
     number_of = next(NUMBERS)
     assert asked(group, number_of, parts) == "queued"
@@ -337,27 +416,23 @@ def test__what_is_no_request_for_a_deployment(group: Group, creator: str) -> Non
         told = asked(group, number_of, parts, **changed)
         assert why in told, (told, changed)
 
-    refused("known to the manager", near, sleeper)
-    refused("known to the manager", sleeper, web)
-    refused("is named twice", sleeper, sleeper)
-    refused("is no new canister", sleeper, ids[MANAGER])
-    refused("is no new canister", ids[CREATOR], sleeper)
-    new = made(group)
-    refused("a mail domain like", new, sleeper, mail_domain="Example.com")
-    refused("a mail domain like", new, sleeper, mail_domain="example")
-    refused("a mail domain like", new, sleeper, mail_domain="a." * 100 + "com")
-    refused("be under icp0.io", new, sleeper, mail_domain="example.icp0.io")
-    refused("under the mail domain", new, sleeper, address="mail.example.org")
-    refused("under the mail domain", new, sleeper, address="badexample.com")
-    refused("under the mail domain", new, sleeper, address="example.com")
-    refused("32 bytes", new, sleeper, claim="x")
-    refused("only that one", new, sleeper, website=WEBSITE)
-    refused("a website like", new, sleeper, made(group), website="http://example.com")
-    refused("a website like", new, sleeper, made(group), website="https://example.com")
+    new, last = made(group), made(group)
+    refused("known to the manager", near, sleeper, last)
+    refused("known to the manager", sleeper, web, last)
+    refused("known to the manager", sleeper, last, web)
+    refused("is named twice", sleeper, sleeper, last)
+    refused("is named twice", sleeper, last, last)
+    refused("is no new canister", sleeper, ids[MANAGER], last)
+    refused("is no new canister", ids[CREATOR], sleeper, last)
+    refused("a mail domain like", new, sleeper, last, mail_domain="Example.com")
+    refused("a mail domain like", new, sleeper, last, mail_domain="example")
+    refused("a mail domain like", new, sleeper, last, mail_domain="a." * 100 + "com")
+    refused("be under icp0.io", new, sleeper, last, mail_domain="example.icp0.io")
     group.change(new_per_day="0 : nat64")
-    refused("the limit of new deployments", new, sleeper)
+    refused("the limit of new deployments", new, sleeper, last)
     group.change(new_per_day="100 : nat64", creator="null")
-    refused("the creator only", new, sleeper)
+    refused("the creator only", new, sleeper, last)
+    assert "the creator only" in linked(group, 1)
     one = f'opt principal "{ids[CREATOR]}"'
     group.change(creator=one)
 
@@ -367,7 +442,7 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
 ) -> None:
     group.approve(real("backend", SECOND), SECOND, real("webmail", SECOND))
     wait_until(lambda: group.group_reached() == 1, "the newer release")
-    parts = made(group), made(group)
+    parts = fresh(group)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "done"
     assert f'version = "{FIRST}"' in job_of(group, parts[0])
@@ -386,7 +461,7 @@ def test__a_new_deployment_gets_the_release_that_people_confirmed(
 
 @pytest.mark.parametrize("urgent", [False, True])
 def test__what_comes_first(group: Group, creator: str, urgent: bool) -> None:
-    old, stuck, good = ((made(group), made(group)) for _ in range(3))
+    old, stuck, good = (fresh(group) for _ in range(3))
     assert asked(group, next(NUMBERS), old) == "queued"
     assert ended(group, old[0]) == "done"
     group.ids["old"] = old[0]
@@ -430,22 +505,38 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
     group: Group, creator: str
 ) -> None:
     group.groups()
+    stuck, number_of = fresh(group), next(NUMBERS)
+    group.fail("found", "ok crash", grace=5)
+    assert asked(group, number_of, stuck) == "queued"
+    assert ended(group, stuck[0]) == "failed"
     group.approve(real("backend", THIRD), THIRD, real("webmail", THIRD))
     for reached in (1, 2):
         assert group.group_reached() == reached
         group.confirm(THIRD, reached)
+    # What an earlier attempt installed is upgraded
+    assert asked(group, number_of, stuck, attempt=2) == "queued"
+    assert ended(group, stuck[0]) == "done", job_of(group, stuck[0])
+    passed(group, stuck[0], real("backend", THIRD))
+    # But never to an older one
+    newer, number_of = fresh(group), next(NUMBERS)
+    group.fail("found", "ok crash", grace=5)
+    assert asked(group, number_of, newer) == "queued"
+    assert ended(group, newer[0]) == "failed"
     group.ask("pause", '("it is a bad one")')
-    parts = made(group), made(group)
+    parts = fresh(group)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert f'version = "{THIRD}"' in job_of(group, parts[0])
     group.withdraw()
     group.settle("resume")
     assert ended(group, parts[0]) == "done", job_of(group, parts[0])
     assert f'version = "{FIRST}"' in job_of(group, parts[0])
+    assert asked(group, number_of, newer, attempt=2) == "queued"
+    assert ended(group, newer[0]) == "failed"
+    assert "which is newer" in text(job_of(group, newer[0]), "note")
 
 
 def test__a_withdrawn_release_goes_to_nobody_new(group: Group, creator: str) -> None:
-    parts = made(group), made(group)
+    parts = fresh(group)
     # Its backend is there by then. Before that, it would wait for a release.
     group.fail(f"send {parts[1]}", " ".join(["refuse"] * 4), grace=60)
     assert asked(group, next(NUMBERS), parts) == "queued"
@@ -460,5 +551,5 @@ def test__a_withdrawn_release_goes_to_nobody_new(group: Group, creator: str) -> 
     assert ended(group, parts[0]) == "cancelled"
     assert "withdrawn" in text(job_of(group, parts[0]), "note")
     assert parts[0] not in listed(group, parts[0]) and not group.paused()
-    again = asked(group, next(NUMBERS), (made(group), made(group)))
+    again = asked(group, next(NUMBERS), fresh(group))
     assert "no release has passed" in again

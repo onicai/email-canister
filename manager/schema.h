@@ -139,14 +139,11 @@ CREATE TABLE setups( -- the new deployments that the creator asked for: setups.h
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   creator TEXT NOT NULL,
   number INTEGER NOT NULL, -- the creator's own for it
+  attempt INTEGER NOT NULL, -- the last one it asked for: each has a job
   backend TEXT NOT NULL,
   webmail TEXT NOT NULL,
-  domain TEXT NOT NULL, -- canister, or empty
-  website TEXT NOT NULL, -- of the domain canister, or empty
+  domain TEXT NOT NULL, -- canister
   mail_domain TEXT NOT NULL,
-  address TEXT NOT NULL, -- of the webmail
-  claim_hash BLOB NOT NULL,
-  created_ns INTEGER NOT NULL,
   UNIQUE(creator, number)
 );
 
@@ -190,6 +187,8 @@ CREATE TABLE job_parts( -- what a job does to each canister
 CREATE INDEX jobs_open ON jobs(id) WHERE ended_ns = 0;
 CREATE INDEX jobs_canister ON jobs(canister, id);
 CREATE INDEX jobs_proposal ON jobs(proposal);
+CREATE INDEX jobs_setup ON jobs(of) WHERE kind = 'setup';
+CREATE INDEX jobs_setups ON jobs(created_ns) WHERE kind = 'setup';
 CREATE INDEX job_snapshots ON job_parts(delete_ns) WHERE delete_ns != 0;
 )sql";
 

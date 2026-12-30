@@ -20,20 +20,22 @@ CREATE TABLE people( -- who may order
 CREATE TABLE orders( -- see orders.h
   id INTEGER PRIMARY KEY AUTOINCREMENT, -- also its number for the manager: see begin()
   person TEXT NOT NULL,
+  key TEXT NOT NULL, -- the person's own name for it
   mail_domain TEXT NOT NULL,
-  website TEXT NOT NULL, -- of the domain canister, or empty without one
-  address TEXT NOT NULL, -- of the webmail
-  claim_hash BLOB NOT NULL UNIQUE,
   backend TEXT NOT NULL DEFAULT '', -- the canisters, once they are made
   webmail TEXT NOT NULL DEFAULT '',
   domain TEXT NOT NULL DEFAULT '',
   step TEXT NOT NULL,
+  attempt INTEGER NOT NULL DEFAULT 1, -- that the manager is asked for
+  -- 1 when the manager may have taken this attempt in
+  taken INTEGER NOT NULL DEFAULT 0,
   note TEXT NOT NULL DEFAULT '',
   asked_ns INTEGER NOT NULL DEFAULT 0, -- since when a call is out, or 0
   next_ns INTEGER NOT NULL DEFAULT 0, -- not before
   tries INTEGER NOT NULL DEFAULT 0,
   created_ns INTEGER NOT NULL,
-  ended_ns INTEGER NOT NULL DEFAULT 0
+  ended_ns INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(person, key)
 );
 CREATE INDEX orders_open ON orders(next_ns) WHERE ended_ns = 0;
 CREATE INDEX orders_person ON orders(person);

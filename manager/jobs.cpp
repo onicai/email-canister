@@ -128,11 +128,16 @@ void fill(jobs::Job &job) {
     run("INSERT INTO job_parts(job, part, target) "
         "SELECT ?1, 0, backend FROM setups WHERE id = ?2 UNION ALL "
         "SELECT ?1, 1, webmail FROM setups WHERE id = ?2 UNION ALL "
-        "SELECT ?1, 2, domain FROM setups WHERE id = ?2 AND domain != ''",
+        "SELECT ?1, 2, domain FROM setups WHERE id = ?2",
         job.id, job.of);
   else
     run("INSERT INTO job_parts(job, part, target) SELECT ?, part, canister "
         "FROM parts WHERE deployment = ?",
+        job.id, job.canister);
+  // A canister that is in no deployment, by itself
+  if (job.kind == k_hand_back)
+    run("INSERT INTO job_parts(job, part, target) SELECT ?1, 0, ?2 WHERE NOT "
+        "EXISTS (SELECT 1 FROM job_parts WHERE job = ?1)",
         job.id, job.canister);
   if (job.kind == k_hand_back)
     run("UPDATE jobs SET part = (SELECT max(part) FROM job_parts WHERE "

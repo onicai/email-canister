@@ -13,12 +13,11 @@ namespace texts {
 inline constexpr __uint128_t k_new_reserve = 90 * 86'400;
 inline constexpr __uint128_t k_new_cycles = 500'000'000'000;
 
-// What is wrong with these settings of a new deployment, or empty. The creator
+// What is wrong with the mail domain of a new deployment, or empty. The creator
 // asks this before it makes a canister, and the manager before it installs one.
-// `website` is empty without a domain canister.
-std::string wrong_with(const std::string &mail_domain,
-                       const std::string &address, const std::string &website,
-                       const std::vector<uint8_t> &claim_hash);
+std::string wrong_with(const std::string &mail_domain);
+// Of the SHA-256 of the code in the first admin's link
+std::string wrong_hash(const std::vector<uint8_t> &claim_hash);
 
 // Whether it is no one in particular: everyone, or the IC itself
 bool nobody(const std::string &principal);

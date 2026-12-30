@@ -10,32 +10,30 @@ type Settings = record {
 };
 
 type NewOrder = record {
-  mail_domain : text; // example.com
-  address : text; // of the webmail: mail.example.com
-  // https://www.example.com: with it, a third canister answers on the bare
-  // domain, and sends browsers there
-  website : opt text;
-  // The SHA-256 of a random code, 128 bits or more, that whoever orders makes
-  // and keeps: the first admin's link holds the code. It also names the order.
-  claim_hash : blob;
+  // The caller's own name for the order, 1 to 100 characters: the same one
+  // again is the same order
+  key : text;
+  // example.com. The webmail answers at mail.example.com, and at its canister's
+  // own address before that has its DNS records. A third canister answers on the
+  // bare domain, without a website yet.
+  mail_domain : text;
 };
 
 type Order = record {
   id : nat64;
   person : principal;
+  key : text;
   mail_domain : text;
-  address : text;
-  website : opt text;
-  claim_hash : blob;
   backend : opt principal; // each once it is made
   webmail : opt principal;
   domain : opt principal;
-  // backend, webmail or domain: that canister is being made; asking: the
-  // manager sets the deployment up. Then done, failed or cancelled.
+  // backend, webmail or domain: that canister is being made. installing: the
+  // manager sets the deployment up. done: new_link lets its first admin in.
+  // failed: it waits for try_again or give_up. given_up: nothing comes of it.
   step : text;
   note : opt text; // what went wrong last, for controllers and operators
   created_ns : nat64;
-  ended_ns : opt nat64;
+  ended_ns : opt nat64; // null while it is under way
 };
 
 type Person = record {
@@ -70,9 +68,18 @@ service : (record { manager : principal; settings : Settings }) -> {
 
     // For controllers and operators
 
-    // How many deployments this person may order in all, up to 1000. Less than
+    // How many deployments this person may order in all, up to 100000. Less than
     // they ordered takes none away.
     "allow" : (principal, nat64) -> ();
+    // By the order's id. A failed one goes on where it stopped, in the canisters
+    // that it has. One that lost the answer about a canister gets another, and
+    // the lost one stays with the manager.
+    "try_again" : (nat64) -> ();
+    // Ends an order for good, so that it is safe to say that nothing comes of
+    // it: a failed one, or one that waits because the creator lacks cycles or
+    // the manager refuses it. Refused while a deployment can still come of it.
+    // Its canisters stay with the manager.
+    "give_up" : (nat64) -> ();
     "people" : () -> (vec Person) query;
     "orders" : (Page) -> (vec Order) query;
     "events" : (Page) -> (vec Event) query;
@@ -81,8 +88,16 @@ service : (record { manager : principal; settings : Settings }) -> {
 
     // Replies how it goes. The same order again makes nothing new.
     "order" : (NewOrder) -> (Order);
+    // For an order of the caller's own that is done, by its key and the SHA-256
+    // of a random code, 128 bits or more: whoever signs in first at the webmail
+    // with #claim=<code> after its address, within an hour, is its first admin.
+    // Each takes the place of the one before. Replies false, and changes
+    // nothing, once the deployment has had an admin or has a mailbox. Refused
+    // while it is being upgraded: try again after some minutes.
+    "new_link" : (text, blob) -> (bool);
 
     // For everyone
+    "my_order" : (text) -> (opt Order) query; // the caller's own, by its key
     "my_orders" : () -> (vec Order) query; // the caller's own, the newest 100
     "status" : () -> (Status) query;
 }

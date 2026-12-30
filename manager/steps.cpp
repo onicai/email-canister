@@ -21,7 +21,9 @@
 //                     installation, and whether it answers well
 //
 // Only found installs without an upgrade. It asks for the history again right
-// before, and the IC refuses it for a canister that has a program.
+// before, and the IC refuses it for a canister that has a program. A later
+// attempt can meet a part that an earlier one installed: found then leaves it,
+// or upgrades it when there is a newer release since.
 //
 // A deployment has more than one part (jobs.h). look asks all of them, then
 // reserve and send make all of them ready. stop to check changes one part after
@@ -90,6 +92,9 @@ const int64_t k_max_undo_tries = 120;
 const int64_t k_lost_undo = 30;
 const char *const k_withdrawn = "the release was withdrawn";
 const size_t k_max_snapshots = 10; // the IC's, for one canister
+// The IC keeps at least so many changes of a canister. A new one with more was
+// tried often enough.
+const uint64_t k_max_changes = 20;
 const uint64_t k_health_seconds = 60;
 const __uint128_t k_trillion = 1'000'000'000'000;
 // The freezing threshold, in seconds, of a deployment with a snapshot: at more,
@@ -104,6 +109,8 @@ const int64_t k_aside_seconds = 1800;
 // For the upgrade in hand to end in any case. The freezing threshold in the
 // manager's own settings is the reserve below it.
 const __uint128_t k_own_cycles = k_trillion / 2;
+
+const IC_Blob k_no_argument = {'D', 'I', 'D', 'L', 0, 0};
 
 std::string g_self;
 uint64_t g_again_id = 0; // the timer that a run sets for the next one
@@ -269,7 +276,7 @@ std::vector<IC_Blob> piece_hashes(int64_t release, int64_t part) {
 // other canisters.
 IC_Blob hold_argument(const Job &job) {
   // The webmail refuses nothing, and keeps its settings
-  if (job.part != jobs::k_backend) return {'D', 'I', 'D', 'L', 0, 0};
+  if (job.part != jobs::k_backend) return k_no_argument;
   CandidTypeRecord hold;
   hold.append("hold_seconds", CandidTypeNat64{rules::present().hold_seconds});
   hold.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
@@ -1316,8 +1323,8 @@ bool called_off(Job &job) {
   return true;
 }
 
-// Why this is no empty canister that the creator made for the manager alone, or
-// empty when it is one
+// Why this is no canister that the creator made for the manager alone, and that
+// nobody but the manager's own setup touched since, or empty when it is one
 std::string not_new(const Job &job, const setups::Setup &setup,
                     const IC_CanisterInfo &info,
                     const IC_CanisterStatus &status) {
@@ -1325,10 +1332,20 @@ std::string not_new(const Job &job, const setups::Setup &setup,
     return "the settings name another creator by now";
   if (number("SELECT count(*) FROM parts WHERE canister = ?", job.on) != 0)
     return "it is part of a deployment";
-  if (info.module_hash || status.module_hash) return "it has a program";
-  if (info.total_num_changes != 1 || info.recent_changes.size() != 1)
-    return "something was done to it since it was made";
+  if (info.recent_changes.empty() ||
+      info.recent_changes.size() != info.total_num_changes)
+    return "too much was done to it since it was made";
   const IC_Change &made = info.recent_changes.front();
+  // Whatever an earlier attempt installed: no other change is the manager's
+  if (!std::all_of(info.recent_changes.begin() + 1, info.recent_changes.end(),
+                   [](const IC_Change &change) {
+                     return change.details.kind ==
+                                IC_ChangeDetails::Kind::CodeDeployment &&
+                            change.origin.kind ==
+                                IC_ChangeOrigin::Kind::FromCanister &&
+                            change.origin.canister_id == g_self;
+                   }))
+    return "something was done to it since it was made";
   if (made.details.kind != IC_ChangeDetails::Kind::Creation ||
       made.origin.kind != IC_ChangeOrigin::Kind::FromCanister ||
       made.origin.canister_id != setup.creator)
@@ -1373,7 +1390,8 @@ IC_Task<bool> is_new(Job &job, const setups::Setup &setup,
   }
   jobs::save(job);
   auto info = co_await made(
-      "history", IC_Management::canister_info(CandidTypePrincipal{job.on}, 1));
+      "history",
+      IC_Management::canister_info(CandidTypePrincipal{job.on}, k_max_changes));
   if (gone(run)) co_return false;
   --job.tries; // it only counts traps
   if (!info) {
@@ -1400,12 +1418,22 @@ IC_Task<bool> vet(Job job, IC_CanisterStatus status, uint64_t run) {
   co_return true;
 }
 
-// The first installation. Only the manager controls the canister, so what runs
-// there by now is what it installed.
+// Why the program of an earlier attempt cannot be upgraded to this release, or
+// empty. A canister without one is new.
+std::string not_older(const Job &job, const IC_CanisterStatus &status) {
+  if (!status.module_hash) return "";
+  Query known("SELECT version FROM known WHERE sha256 = ? AND program = ?",
+              runs(status), jobs::program_of(job.part));
+  if (!known.next()) return "it runs a wasm that is no approved release";
+  if (uploads::order_of(known.text(0)) > uploads::order_of(job.version))
+    return "it runs " + known.text(0) + ", which is newer";
+  return "";
+}
+
+// The first installation, or the upgrade of what an earlier attempt installed.
+// Only the manager controls the canister, so it installed what runs there.
 IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
-  if (const std::string present = runs(status); !present.empty()) {
-    if (present != job.wanted())
-      co_return given_up(job, "it runs another wasm");
+  if (runs(status) == job.wanted()) {
     job.note.clear();
     jobs::go(job, "try");
     co_return true;
@@ -1424,12 +1452,19 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
   if (gone(run)) co_return false;
   if (!fresh) co_return true;
   if (!approved(job)) co_return called_off(job);
+  if (const std::string why = not_older(job, status); !why.empty())
+    co_return given_up(job, why);
   const std::vector<IC_Blob> pieces = piece_hashes(job.proposal, job.part);
   asking(job, status);
+  // An upgrade keeps the settings of the first installation, and holds nothing:
+  // nobody uses it yet
+  const bool first = !status.module_hash;
   auto installed = co_await made(
-      job.step, IC_Management::install_chunked_code(
-                    CandidTypePrincipal{job.on}, first_mode(), pieces,
-                    from_hex(job.wanted()), setups::argument(setup, job.part)));
+      job.step,
+      IC_Management::install_chunked_code(
+          CandidTypePrincipal{job.on}, first ? first_mode() : upgrade_mode(),
+          pieces, from_hex(job.wanted()),
+          first ? setups::argument(setup, job.part) : k_no_argument));
   if (gone(run)) co_return false;
   answered(job, error_of(installed));
   if (installed) co_return true;
@@ -1674,6 +1709,42 @@ void wake() { IC_API::set_timer(0, on_timer); }
 bool can_pay(__uint128_t own_cycles) { return own_cycles >= k_own_cycles; }
 
 } // namespace steps
+
+namespace {
+
+// The backend itself refuses it once it has had an admin or has a mailbox
+IC_Async new_link_async() {
+  IC_API ic_api(CanisterUpdate{"new_link"}, false);
+  rules::settle();
+  const std::string who = ic_api.get_caller().get_text();
+  if (rules::present().creator != who) IC_API::trap("the creator only");
+  uint64_t number_of = 0;
+  std::vector<uint8_t> claim_hash;
+  CandidArgs args;
+  args.append(CandidTypeNat64{&number_of});
+  args.append(CandidTypeVecNat8{&claim_hash});
+  ic_api.from_wire(args);
+  if (number_of > static_cast<uint64_t>(INT64_MAX))
+    IC_API::trap("the number is too large");
+  const std::string wrong_hash = texts::wrong_hash(claim_hash);
+  database::require(wrong_hash.empty(), wrong_hash);
+  const std::string canister =
+      setups::backend_of(who, static_cast<int64_t>(number_of));
+  IC_CallResult<IC_CallReply> reply =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{canister},
+                                     "claim_renew")
+          .with_arg(CandidTypeVecNat8{claim_hash});
+  if (!reply)
+    IC_API::trap("try again later: " + plain(reply.error().to_string()));
+  bool opened = false;
+  reply->decode(CandidTypeBool{&opened});
+  if (opened) database::log(who, "gave " + canister + " a new first link");
+  ic_api.to_wire(CandidTypeBool{opened});
+}
+
+} // namespace
+
+void new_link() { new_link_async(); }
 
 #ifdef MANAGER_TEST_HOOKS
 // What becomes of the next commands of this step, or of this step on one

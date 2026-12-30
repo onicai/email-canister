@@ -9,17 +9,18 @@ $ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_creator.py
 # pylint: disable=missing-function-docstring, redefined-outer-name, unused-import, unused-argument
 
 import hashlib
+import json
+import os
 import re
 from functools import partial
 from itertools import count
-from typing import Iterator, Optional
+from typing import Iterator, List
 
 import pytest
 
 from .manager_group import (
     CREATOR,
     MANAGER,
-    WEBSITE,
     Group,
     as_long,
     called,
@@ -30,32 +31,33 @@ from .manager_group import (
     passed,
     real,
 )
-from .support import ROOT, candid_blob, records, request, text, wait_until
+from .support import ROOT, candid_blob, number, records, request, text, wait_until
 from .test_mailbox import MAILBOX_CALLS, NOBODY, USER_A, USER_B, principal_of
 
-RELEASE = as_long("3.1.1")
+RELEASE, NEXT = as_long("3.1.1"), as_long("3.1.2")
 WASM = ROOT / "build" / "creator-test.wasm"
-CODES = count(1)
+KEYS = count(1)
 PAGE = "(record { before = null; limit = 100 : nat64 })"
 
 
-def wanted(
-    code: str,
-    website: Optional[str] = None,
-    mail_domain: str = "example.com",
-    address: str = "mail.example.com",
-) -> str:
+def wanted(key: str, mail_domain: str = "example.com") -> str:
     """The argument of an order"""
+    return f'(record {{ key = "{key}"; mail_domain = "{mail_domain}" }})'
+
+
+def new_key() -> str:
+    return f"order {next(KEYS)}"
+
+
+def link(key: str, code: str) -> str:
+    """The argument of new_link"""
     claim = candid_blob(hashlib.sha256(code.encode()).digest())
-    where = f'opt "{website}"' if website is not None else "null"
-    return (
-        f'(record {{ mail_domain = "{mail_domain}"; address = "{address}"; '
-        f'website = {where}; claim_hash = blob "{claim}" }})'
-    )
+    return f'("{key}", blob "{claim}")'
 
 
-def new_code() -> str:
-    return f"the code of order {next(CODES)}"
+def by_id(group: Group, method: str, who: str = "") -> str:
+    """Calls it for the newest order"""
+    return group.call(CREATOR, method, f"({number(newest(group), 'id')} : nat64)", who)
 
 
 def settings(per_day: int, *operators: str) -> str:
@@ -115,7 +117,7 @@ def creator(group: Group) -> str:
     # Its first cycles are enough for one canister
     group.run(
         *("canister", "create", CREATOR, "--subnet", group.apps[1]),
-        *("--cycles", "6t"),
+        *("--cycles", "5t"),
     )
     status = group.run("canister", "status", CREATOR, "--id-only")
     group.ids[CREATOR] = status.strip().splitlines()[-1]
@@ -144,7 +146,7 @@ def funded(group: Group, creator: str) -> None:
 
 # Before all that are funded
 def test__a_creator_without_cycles_waits_for_more(group: Group, creator: str) -> None:
-    argument = wanted(new_code())
+    argument = wanted(new_key())
     called(group, CREATOR, "order", argument, USER_A)
     wait_until(lambda: "too few cycles" in newest(group), "the creator to run short")
     order = newest(group)
@@ -154,16 +156,17 @@ def test__a_creator_without_cycles_waits_for_more(group: Group, creator: str) ->
     assert part(order, "backend") in mine and "note = null" in mine
     group.run("canister", "top-up", "--amount", "10t", CREATOR)
     assert order_ended(group) == "done"
-    assert made(group) == 2
+    assert made(group) == 3
 
 
 @pytest.mark.usefixtures("funded")
 def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
-    code, before = new_code(), made(group)
-    argument = wanted(code, website=WEBSITE)
+    key, code, before = new_key(), "a random code", made(group)
+    argument = wanted(key)
     called(group, CREATOR, "order", argument, USER_A)
     # Asked twice, made once
     called(group, CREATOR, "order", argument, USER_A)
+    assert "not set up" in group.call(CREATOR, "new_link", link(key, code), USER_A)
     assert order_ended(group) == "done"
     assert made(group) == before + 3
     order = newest(group)
@@ -178,9 +181,21 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     # Each has the cycles for its first upgrade left, and can be upgraded
     assert not group.paused()
 
-    # The person who ordered opens the link
+    # The person who ordered asks for a link, and opens it. Nobody else can.
+    mine = called(group, CREATOR, "my_order", f'("{key}")', USER_A)
+    assert text(mine, "step") == "done" and webmail in mine
+    allow(group, USER_B, 1)
+    assert called(group, CREATOR, "my_order", f'("{key}")', USER_B).strip() == "(null)"
+    stolen = group.call(CREATOR, "new_link", link(key, "another"), USER_B)
+    assert "no order with this key" in stolen
+    allow(group, USER_B, 0)
+    for each in ("a lost code", code):
+        assert "true" in called(group, CREATOR, "new_link", link(key, each), USER_A)
+    lost = group.call(backend, "claim_admin", '("a lost code")', USER_B)
+    assert "this link does not work" in lost
     called(group, backend, "claim_admin", f'("{code}")', USER_A)
-    principal_of(USER_B)  # makes the identity
+    again = called(group, CREATOR, "new_link", link(key, "another"), USER_A)
+    assert "false" in again, "it has an admin"
     refused = group.call(backend, "claim_admin", f'("{code}")', USER_B)
     assert "this link does not work" in refused
     reader = f'opt principal "{principal_of(USER_A)}"'
@@ -212,8 +227,8 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     [
         ("refuse", 3600),  # the first canister
         ("ok refuse refuse", 3600),  # the second one
-        ("ok ok refuse", 3600),  # the manager
-        ("ok ok trap", 20),
+        ("ok ok ok refuse", 3600),  # the manager
+        ("ok ok ok trap", 20),
     ],
 )
 def test__a_call_that_fails_is_made_again(
@@ -221,35 +236,88 @@ def test__a_call_that_fails_is_made_again(
 ) -> None:
     before = made(group)
     fail(group, how, lost)
-    called(group, CREATOR, "order", wanted(new_code()), USER_A)
+    called(group, CREATOR, "order", wanted(new_key()), USER_A)
     assert order_ended(group) == "done", newest(group)
-    assert made(group) == before + 2
+    assert made(group) == before + 3
 
 
 @pytest.mark.usefixtures("funded")
-@pytest.mark.parametrize("how, step", [("trap", "backend"), ("ok trap", "webmail")])
-def test__a_lost_answer_makes_no_second_canister(
+@pytest.mark.parametrize("how, step", [("trap", "backend"), ("ok ok trap", "domain")])
+def test__a_lost_answer_makes_no_second_canister_by_itself(
     group: Group, creator: str, how: str, step: str
 ) -> None:
-    before, code = made(group), new_code()
+    before, key = made(group), new_key()
     fail(group, how, 20)
-    called(group, CREATOR, "order", wanted(code), USER_A)
+    called(group, CREATOR, "order", wanted(key), USER_A)
     assert order_ended(group) == "failed"
     assert f"the answer about its {step} canister was lost" in newest(group)
     assert made(group) == before + how.count("ok")
     # Nor when it is ordered again, and the manager was never asked
-    again = called(group, CREATOR, "order", wanted(code), USER_A)
+    again = called(group, CREATOR, "order", wanted(key), USER_A)
     assert text(again, "step") == "failed"
-    assert not part(newest(group), "webmail")
+    assert not part(newest(group), step)
+    # Only people can say so. What was made before is used.
+    kept = part(newest(group), "backend")
+    assert "controllers and operators only" in by_id(group, "try_again", USER_A)
+    assert "()" in by_id(group, "try_again")
+    assert order_ended(group) == "done", newest(group)
+    assert made(group) == before + 3
+    assert not kept or part(newest(group), "backend") == kept
+    for method in ("try_again", "give_up"):
+        assert "Failed call" in by_id(group, method), "it is done"
+
+
+@pytest.mark.usefixtures("funded")
+def test__a_setup_that_failed_is_tried_again_or_given_up(
+    group: Group, creator: str
+) -> None:
+    before = made(group)
+    group.fail("found", "ok crash", grace=5)  # at the webmail
+    called(group, CREATOR, "order", wanted(new_key()), USER_A)
+    # Not while a deployment can come of it
+    wait_until(lambda: '"installing"' in newest(group), "the manager's turn")
+    assert "Failed call" in by_id(group, "try_again")
+    assert order_ended(group) == "failed"
+    assert "its upgrades say why" in newest(group)
+    canisters = [part(newest(group), name) for name in ("backend", "webmail")]
+    assert "()" in by_id(group, "try_again")
+    assert order_ended(group) == "done", newest(group)
+    # It cost no new canister
+    assert made(group) == before + 3
+    assert canisters == [part(newest(group), name) for name in ("backend", "webmail")]
+    passed(group, canisters[0], real("backend", RELEASE))
+
+    key = new_key()
+    group.fail("found", "ok crash", grace=5)
+    called(group, CREATOR, "order", wanted(key), USER_A)
+    assert order_ended(group) == "failed"
+    assert "controllers and operators only" in by_id(group, "give_up", USER_A)
+    assert "()" in by_id(group, "give_up")
+    # That is its end, whatever is asked later
+    for method in ("try_again", "give_up"):
+        assert "Failed call" in by_id(group, method)
+    again = called(group, CREATOR, "order", wanted(key), USER_A)
+    assert text(again, "step") == "given_up"
+    refused = group.call(CREATOR, "new_link", link(key, "a code"), USER_A)
+    assert "not set up: given_up" in refused
 
 
 @pytest.mark.usefixtures("funded")
 def test__a_manager_that_refuses_is_asked_again(group: Group, creator: str) -> None:
     group.change(new_per_day="0 : nat64")
     before = made(group)
-    called(group, CREATOR, "order", wanted(new_code()), USER_A)
+    called(group, CREATOR, "order", wanted(new_key()), USER_A)
     wait_until(lambda: "the limit of new" in newest(group), "the manager's refusal")
     assert "ended_ns = null" in newest(group)
+    # It can be given up: the manager has not taken it in
+    called(group, CREATOR, "order", wanted(new_key()), USER_A)
+    wait_until(lambda: "the limit of new" in newest(group), "the second refusal")
+
+    def ended() -> bool:
+        return "Failed call" not in by_id(group, "give_up")
+
+    wait_until(ended, "the end of the second order")
+    assert text(newest(group), "step") == "given_up"
     # The orders go on where they were after an upgrade of the creator
     group.run("canister", "stop", CREATOR)
     group.run(
@@ -258,14 +326,22 @@ def test__a_manager_that_refuses_is_asked_again(group: Group, creator: str) -> N
     )
     group.run("canister", "start", CREATOR)
     group.change(new_per_day="100 : nat64")
-    assert order_ended(group) == "done"
-    assert made(group) == before + 2
+
+    def done() -> bool:
+        group.ask("wake")
+        return (
+            text(records(called(group, CREATOR, "orders", PAGE))[1], "step") == "done"
+        )
+
+    wait_until(done, "the first order's end", 900)
+    assert text(newest(group), "step") == "given_up"
+    assert made(group) == before + 6
 
 
 def test__who_may_do_what(group: Group, creator: str) -> None:
     operator = principal_of(USER_B)
     called(group, CREATOR, "change_settings", f"({settings(100, operator)})")
-    argument = wanted(new_code())
+    argument = wanted(new_key())
 
     def refused(why: str, method: str, given: str, who: str) -> None:
         output = group.call(CREATOR, method, given, who)
@@ -307,43 +383,95 @@ def test__what_is_no_order(group: Group, creator: str) -> None:
         assert "Failed call" in output and why in output, output
 
     # Whatever the manager would refuse, before anything is made for it
-    refused("a mail domain like", wanted(new_code(), mail_domain="example"))
-    refused("be under icp0.io", wanted(new_code(), mail_domain="a.icp0.io"))
-    refused("under the mail domain", wanted(new_code(), address="mail.example.org"))
-    refused("a website like", wanted(new_code(), website="http://example.com"))
-    refused("a website like", wanted(new_code(), website="https://example.com"))
-    refused("a website like", wanted(new_code(), website=""))
-    short = wanted(new_code())
-    refused("32 bytes", re.sub(r'blob "[^"]*"', 'blob "x"', short))
+    refused("a mail domain like", wanted(new_key(), mail_domain="example"))
+    refused("be under icp0.io", wanted(new_key(), mail_domain="a.icp0.io"))
+    for key in ("", "k" * 101):
+        refused("a key of 1 to 100", wanted(key))
     # Not more than a person may
     allow(group, NOBODY, 1)
-    code = new_code()
-    called(group, CREATOR, "order", wanted(code), NOBODY)
-    refused("all the deployments", wanted(new_code()), NOBODY)
-    # The code names the order: not another one, and not of somebody else
-    refused(
-        "was for another order",
-        wanted(code, mail_domain="example.org", address="mail.example.org"),
-        NOBODY,
-    )
-    refused("was for another order", wanted(code))
-    assert text(called(group, CREATOR, "order", wanted(code), NOBODY), "mail_domain")
+    key = new_key()
+    called(group, CREATOR, "order", wanted(key), NOBODY)
+    refused("all the deployments", wanted(new_key()), NOBODY)
+    # The key names the order, of this person
+    refused("was for another order", wanted(key, mail_domain="example.org"), NOBODY)
+    assert text(called(group, CREATOR, "order", wanted(key), NOBODY), "mail_domain")
+    assert order_ended(group) == "done"
+    called(group, CREATOR, "order", wanted(key, mail_domain="example.org"), USER_A)
     assert order_ended(group) == "done"
     # Nor more than a day's
     called(group, CREATOR, "change_settings", f"({settings(1)})")
-    refused("no more new deployments today", wanted(new_code()))
+    refused("no more new deployments today", wanted(new_key()))
     called(group, CREATOR, "change_settings", f"({settings(100)})")
-    assert made(group) == before + 2
+    assert made(group) == before + 6
+
+
+def cycles_of(group: Group, canister: str) -> List[int]:
+    """Its cycles, what it burns a day, and its reserve in days"""
+    status = group.run("canister", "status", canister, "--json")
+    told = json.loads(status[status.index("{") : status.rindex("}") + 1])
+    print(told)
+
+    def value(name: str) -> int:
+        found = re.search(rf'"{name}": "?([\d_]+)', json.dumps(told))
+        assert found, told
+        return int(found.group(1).replace("_", ""))
+
+    return [
+        value("cycles"),
+        value("idle_cycles_burned_per_day"),
+        value("freezing_threshold") // 86_400,
+    ]
+
+
+@pytest.mark.usefixtures("funded")
+def test__what_a_new_deployment_has_left(group: Group, creator: str) -> None:
+    """After its setup, and after its first upgrade, whose snapshot is there still"""
+    names = ("backend", "webmail", "domain")
+    rows = []
+    for upgraded in (False, True):
+        called(group, CREATOR, "order", wanted(new_key()), USER_A)
+        assert order_ended(group) == "done"
+        order = newest(group)
+        backend = part(order, "backend")
+        passed(group, backend, real("backend", RELEASE))
+        if upgraded:
+            group.approve(real("backend", NEXT), NEXT, real("webmail", NEXT))
+            group.ids["new"] = backend
+            group.start(NEXT, "new")
+            passed(group, backend, real("backend", NEXT))
+            group.withdraw()
+            group.groups()
+        given_to_me(group, backend)
+        for name in names:
+            left, daily, reserve = cycles_of(group, part(order, name))
+            when = "its first upgrade" if upgraded else "the setup"
+            # What the manager wants before an upgrade (enough_cycles)
+            needed = 10**12 + 2 * daily * min(reserve, 30)
+            rows.append((name, when, left, daily, needed))
+    table = (
+        "| Part | After | Cycles left | Burns a day, idle | The next upgrade wants |\n"
+    )
+    table += "|---|---|---:|---:|---:|\n" + "".join(
+        f"| {name} | {when} | {left:,} | {daily:,} | {needed:,} |\n"
+        for name, when, left, daily, needed in rows
+    )
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write("\n" + table)
+    print(table)
+    for name, when, left, _, needed in rows:
+        assert left >= needed, table
 
 
 @pytest.mark.usefixtures("funded")
 def test__a_reinstalled_creator_uses_no_number_again(
     group: Group, creator: str
 ) -> None:
-    called(group, CREATOR, "order", wanted(new_code()), USER_A)
+    called(group, CREATOR, "order", wanted(new_key()), USER_A)
     assert order_ended(group) == "done"
     # The manager still knows the numbers of that order and the earlier ones
     install(group, "reinstall")
     allow(group, USER_A, 1)
-    called(group, CREATOR, "order", wanted(new_code()), USER_A)
+    called(group, CREATOR, "order", wanted(new_key()), USER_A)
     assert order_ended(group) == "done", newest(group)

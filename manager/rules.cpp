@@ -241,6 +241,14 @@ bool taken(const std::string &canister, const std::string &deployment) {
   return row.next() && (row.integer(1) != 0 || in_hand(row.text(0)));
 }
 
+// Whether a deployment or a setup under way has it
+bool in_use(const std::string &canister) {
+  return setups::holds(canister) ||
+         number("SELECT count(*) FROM parts WHERE canister = ? AND "
+                "deployment != ''",
+                canister) != 0;
+}
+
 // Adds the deployment, or begins anew with one that had ended. Replies false
 // when something changed since the proposal, so that it cannot.
 bool add_deployment(const rules::Deployment &added) {
@@ -362,6 +370,14 @@ void carry_out(int64_t id) {
         "WHERE state = 'open' AND kind = 'restore' AND upgrade = ? AND id <> ?",
         now(), row.integer(4), id);
   } else if (kind == "hand_back") {
+    // A canister by itself can have come into use since
+    if (number("SELECT count(*) FROM deployments WHERE canister = ?",
+               row.text(1)) == 0 &&
+        in_use(row.text(1))) {
+      log("", name_of(id) + " is void: the canister is in use by now");
+      end(id, "void");
+      return;
+    }
     jobs::add_hand_back(id, row.text(1));
   } else if (kind == "settings") {
     set_state("settings", std::to_string(row.integer(2)));
@@ -546,14 +562,22 @@ int64_t propose_restore(const std::string &who, const std::string &self,
 int64_t propose_hand_back(const std::string &who, const std::string &self,
                           const std::string &canister,
                           const std::vector<std::string> &controllers) {
-  require(number("SELECT count(*) FROM deployments WHERE canister = ?",
-                 canister) != 0,
-          "it is not one of the deployments");
+  // One that is left of a setup, or in no deployment for another reason, goes
+  // back by itself. A part goes only with its deployment.
+  const bool listed = number("SELECT count(*) FROM deployments WHERE "
+                             "canister = ?",
+                             canister) != 0;
+  require(listed || !reserved(canister, self), canister + " is no canister");
+  require(listed || !in_use(canister),
+          "it is part of a deployment: name the backend");
   // The IC's most is 10. Without one, nobody could ever repair it.
   const std::set<std::string> sorted(controllers.begin(), controllers.end());
   require(!sorted.empty() && sorted.size() <= 10, "name 1 to 10 controllers");
-  std::string text =
-      "hand the deployment " + canister + ", with all its parts, back to";
+  std::string text = listed ? "hand the deployment " + canister +
+                                  ", with all its parts, back to"
+                            : "hand the canister " + canister +
+                                  ", which is in no deployment, "
+                                  "back to";
   for (const std::string &controller : sorted) {
     require(!reserved(controller, self),
             controller + " cannot be its controller");

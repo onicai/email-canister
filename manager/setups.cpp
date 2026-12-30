@@ -22,14 +22,10 @@ using database::run;
 namespace {
 
 void require_valid(const setups::Setup &s, const std::string &self) {
-  const std::string wrong =
-      texts::wrong_with(s.mail_domain, s.address, s.website, s.claim_hash);
+  const std::string wrong = texts::wrong_with(s.mail_domain);
   require(wrong.empty(), wrong);
-  require(s.domain.empty() || !s.website.empty(),
-          "a domain canister needs its website");
   std::set<std::string> named;
   for (const std::string &canister : {s.backend, s.webmail, s.domain}) {
-    if (canister.empty()) continue;
     require(canister != self && canister != s.creator &&
                 canister.ends_with("-cai"),
             canister + " is no new canister");
@@ -43,37 +39,60 @@ void require_valid(const setups::Setup &s, const std::string &self) {
   }
 }
 
+// The setup's row, and its last job
+struct Known {
+  int64_t id{0};
+  std::string step;
+  bool ended{false};
+};
+std::optional<Known> known(const std::string &creator, int64_t setup_number) {
+  Query row("SELECT s.id, j.step, j.ended_ns != 0 FROM setups s JOIN jobs j ON "
+            "j.kind = 'setup' AND j.of = s.id WHERE s.creator = ? AND "
+            "s.number = ? ORDER BY j.id DESC LIMIT 1",
+            creator, setup_number);
+  if (!row.next()) return std::nullopt;
+  return Known{row.integer(0), row.text(1), row.integer(2) != 0};
+}
+
 } // namespace
 
 namespace setups {
 
 std::string request(const Setup &setup, const std::string &self, bool can_pay) {
-  {
-    Query row("SELECT s.id, j.step FROM setups s JOIN jobs j ON "
-              "j.kind = 'setup' AND j.of = s.id "
-              "WHERE s.creator = ? AND s.number = ?",
-              setup.creator, setup.number);
-    if (row.next()) {
-      require(of(row.integer(0)) == setup,
-              "this number was for another deployment");
-      return row.text(1);
-    }
+  int64_t id = 0;
+  if (const std::optional<Known> before = known(setup.creator, setup.number)) {
+    const Setup present = of(before->id);
+    Setup same = setup;
+    same.attempt = present.attempt;
+    require(same == present, "this number was for another deployment");
+    // An earlier attempt cannot come back, nor one be left out
+    require(setup.attempt >= present.attempt, "a later attempt was asked for");
+    if (setup.attempt == present.attempt || before->step == "done")
+      return before->step;
+    require(before->ended, "the attempt before has not ended yet");
+    id = before->id;
+  } else {
+    require_valid(setup, self);
   }
-  require_valid(setup, self);
   const std::optional<rollout::Release> release = rollout::proven();
   if (!release)
     IC_API::trap("no release has passed the checks of both groups yet");
   require(can_pay, "the manager has too few cycles itself");
-  // Also those that failed, or somebody could go on for ever
-  require(number("SELECT count(*) FROM setups WHERE created_ns > ?",
+  // Each attempt, also those that failed, or somebody could go on for ever
+  require(number("SELECT count(*) FROM jobs WHERE kind = 'setup' AND "
+                 "created_ns > ?",
                  now() - 86'400 * k_second_ns) <
               static_cast<int64_t>(rules::present().new_per_day),
           "the limit of new deployments a day is reached");
-  run("INSERT INTO setups(creator, number, backend, webmail, domain, "
-      "website, mail_domain, address, claim_hash, created_ns) "
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      setup.creator, setup.number, setup.backend, setup.webmail, setup.domain,
-      setup.website, setup.mail_domain, setup.address, setup.claim_hash, now());
+  if (id == 0) {
+    run("INSERT INTO setups(creator, number, attempt, backend, webmail, "
+        "domain, mail_domain) VALUES(?, ?, ?, ?, ?, ?, ?)",
+        setup.creator, setup.number, setup.attempt, setup.backend,
+        setup.webmail, setup.domain, setup.mail_domain);
+    id = db::last_insert_id(database::connection());
+  } else {
+    run("UPDATE setups SET attempt = ? WHERE id = ?", setup.attempt, id);
+  }
   jobs::Job job;
   job.kind = jobs::k_setup;
   job.canister = setup.backend;
@@ -81,29 +100,40 @@ std::string request(const Setup &setup, const std::string &self, bool can_pay) {
   job.sha256 = release->sha256;
   job.webmail_sha256 = release->webmail_sha256;
   job.proposal = release->proposal;
-  job.of = db::last_insert_id(database::connection());
+  job.of = id;
   const jobs::Job added = jobs::add(job);
   // Not the domain: the log is public
   log(setup.creator, "asked for a new deployment, " + setup.backend +
-                         ", with release " + release->version);
+                         ", with release " + release->version + ", attempt " +
+                         std::to_string(setup.attempt));
   return added.step;
 }
 
+std::string backend_of(const std::string &creator, int64_t setup_number) {
+  const std::optional<Known> found = known(creator, setup_number);
+  require(found && found->step == "done",
+          "there is no such deployment, or it is not set up yet");
+  const std::string backend = of(found->id).backend;
+  require(number("SELECT count(*) FROM deployments WHERE canister = ? AND "
+                 "ended_ns = 0",
+                 backend) != 0,
+          "the deployment is no longer under the manager");
+  return backend;
+}
+
 Setup of(int64_t id) {
-  Query row("SELECT creator, number, backend, webmail, domain, website, "
-            "mail_domain, address, claim_hash FROM setups WHERE id = ?",
+  Query row("SELECT creator, number, attempt, backend, webmail, domain, "
+            "mail_domain FROM setups WHERE id = ?",
             id);
   require(row.next(), "the setup has no request");
   Setup setup;
   setup.creator = row.text(0);
   setup.number = row.integer(1);
-  setup.backend = row.text(2);
-  setup.webmail = row.text(3);
-  setup.domain = row.text(4);
-  setup.website = row.text(5);
+  setup.attempt = row.integer(2);
+  setup.backend = row.text(3);
+  setup.webmail = row.text(4);
+  setup.domain = row.text(5);
   setup.mail_domain = row.text(6);
-  setup.address = row.text(7);
-  setup.claim_hash = row.blob(8);
   return setup;
 }
 
@@ -117,15 +147,15 @@ std::vector<uint8_t> argument(const Setup &setup, int64_t part) {
   CandidTypeRecord r;
   if (part == jobs::k_backend) {
     r.append("domain", CandidTypeText{setup.mail_domain});
-    r.append("claim_hash", CandidTypeVecNat8{setup.claim_hash});
+    // No link yet: new_link gives it one, when somebody is about to use it
+    r.append("claim_hash", CandidTypeVecNat8{std::vector<uint8_t>{}});
     r.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
     r.append("bridge", CandidTypeOptPrincipal{rules::present().sender});
     // For the checks of its own names
-    std::optional<std::string> domain;
-    if (!setup.domain.empty()) domain = setup.domain;
     r.append("webmail",
              CandidTypeOptPrincipal{std::optional<std::string>{setup.webmail}});
-    r.append("domain_canister", CandidTypeOptPrincipal{domain});
+    r.append("domain_canister",
+             CandidTypeOptPrincipal{std::optional<std::string>{setup.domain}});
   } else {
     r.append("backend", CandidTypePrincipal{setup.backend});
 #ifdef MANAGER_TEST_HOOKS
@@ -133,18 +163,20 @@ std::vector<uint8_t> argument(const Setup &setup, int64_t part) {
 #else
     r.append("network", CandidTypeText{std::string("ic")});
 #endif
+    // The deployment's admin may change the look, and the website
+    r.append("mail_domain",
+             CandidTypeOptText{std::optional<std::string>{setup.mail_domain}});
     if (part == jobs::k_domain) {
-      // Only its controllers change it
       r.append("domains",
                CandidTypeVecText{std::vector<std::string>{setup.mail_domain}});
-      r.append("mail_domain", CandidTypeOptText{std::optional<std::string>{}});
+      // Without a website yet
       r.append("shows",
-               CandidTypeVariant{"website", CandidTypeText{setup.website}});
+               CandidTypeVariant{"website", CandidTypeText{std::string()}});
     } else {
-      r.append("domains",
-               CandidTypeVecText{std::vector<std::string>{setup.address}});
-      r.append("mail_domain", CandidTypeOptText{std::optional<std::string>{
-                                  setup.mail_domain}});
+      // Every webmail's address. Until its DNS records are there, the webmail
+      // works at the canister's own, with the same users.
+      r.append("domains", CandidTypeVecText{std::vector<std::string>{
+                              "mail." + setup.mail_domain}});
       // Plain, until the deployment's admin gives it a look
       const auto texts = [](std::initializer_list<const char *> names) {
         CandidTypeRecord item;
