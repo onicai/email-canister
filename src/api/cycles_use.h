@@ -42,7 +42,7 @@ struct Used {
 };
 
 // Stores what the network counted until now, with the work since the last time.
-// Whether it is the first reading of a day.
+// Whether it is the first reading of a day, and could be stored.
 bool keep_reading(uint64_t now, Cycles used, Cycles storage);
 
 // From the stored readings, until the last one. given: what went to other

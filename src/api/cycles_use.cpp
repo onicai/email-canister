@@ -144,7 +144,8 @@ bool keep_reading(uint64_t now, Cycles used, Cycles storage) {
   while (now - days.front().at_ns > k_month_ns &&
          now - days[1].at_ns >= k_month_ns - k_hour_ns)
     days.erase(days.begin());
-  if (keep_days(days)) g_counted = {};
+  if (!keep_days(days)) return false; // or each report would be the first
+  g_counted = {};
   return first;
 }
 

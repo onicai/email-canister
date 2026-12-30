@@ -684,20 +684,23 @@ void test_the_other_canisters() {
                  field(CALL(test, admin_cycles, "()", CONTROLLER), "excess"),
                  IC_API::to_string_128(5 * k_t));
   }
-  {
-    const std::string test = "a status that cannot be stored";
+  for (const std::string key : {"cycles_status", "cycles_days"}) {
+    const std::string test = key + " that cannot be stored";
     begin_with(test);
     has(webmail, k_t, k_t / 5);
     later(k_day);
     check(test,
           db::exec(db::control(),
-                   "CREATE TRIGGER no_status BEFORE INSERT ON settings "
-                   "WHEN new.key = 'cycles_status' "
-                   "BEGIN SELECT RAISE(ABORT, 'damaged'); END"),
+                   ("CREATE TRIGGER no_write BEFORE INSERT ON settings "
+                    "WHEN new.key = '" +
+                    key + "' BEGIN SELECT RAISE(ABORT, 'damaged'); END")
+                       .c_str()),
           "no trigger");
-    expect(test, report(test, 0), "could not store the status");
+    const std::string reply = report(test, 0);
+    if (key == "cycles_status")
+      expect(test, reply, "could not store the status");
     expect_sent_on(test, 0);
-    check(test, db::exec(db::control(), "DROP TRIGGER no_status"),
+    check(test, db::exec(db::control(), "DROP TRIGGER no_write"),
           "the trigger stays");
   }
   {
