@@ -427,10 +427,10 @@ function LinkRefused({ onContinue }: { onContinue: () => void }) {
       <div className="card" role="alert">
         <h1>This link does not work</h1>
         <p>
-          It was used before, is older than 7 days, or is not complete. If you
-          did not use it yourself, somebody else may be the administrator of
-          this mail server: do not point your domain at it, and ask whoever gave
-          you the link for a new mail server.
+          It was used before, is too old, is not complete, or a newer link took
+          its place. Ask whoever gave you the link for a new one. If they cannot
+          give you one and you did not use it yourself, somebody else may be the
+          administrator of this mail server: do not point your domain at it.
         </p>
         <IconButton
           label="Go on to the webmail"

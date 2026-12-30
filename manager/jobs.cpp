@@ -369,8 +369,11 @@ void end(Job &job, const std::string &how) {
         "job IN (SELECT id FROM jobs WHERE canister = ? AND "
         "kind = 'upgrade')",
         now() + keep * k_second_ns, job.id, job.canister);
-  // Every deployment runs the same code: the next one would fail as well
-  if ((how == "failed" || how == "restored") && job.kind != k_setup)
+  // Every deployment runs the same code: the next one would fail as well. Not so
+  // a new one, or a canister that is in none.
+  if ((how == "failed" || how == "restored") && job.kind != k_setup &&
+      number("SELECT count(*) FROM deployments WHERE canister = ?",
+             job.canister) != 0)
     rules::halt(name_of(job) + " " + how + ": " + job.note);
 }
 

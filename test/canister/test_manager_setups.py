@@ -381,6 +381,17 @@ def test__what_is_left_of_a_setup_goes_back_to_people(
     for part in parts:
         given_to_me(group, part)
         assert group.ids[MANAGER] not in group.run("canister", "status", part)
+    # One that is not there stops nothing else
+    gone = fake_principal(4711)
+    group.settle(hand_back_of(group, gone))
+
+    def failed() -> bool:
+        group.ask("wake")
+        job = group.job()
+        return gone in job and "ended_ns = opt" in job
+
+    wait_until(failed, "the end of the hand-back", 600)
+    assert text(group.job(), "step") == "failed" and not group.paused()
     # From then on it is no canister for the manager alone
     assert asked(group, number_of, parts, attempt=2) == "queued"
     assert ended(group, parts[0]) == "failed"

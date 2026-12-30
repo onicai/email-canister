@@ -31,6 +31,8 @@ bool is_operator(const std::string &principal);
 void allow(const std::string &who, const std::string &person,
            uint64_t deployments);
 int64_t allowed(const std::string &person);
+// How many it ordered so far
+int64_t ordered(const std::string &person);
 
 // The steps: backend, webmail and domain make that canister, and installing
 // waits for the manager. It ends as done or failed. People can try a failed one

@@ -56,6 +56,7 @@ const refusal = (page: Page) =>
 test('a wrong link makes nobody the administrator', async ({ browser }) => {
   const { context, page } = await follow(browser, '#claim=a-guess', USER_B)
   await expect(refusal(page)).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('for a new one')
   await page.getByRole('button', { name: 'Go on to the webmail' }).click()
   await expect(
     page.getByRole('heading', { name: 'Not activated yet' })

@@ -189,10 +189,14 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     stolen = group.call(CREATOR, "new_link", link(key, "another"), USER_B)
     assert "no order with this key" in stolen
     allow(group, USER_B, 0)
+    unknown = group.call(CREATOR, "new_link", link(key, "another"), USER_B)
+    assert "not on the list" in unknown
+    allow(group, USER_A, 0)  # which stops new orders only
     for each in ("a lost code", code):
         assert "true" in called(group, CREATOR, "new_link", link(key, each), USER_A)
     lost = group.call(backend, "claim_admin", '("a lost code")', USER_B)
     assert "this link does not work" in lost
+    allow(group, USER_A, 1000)
     called(group, backend, "claim_admin", f'("{code}")', USER_A)
     again = called(group, CREATOR, "new_link", link(key, "another"), USER_A)
     assert "false" in again, "it has an admin"
@@ -309,9 +313,11 @@ def test__a_manager_that_refuses_is_asked_again(group: Group, creator: str) -> N
     called(group, CREATOR, "order", wanted(new_key()), USER_A)
     wait_until(lambda: "the limit of new" in newest(group), "the manager's refusal")
     assert "ended_ns = null" in newest(group)
-    # It can be given up: the manager has not taken it in
+    # It can be given up: the manager has not taken it in, also when the first
+    # call never got there
+    fail(group, "ok ok ok miss")
     called(group, CREATOR, "order", wanted(new_key()), USER_A)
-    wait_until(lambda: "the limit of new" in newest(group), "the second refusal")
+    wait_until(lambda: "the limit of new" in newest(group), "the second refusal", 300)
 
     def ended() -> bool:
         return "Failed call" not in by_id(group, "give_up")

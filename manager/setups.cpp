@@ -163,7 +163,7 @@ std::vector<uint8_t> argument(const Setup &setup, int64_t part) {
 #else
     r.append("network", CandidTypeText{std::string("ic")});
 #endif
-    // The deployment's admin may change the look, and the website
+    // The backend may change the look, and the website
     r.append("mail_domain",
              CandidTypeOptText{std::optional<std::string>{setup.mail_domain}});
     if (part == jobs::k_domain) {

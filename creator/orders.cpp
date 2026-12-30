@@ -142,6 +142,10 @@ void allow(const std::string &who, const std::string &person,
                " deployments in all");
 }
 
+int64_t ordered(const std::string &person) {
+  return number("SELECT count(*) FROM orders WHERE person = ?", person);
+}
+
 int64_t allowed(const std::string &person) {
   return number("SELECT deployments FROM people WHERE principal = ?", person);
 }
@@ -165,8 +169,7 @@ Order place(const std::string &person, const std::string &key,
           "give the order a key of 1 to 100 characters");
   const std::string wrong = texts::wrong_with(mail_domain);
   require(wrong.empty(), wrong);
-  require(number("SELECT count(*) FROM orders WHERE person = ?", person) <
-              allowed(person),
+  require(ordered(person) < allowed(person),
           "you have ordered all the deployments that you may");
   require(left_today() > 0, "no more new deployments today: try tomorrow");
   run("INSERT INTO orders(person, key, mail_domain, step, created_ns) "

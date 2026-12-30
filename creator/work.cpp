@@ -32,8 +32,6 @@ using orders::Order;
 
 namespace {
 
-using texts::refused;
-
 const uint64_t k_every_ns = 60 * k_second_ns;
 const __uint128_t k_trillion = 1'000'000'000'000;
 // What each new canister starts with, on top of what making it costs: the setup
@@ -68,9 +66,11 @@ template <class T>
 IC_Task<IC_CallResult<T>> made(IC_Task<IC_CallResult<T>> call) {
 #ifdef CREATOR_TEST_HOOKS
   if (injected("ok")) co_return co_await std::move(call);
-  if (injected("refuse")) {
+  const bool missed = injected("miss"); // it never got there
+  if (missed || injected("refuse")) {
     IC_CallError error;
-    error.reject_code = IC_RejectCode::CanisterReject;
+    error.reject_code =
+        missed ? IC_RejectCode::SysTransient : IC_RejectCode::CanisterReject;
     error.reject_message = "injected by a test";
     co_return error;
   }
@@ -151,7 +151,7 @@ IC_Task<void> ask(Order order, int64_t taken) {
   if (!result) {
     // Also when the manager refuses it for now, as at its limit for a day. The
     // creator never gives up here by itself.
-    if (refused(result.error())) order.taken = taken;
+    if (!texts::lost(result.error())) order.taken = taken;
     retry(order, result.error());
     co_return;
   }

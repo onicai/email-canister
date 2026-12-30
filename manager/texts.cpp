@@ -56,10 +56,9 @@ std::string plain(const std::string &text) {
   return out;
 }
 
-bool refused(const IC_CallError &error) {
+bool lost(const IC_CallError &error) {
   return error.kind == IC_CallError::Kind::CallRejected &&
-         (error.reject_code == IC_RejectCode::CanisterReject ||
-          error.reject_code == IC_RejectCode::CanisterError);
+         error.reject_code == IC_RejectCode::SysUnknown;
 }
 
 } // namespace texts

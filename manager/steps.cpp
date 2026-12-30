@@ -61,8 +61,8 @@ using database::now;
 using database::number;
 using database::Query;
 using jobs::Job;
+using texts::lost;
 using texts::plain;
-using texts::refused;
 
 namespace {
 
@@ -144,10 +144,10 @@ IC_Blob from_hex(const std::string &text) {
   return bytes;
 }
 
-// Whether the call may still take effect: every other error says it did not
-bool lost(const IC_CallError &error) {
+bool refused(const IC_CallError &error) {
   return error.kind == IC_CallError::Kind::CallRejected &&
-         error.reject_code == IC_RejectCode::SysUnknown;
+         (error.reject_code == IC_RejectCode::CanisterReject ||
+          error.reject_code == IC_RejectCode::CanisterError);
 }
 
 // Whether the canister is not the manager's to change, or not there
