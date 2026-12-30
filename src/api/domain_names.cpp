@@ -56,6 +56,7 @@ const char *const k_registering = "registering"; // the service is at it
 const char *const k_failed = "failed";           // it refused, or gave up
 const char *const k_records = "records";         // a DNS record is missing
 const char *const k_website = "website";         // its website does not name us
+const char *const k_preparing = "preparing";     // the bridge has yet to look
 const char *const k_paused = "paused";           // the bridge sends nothing now
 const char *const k_unknown = "unknown";         // no answer; asked again later
 
@@ -93,8 +94,8 @@ std::set<std::string> without_priority(const Hosts &hosts) {
 }
 
 // Whether mail goes to the gateway and nowhere else: a domain needs three of
-// its hosts, as it may add one or retire one at any time, or all when it has
-// fewer
+// its hosts, as it may add one at any time, or all when it has fewer. One that
+// the gateway retired must go from the domain's records.
 bool leads_to(const Hosts &found, const Hosts &gateway) {
   const std::set<std::string> has = without_priority(found);
   const std::set<std::string> can = without_priority(gateway);
@@ -127,21 +128,23 @@ struct Found {
            std::all_of(names.begin(), names.end(),
                        [](const Name &n) { return n.state == k_ready; });
   }
-  // Not the opposite of ready, as something may be under way
+  // What a record or the website can repair. Not the opposite of ready, as
+  // something may be under way, or the service itself may fail.
   [[nodiscard]] bool wrong() const {
     return (mx_wanted && mx_found && !mx_ready()) ||
            (sending && sending_wrong(*sending)) ||
            std::any_of(names.begin(), names.end(), [](const Name &n) {
-             return n.state == k_records || n.state == k_website ||
-                    n.state == k_failed;
+             return n.state == k_records || n.state == k_website;
            });
   }
   // Something did not answer, or is under way: it can still turn out wrong
   [[nodiscard]] bool undecided() const {
     return !problem.empty() || !mx_wanted || !mx_found ||
-           (sending && sending->state == k_unknown) ||
+           (sending &&
+            (sending->state == k_unknown || sending->state == k_preparing)) ||
            std::any_of(names.begin(), names.end(), [](const Name &n) {
-             return n.state == k_unknown || n.state == k_registering;
+             return n.state == k_unknown || n.state == k_registering ||
+                    n.state == k_failed;
            });
   }
 };
@@ -165,6 +168,10 @@ std::vector<std::string> g_gateway;
 uint64_t g_gateway_ns = 0;
 
 std::string webmail() { return db::setting("webmail"); }
+
+// A hosted deployment goes on for good, once a day: its operator tells the
+// admins when a record was changed
+bool daily() { return setup::managed() && !webmail().empty(); }
 
 // The text of a field in the service's JSON, wherever it is, printable and
 // cut short; empty without one. Its fields' names do not come twice, and a
@@ -371,8 +378,9 @@ IC_Task<Name> look(std::string host, std::string canister) {
   const Said known = co_await ask_service(host);
   if (known.status != 200 && known.status != 404) co_return out;
   const bool ours = known.canister == canister;
-  if (ours && known.state == "registered") {
-    g_registered_ns.erase(host);
+  const bool works = ours && known.state == "registered";
+  if (works) g_registered_ns.erase(host);
+  if (works && !daily()) {
     out.state = k_ready;
     co_return out;
   }
@@ -380,6 +388,8 @@ IC_Task<Name> look(std::string host, std::string canister) {
     out.state = k_registering;
     co_return out;
   }
+  // The service keeps a name whose records went away, so a daily check asks
+  // about one that works too
   const Said valid = co_await ask_service(host + "/validate");
   if (valid.status == 422) {
     out.state = k_records;
@@ -388,6 +398,8 @@ IC_Task<Name> look(std::string host, std::string canister) {
     out.state = k_records;
     out.problem = "The TXT record _canister-id." + host +
                   " names another canister: " + valid.canister;
+  } else if (valid.status == 200 && works) {
+    out.state = k_ready;
   } else if (valid.status == 200) {
     out.state = k_registering;
     const auto last = g_registered_ns.find(host);
@@ -536,10 +548,6 @@ uint64_t pause(uint64_t gone_on_ns) {
   if (gone_on_ns < k_day_ns) return k_hour_ns / 6;
   return gone_on_ns < 7 * k_day_ns ? k_hour_ns : 6 * k_hour_ns;
 }
-
-// A hosted deployment goes on for good, once a day: its operator tells the
-// admins when a record was changed
-bool daily() { return setup::managed() && !webmail().empty(); }
 
 void arm();
 

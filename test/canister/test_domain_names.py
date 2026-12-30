@@ -123,6 +123,8 @@ class Deployment:
     def all_ready(self) -> None:
         self.registered(DOMAIN, DOMAIN_CANISTER)
         self.registered(MAIL, self.webmail)
+        self.valid(DOMAIN, DOMAIN_CANISTER)
+        self.valid(MAIL, self.webmail)
         self.hosts(GATEWAY, HOSTS)
         self.hosts(f"MX {DOMAIN}", HOSTS)
 
@@ -379,6 +381,8 @@ def test__what_is_repaired_is_not_wrong_any_more(
     # Nor by a pause, or a registration that is tried again
     says("paused", CNAME % "false")
     assert since[0] in built.check()
+    says("preparing", CNAME % "false")
+    assert since[0] in built.check()
     says("paused", CNAME % "true")
     built.registered(MAIL, built.webmail, "registering")
     assert since[0] in built.check()
@@ -386,6 +390,22 @@ def test__what_is_repaired_is_not_wrong_any_more(
     # Nothing is sent for now, but no record is wrong
     told = built.check()
     assert "wrong_since_ns = null" in told and " ready = true" not in told
+    # The service itself can fail, with records that are right
+    built.registered(MAIL, built.webmail, "An unexpected error occurred")
+    told = built.check()
+    assert state_of(told, MAIL).startswith("failed: ")
+    assert "wrong_since_ns = null" in told
+    # It keeps a name whose record went away
+    built.registered(MAIL, built.webmail)
+    missing = f"missing DNS CNAME record from {MAIL}."
+    built.service(f"{MAIL}/validate", 422, errors=f"unprocessable_entity: {missing}")
+    told = built.check()
+    assert state_of(told, MAIL) == f"records: {missing}"
+    since = re.search(r"wrong_since_ns = opt \(([\d_]+)", told)
+    assert since
+    # and no answer about its records does not repair them
+    built.answer(f"GET {SERVICE}{MAIL}/validate", 500, b"")
+    assert since[0] in built.check()
 
 
 def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
@@ -393,14 +413,16 @@ def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
     assert call("admin_set_domain", f'("{DOMAIN}")') == "()"
     assert "checked_ns = opt" in call("admin_names")
     assert not deployment.still
+    deployment.hosts(f"MX {DOMAIN}", [])
+    assert "wrong_since_ns = opt" in deployment.check()
     # Not at once, however often it changes
-    deployment.check()
     asked()
     assert call("admin_set_domain", '("example.org")') == "()"
     assert "checking: " in call("admin_names_check")
     assert not asked()
     told = call("admin_names")
     assert " ready = false" in told and DOMAIN not in told
+    assert "wrong_since_ns = null" in told  # that was the other domain
     deployment.unknown("example.org")
     deployment.valid("example.org", DOMAIN_CANISTER)
     told = deployment.check()
