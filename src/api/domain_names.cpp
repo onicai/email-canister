@@ -657,18 +657,14 @@ std::optional<uint64_t> wrong_since() {
   return std::stoull(text);
 }
 
-bool count_anew() {
-  return db::set_setting("names_since_ns", std::to_string(IC_API::time())) &&
-         db::set_setting(k_wrong_since, "");
-}
-
 void begin() {
   // What was found, or is being asked, may be about another domain
   g_found = Found{};
   g_running_since = 0;
   ++g_check;
   if (webmail().empty()) return;
-  if (!count_anew())
+  if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())) ||
+      !db::set_setting(k_wrong_since, ""))
     IC_API::trap("could not begin the checks of the domain's records");
   arm();
 }

@@ -26,9 +26,6 @@ void start(const std::string &self);
 // the mail domain or the bridge changes.
 void begin();
 
-// The part of it that is stored, before start(). False when it could not be.
-bool count_anew();
-
 // Since when a check finds something wrong; none when the last one that got its
 // answers found nothing. One check can be mistaken, as a website that is down
 // for a moment counts: warn once a second one agrees.

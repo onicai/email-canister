@@ -412,6 +412,12 @@ def test__what_is_repaired_is_not_wrong_any_more(
     built.answer(f"GET {SERVICE}{MAIL}/validate", 500, b"")
     told = built.check()
     assert since[0] in told and state_of(told, MAIL) == "ready: "
+    # and neither does an upgrade to another bridge
+    argument = (
+        f'(record {{ hold_seconds = 0 : nat64; bridge = opt principal "{OTHER}" }})'
+    )
+    assert upgrade(built.identity, args=argument, args_format="candid") == ""
+    assert since[0] in call("admin_names")
 
 
 def test__often_until_every_answer_came(built: Deployment) -> None:
