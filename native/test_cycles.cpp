@@ -535,7 +535,6 @@ void test_what_it_went_to() {
   begin(test);
   // The network's price for a mail of 1 MB, without the work
   const Cycles price = 2'006'200'000;
-  g_ic->set_performance_counter([](uint32_t) { return 0; });
   cycles::count_received(1'000'000, false);
   cycles::count_received(1'000'000, true);
   later(k_day);
@@ -557,7 +556,6 @@ void test_what_it_went_to() {
   reply = report(test, 0);
   near("receiving", 2 * price);
   near("receiving_last_day", 2 * price * 24 / 47);
-  g_ic->clear_performance_counter();
 }
 
 void test_a_change_meanwhile() {
@@ -685,6 +683,23 @@ void test_the_other_canisters() {
     expect_equal(test,
                  field(CALL(test, admin_cycles, "()", CONTROLLER), "excess"),
                  IC_API::to_string_128(5 * k_t));
+  }
+  {
+    const std::string test = "cycles that came in while the webmail is asked";
+    begin_with(test);
+    use(18 * k_t);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("older");
+    start_report("newer");
+    for (int i = 0; i < 7; ++i)
+      g_ic->drain_one();
+    // With them it has enough to give 1T, but they are not its own
+    deposit(5 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    expect_sent_on(test, 0);
   }
   {
     const std::string test = "a transfer that fails after a newer report";
