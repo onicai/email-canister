@@ -64,6 +64,9 @@ RULES = {
     "mail_swipes_set": NO_MAILBOX,
     "mail_openchat_set": NO_MAILBOX,
     "upgrade_health": CONTROLLERS,
+    "set_payer": CONTROLLERS,
+    # Called by the payer's canister, whose calls are not inspected
+    "add_cycles": CONTROLLERS,
     "upgrade_finish": CONTROLLERS,
     "claim_renew": CONTROLLERS,
     "smtp_request": "unauthorized",
