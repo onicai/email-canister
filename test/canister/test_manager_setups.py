@@ -433,13 +433,8 @@ def test__what_got_another_deployment_fails_another_attempt(
     assert asked(group, number_of, parts) == "queued"
     assert ended(group, parts[0]) == "failed"
     group.settle(deployment(parts[0], parts[1]))
-
-    def taken_in() -> bool:
-        group.ask("wake")
-        return asked(group, number_of, parts, attempt=2) in ("queued", "failed")
-
-    wait_until(taken_in, "the end of the upgrade of the deployment", 600)
-    # It ends, as the creator would ask again for ever after a refusal
+    # Not refused, or the creator would ask again for ever
+    assert asked(group, number_of, parts, attempt=2) == "queued"
     assert ended(group, parts[0]) == "failed"
     assert "part of a deployment" in job_of(group, parts[0])
     assert not group.paused()

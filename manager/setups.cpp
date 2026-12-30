@@ -73,10 +73,10 @@ std::string request(const Setup &setup, int64_t attempt,
     require(before->ended, "the attempt before has not ended yet");
     // People can be handing back what was left of it. One that they gave
     // another deployment fails this attempt later: that does not pass.
-    require(number("SELECT count(*) FROM jobs WHERE ended_ns = 0 AND "
-                   "canister IN (?, ?, ?)",
+    require(number("SELECT count(*) FROM jobs WHERE kind = 'hand_back' AND "
+                   "ended_ns = 0 AND canister IN (?, ?, ?)",
                    setup.backend, setup.webmail, setup.domain) == 0,
-            "one of its canisters is being handed back, or upgraded");
+            "one of its canisters is being handed back");
     id = before->id;
   } else {
     require_valid(setup, self);
