@@ -94,6 +94,14 @@ std::string report(const std::string &test, Cycles total) {
   return CALL(test, add_cycles, report_args(total), PAYER);
 }
 
+// One that ends only when the test drains the calls
+void start_report(const std::string &name) {
+  CandidTypeRecord in;
+  in.append("total", nat(0));
+  in.append("top_up_url", CandidTypeOptText{std::optional<std::string>{}});
+  g_ic->start_call(name, add_cycles, hex(in), PAYER);
+}
+
 // The same with cycles; returns those that went back
 Cycles pay(const std::string &test, Cycles total, Cycles sent) {
   g_ic->set_msg_cycles_available(sent);
@@ -328,11 +336,8 @@ void test_the_penalty() {
     report(test, 0);
     later();
     g_ic->set_auto_drain(false);
-    CandidTypeRecord in;
-    in.append("total", nat(0));
-    in.append("top_up_url", CandidTypeOptText{std::optional<std::string>{}});
-    g_ic->start_call("one", add_cycles, hex(in), PAYER);
-    g_ic->start_call("two", add_cycles, hex(in), PAYER);
+    start_report("one");
+    start_report("two");
     g_ic->drain();
     g_ic->set_auto_drain(true);
     const std::string reply = report(test, 0);
@@ -404,6 +409,20 @@ void test_official() {
     deposit(5 * k_t);
     restart(test);
     expect_stays(test, 7 * k_t, 0);
+  }
+  {
+    // The network was asked before it was used, and the balance read after
+    const std::string test = "what is used during the first report";
+    begin(test);
+    restart(test);
+    g_ic->set_auto_drain(false);
+    start_report("first");
+    g_ic->sub_cycles_balance(3 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    g_used += 3 * k_t;
+    tell();
+    expect_stays(test, 0, 0);
   }
   {
     // Else the excess would never go away again
