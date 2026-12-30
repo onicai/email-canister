@@ -126,7 +126,10 @@ uint64_t upgrade(IC_API &ic_api) {
   ic_api.from_wire(in);
   const std::string before = store::bridge();
   common.keep();
-  // Another bridge may need records of its own: names::start goes on from here
+  // Another bridge may need records of its own: names::start goes on from here.
+  // Since when something is wrong stays, as it may have nothing to do with the
+  // bridge. If only the old bridge's records were wrong, that date is too old
+  // until a check with every answer finds nothing wrong.
   if (store::bridge() != before && !db::setting("webmail").empty() &&
       !db::set_setting("names_since_ns", std::to_string(IC_API::time())))
     IC_API::trap("could not store the settings");
