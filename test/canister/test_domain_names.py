@@ -355,9 +355,26 @@ def test__a_hosted_deployment_is_checked_every_day(built: Deployment) -> None:
     argument = "(record { hold_seconds = 0 : nat64 })"
     assert upgrade(built.identity, args=argument, args_format="candid") == ""
     assert since[0] in call("admin_names")
+    # Nor does the gateway's silence make right records wrong
     built.all_ready()
     assert "wrong_since_ns = null" in built.check()
+    built.hosts(f"MX {DOMAIN}", [*HOSTS, "10 mx3.gateway.example."])
+    built.answer(GATEWAY, 500, b"")
+    assert "wrong_since_ns = null" in built.check()
     assert built.still
+
+
+def test__what_is_repaired_is_not_wrong_any_more(
+    built: Deployment, stub_id: str
+) -> None:
+    built.install(managed=True, bridge=stub_id)
+    built.all_ready()
+    says("records")
+    assert "wrong_since_ns = opt" in built.check()
+    # Nothing is sent for now, but no record is wrong
+    says("paused")
+    told = built.check()
+    assert "wrong_since_ns = null" in told and " ready = true" not in told
 
 
 def test__another_domain_is_checked_anew(deployment: Deployment) -> None:

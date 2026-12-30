@@ -23,12 +23,13 @@ std::string key_of(const std::string &principal) {
 } // namespace
 
 std::string reminder_mailbox(const std::string &principal) {
+  const std::string chosen = db::setting(key_of(principal));
   db::Stmt select(db::control(),
                   "SELECT b.local " THEIRS "ORDER BY b.local = ?2 DESC, "
                   "(SELECT count(*) FROM members WHERE mailbox_id = b.id) > 1, "
                   "b.id LIMIT 1");
   if (!select) return "";
-  select.text(1, principal).text(2, db::setting(key_of(principal)));
+  select.text(1, principal).text(2, chosen);
   return select.row() ? select.column_text(0) : "";
 }
 
@@ -43,7 +44,8 @@ std::vector<std::string> reminder_mailboxes() {
   std::set<std::string> all;
   db::Stmt admins(db::control(), "SELECT principal FROM admins");
   while (admins && admins.row()) {
-    const std::string local = reminder_mailbox(admins.column_text(0));
+    const std::string principal = admins.column_text(0);
+    const std::string local = reminder_mailbox(principal);
     if (!local.empty()) all.insert(local);
   }
   return {all.begin(), all.end()};

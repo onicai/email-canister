@@ -504,9 +504,9 @@ service : () -> {
     // Where the calling admin reads the reminders of whoever runs a hosted
     // deployment, as a mailbox's local: the one they chose, else the oldest
     // that only they are in, else the oldest they share; null when they are
-    // in none
+    // in none, and for a controller without the admin role
     "admin_reminder_mailbox" : () -> (opt text) query;
-    // One that they are a member of
+    // One that they are a member of; not for a controller without the role
     "admin_set_reminder_mailbox" : (text) -> ();
     // Null when the deployment was not told its webmail's id, and so checks
     // nothing. Once the one-time link is used, or an admin changes the mail

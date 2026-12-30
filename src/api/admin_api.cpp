@@ -139,12 +139,14 @@ void admin_settings() {
   ic_api.to_wire(r);
 }
 
-// Where the caller, an admin, reads the operator's reminders
+// Where the caller, an admin, reads the operator's reminders. A controller
+// without the role gets none.
 void admin_reminder_mailbox() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   require_admin(ic_api);
+  const std::string caller = ic_api.get_caller().get_text();
   const std::string local =
-      store::reminder_mailbox(ic_api.get_caller().get_text());
+      store::has_admin_role(caller) ? store::reminder_mailbox(caller) : "";
   ic_api.to_wire(CandidTypeOptText{
       local.empty() ? std::nullopt : std::optional<std::string>{local}});
 }
@@ -152,10 +154,11 @@ void admin_reminder_mailbox() {
 void admin_set_reminder_mailbox() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_admin(ic_api);
+  const std::string caller = ic_api.get_caller().get_text();
+  if (!store::has_admin_role(caller)) IC_API::trap(k_admins_only);
   std::string local;
   ic_api.from_wire(CandidTypeText{&local});
-  if (!store::set_reminder_mailbox(ic_api.get_caller().get_text(), local))
-    IC_API::trap(k_no_mailbox);
+  if (!store::set_reminder_mailbox(caller, local)) IC_API::trap(k_no_mailbox);
   ic_api.to_wire();
 }
 

@@ -117,7 +117,14 @@ struct Found {
            std::all_of(names.begin(), names.end(),
                        [](const Name &n) { return n.state == k_ready; });
   }
-  // Not the opposite of ready: what did not answer, or is under way, is neither
+  // Something did not answer
+  [[nodiscard]] bool unknown() const {
+    return !problem.empty() || !mx_wanted || !mx_found ||
+           (sending && sending->state == k_unknown) ||
+           std::any_of(names.begin(), names.end(),
+                       [](const Name &n) { return n.state == k_unknown; });
+  }
+  // Not the opposite of ready, as something may be under way
   [[nodiscard]] bool wrong() const {
     const auto bad = [](const std::string &state) {
       return state == k_records || state == k_website || state == k_failed;
@@ -264,6 +271,8 @@ gateway_hosts(std::optional<std::vector<std::string>> found) {
     if (now && !now->empty()) {
       g_gateway = *now;
       g_gateway_ns = IC_API::time();
+    } else if (found && !leads_to(*found, g_gateway)) {
+      co_return std::nullopt; // it may have others by now
     }
   }
   if (g_gateway.empty()) co_return std::nullopt;
@@ -458,10 +467,10 @@ IC_Task<std::optional<Sending>> ask_bridge(std::string domain) {
   co_return unknown;
 }
 
-// A check that got no answer says nothing new
+// What is wrong stays so until a check that got all its answers finds nothing
 void keep_since_when() {
   const bool wrong = g_found.wrong();
-  if ((!wrong && !g_found.ready()) ||
+  if ((!wrong && g_found.unknown()) ||
       wrong == !db::setting(k_wrong_since).empty())
     return;
   db::set_setting(k_wrong_since,
@@ -626,14 +635,18 @@ std::optional<uint64_t> wrong_since() {
   return std::stoull(text);
 }
 
+bool count_anew() {
+  return db::set_setting("names_since_ns", std::to_string(IC_API::time())) &&
+         db::set_setting(k_wrong_since, "");
+}
+
 void begin() {
   // What was found, or is being asked, may be about another domain
   g_found = Found{};
   g_running_since = 0;
   ++g_check;
   if (webmail().empty()) return;
-  if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())) ||
-      !db::set_setting(k_wrong_since, ""))
+  if (!count_anew())
     IC_API::trap("could not begin the checks of the domain's records");
   arm();
 }

@@ -351,39 +351,44 @@ void test_admin(MockIC &mock_ic) {
   }
   {
     const std::string test = "where an admin reads the reminders";
+    const std::string admin = "rrkah-fqaaa-aaaaa-aaaaq-cai"; // in no mailbox
     const auto theirs = [&](const std::string &caller) {
       return CALL(test, admin_reminder_mailbox, "()", caller);
     };
-    // The controller is in no mailbox, and need not be: it is no admin
-    expect(test, theirs(CONTROLLER), "null");
     const auto create = [&](const std::string &local) {
       CALL(test, admin_create_mailbox,
            "(record { local = \"" + local +
                "\"; quota_bytes = null; first_member = opt principal \"" +
-               USER_D + "\" })",
+               admin + "\" })",
            CONTROLLER);
     };
-    const auto add = [&](const std::string &local) {
+    const auto add_to = [&](const std::string &local, const std::string &who) {
       CALL(test, admin_add_member,
-           "(\"" + local + "\", principal \"" + USER_A + "\", null)",
-           CONTROLLER);
+           "(\"" + local + "\", principal \"" + who + "\", null)", CONTROLLER);
     };
-    const std::string d = "(principal \"" + USER_D + "\")";
+    const std::string d = "(principal \"" + admin + "\")";
     CALL(test, admin_add_admin, d, CONTROLLER);
     create("shared-one");
-    add("shared-one");
-    expect(test, theirs(USER_D), "\"shared-one\"");
+    add_to("shared-one", USER_A);
+    expect(test, theirs(admin), "\"shared-one\"");
     // One that only they are in goes before an older one that they share
     create("own-one");
-    create("own-two");
-    expect(test, theirs(USER_D), "\"own-one\"");
-    CALL(test, admin_set_reminder_mailbox, "(\"own-two\")", USER_D);
-    expect(test, theirs(USER_D), "\"own-two\"");
-    TRAPS(test, admin_set_reminder_mailbox, "(\"bob\")", USER_D,
+    create("own-with-a-longer-name");
+    expect(test, theirs(admin), "\"own-one\"");
+    CALL(test, admin_set_reminder_mailbox, "(\"own-with-a-longer-name\")",
+         admin);
+    expect(test, theirs(admin), "\"own-with-a-longer-name\"");
+    TRAPS(test, admin_set_reminder_mailbox, "(\"bob\")", admin,
           "no such mailbox for this principal");
     // Without the chosen one it is as before
-    CALL(test, admin_set_disabled, "(\"own-two\", true)", CONTROLLER);
-    expect(test, theirs(USER_D), "\"own-one\"");
+    CALL(test, admin_set_disabled, "(\"own-with-a-longer-name\", true)",
+         CONTROLLER);
+    expect(test, theirs(admin), "\"own-one\"");
+    // A controller may read all of this, but only an admin gets reminders
+    add_to("shared-one", CONTROLLER);
+    expect(test, theirs(CONTROLLER), "null");
+    TRAPS(test, admin_set_reminder_mailbox, "(\"shared-one\")", CONTROLLER,
+          "admins only");
     const auto all = store::reminder_mailboxes();
     check(test,
           std::count(all.begin(), all.end(), "own-one") == 1 &&
@@ -393,7 +398,8 @@ void test_admin(MockIC &mock_ic) {
     const auto after = store::reminder_mailboxes();
     check(test, std::count(after.begin(), after.end(), "own-one") == 0,
           "one who is no admin gets reminders");
-    for (const std::string local : {"shared-one", "own-one", "own-two"}) {
+    for (const std::string local :
+         {"shared-one", "own-one", "own-with-a-longer-name"}) {
       CALL(test, admin_set_disabled, "(\"" + local + "\", true)", CONTROLLER);
       CALL(test, admin_purge, "(\"" + local + "\")", CONTROLLER);
     }

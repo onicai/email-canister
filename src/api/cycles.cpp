@@ -473,7 +473,7 @@ CandidTypeRecord status_now(IC_API &ic_api, const std::string &problem) {
   r.append("top_up_url", CandidTypeText{db::setting(k_url)});
   std::vector<std::string> reminders = store::reminder_mailboxes();
   for (std::string &local : reminders)
-    local += "@" + store::domain();
+    local += "@" + mail_domain(ic_api);
   r.append("reminders_to", CandidTypeVecText{reminders});
   r.append("dns_wrong_since_ns", CandidTypeOptNat64{names::wrong_since()});
   return r;
