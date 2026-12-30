@@ -274,7 +274,8 @@ def test__only_approvers_may_use_it(identity: str) -> None:
         assert APPROVERS_ONLY in forwarded(method), method
     for method in MEMBER_CALLS:
         assert MEMBERS_ONLY in forwarded(method), method
-    assert "the creator only" in forwarded("set_up")
+    for method in ("set_up", "new_link"):
+        assert "the creator only" in forwarded(method), method
     # The toolchain's method that runs a timer's callback
     assert "only the canister itself" in forwarded("__icpp_timer")
     # Everyone reads the rest
@@ -370,7 +371,10 @@ def test__every_method_is_listed() -> None:
     did = (ROOT / "manager" / "manager.did").read_text()
     public = {"status", "releases", "proposals", "upgrades", "deployment", "events"}
     assert set(re.findall(r'^    "(\w+)" :', did, re.M)) == (
-        set(APPROVER_CALLS) | set(MEMBER_CALLS) | public | {"set_up", "deployments"}
+        set(APPROVER_CALLS)
+        | set(MEMBER_CALLS)
+        | public
+        | {"set_up", "new_link", "deployments"}
     )
 
 

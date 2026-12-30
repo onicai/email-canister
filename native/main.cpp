@@ -14,8 +14,8 @@ int main() {
                    native::CONTROLLER);
   test_mime();
   test_vfs();
+  test_setup(); // before any mailbox: a new link works only until then
   test_admin(mock_ic);
-  test_setup();
   test_smtp(mock_ic);
   test_mailbox(mock_ic);
   test_outbox(mock_ic);

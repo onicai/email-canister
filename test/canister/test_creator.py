@@ -424,7 +424,9 @@ def cycles_of(group: Group, canister: str) -> List[int]:
 
 
 @pytest.mark.usefixtures("funded")
-def test__what_a_new_deployment_has_left(group: Group, creator: str) -> None:
+def test__what_a_new_deployment_has_left(
+    group: Group, creator: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     """After its setup, and after its first upgrade, whose snapshot is there still"""
     names = ("backend", "webmail", "domain")
     rows = []
@@ -459,7 +461,8 @@ def test__what_a_new_deployment_has_left(group: Group, creator: str) -> None:
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
             out.write("\n" + table)
-    print(table)
+    with capsys.disabled():
+        print("\n" + table)
     for name, when, left, _, needed in rows:
         assert left >= needed, table
 
