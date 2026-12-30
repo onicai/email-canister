@@ -126,9 +126,9 @@ std::optional<bool> is_wrong(const Sending &s) {
   return false;
 }
 
-// The parts that are no name; a name has a dot
-const char *const k_mx = "mx";
-const char *const k_sending = "sending";
+// The parts that are no name, as a valid one has no space
+const char *const k_mx = "MX records";
+const char *const k_sending = "sending mail";
 
 struct Found {
   std::vector<Name> names;
