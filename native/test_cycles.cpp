@@ -473,7 +473,8 @@ void test_what_cannot_be_read() {
     later();
     const std::string reply = report(test, k_t);
     expect(test, reply, "Only the controllers");
-    expect(test, reply, "excess = null");
+    // As the last one found it that could count
+    expect_equal(test, field(reply, "excess"), "0");
     expect_sent_on(test, 0);
   }
   // The total was kept meanwhile
@@ -517,12 +518,13 @@ void test_time_left() {
   reply = CALL(test, admin_cycles, "()", CONTROLLER);
   expect_equal(test, field(reply, "days_left"), "0");
   TRAPS(test, admin_cycles, "()", USER_B, "admins only");
-  // The excess could be most of the balance
+  // A report that cannot count leaves what the last one found
   g_ic->expect_call(k_management, "canister_metrics",
                     MockIC::MockResponse::reject(5, "no metrics"));
   reply = report(test, 0);
-  expect(test, reply, "excess = null");
-  expect(test, reply, "days_left = null");
+  expect(test, reply, "no metrics");
+  expect_equal(test, field(reply, "excess"), IC_API::to_string_128(50 * k_t));
+  expect_equal(test, field(reply, "days_left"), "0");
   tell();
   set_payer_to(test, "", "");
   expect(test, CALL(test, admin_cycles, "()", CONTROLLER), "(null)");

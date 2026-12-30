@@ -181,8 +181,8 @@ bool keep_given(const std::vector<Given> &all, Cycles total) {
 
 // What the last report that could count found
 struct Status {
-  uint64_t at_ns = 0;           // 0: there was none
-  std::optional<Cycles> excess; // none when the last report could not count
+  uint64_t at_ns = 0; // 0: there was none
+  std::optional<Cycles> excess;
   Cycles reserve = 0;
   Cycles idle_day = 0;
 };
@@ -452,20 +452,16 @@ CandidTypeRecord status_now(IC_API &ic_api, const std::string &problem) {
   const Status s = read_status();
   const Used used = cycles::use(given_lately());
   const Cycles balance = ic_api.get_canister_self_cycle_balance();
-  // Unknown while the excess is: it could be most of the balance
-  std::optional<uint64_t> days_left;
-  if (s.excess) {
-    const Cycles kept = s.reserve + *s.excess;
-    days_left = cycles::days_left(balance > kept ? balance - kept : 0,
-                                  used.per_day, s.idle_day);
-  }
+  const Cycles kept = s.reserve + s.excess.value_or(0);
   CandidTypeRecord r;
   r.append("at_ns", CandidTypeNat64{s.at_ns});
   r.append("total", CandidTypeNat{read_count().total});
   r.append("balance", CandidTypeNat{balance});
   r.append("reserve", CandidTypeNat{s.reserve});
   r.append("excess", CandidTypeOptNat{s.excess});
-  r.append("days_left", CandidTypeOptNat64{days_left});
+  r.append("days_left",
+           CandidTypeOptNat64{cycles::days_left(
+               balance > kept ? balance - kept : 0, used.per_day, s.idle_day)});
   r.append("problem", CandidTypeText{problem});
   r.append("used", record(used));
   r.append("penalties", CandidTypeVecOf(record(Penalty{}), penalties));
@@ -526,10 +522,10 @@ IC_Async add_cycles_async() {
                        reading.reserve);
     if (penalty) *excess -= penalty->came_in;
   }
+  // One that could not count leaves what the last one found
   Status status = read_status();
   if (excess)
     status = {IC_API::time(), excess, reading.reserve, reading.idle_day};
-  status.excess = excess;
   // Before it waits for others, as a newer report may end first
   if (epoch == g_epoch && !keep_status(status, reading.problem))
     reading.problem = "could not store the status";
