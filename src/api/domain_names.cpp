@@ -530,8 +530,9 @@ IC_Task<void> check() {
   g_found = std::move(found);
   g_running_since = 0;
   keep_since_when();
-  // All works: nothing to look for any more
-  if (g_found.ready()) db::set_setting("names_since_ns", "");
+  // All works, and every answer came: nothing to look for any more
+  if (g_found.ready() && !g_found.undecided())
+    db::set_setting("names_since_ns", "");
 }
 
 bool running() {
@@ -724,14 +725,15 @@ void dev_names_real() {
   ic_api.to_wire();
 }
 
-// The check of the timer, now, and the last one forgotten. Replies whether
-// they still run by themselves.
+// The check of the timer, now, and the last one forgotten. Replies how they
+// still run by themselves: often, daily or not at all.
 void dev_names_tick() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
   g_began_ns = g_found.checked_ns = 0;
   tick();
-  ic_api.to_wire(CandidTypeBool{since() != 0 || daily()});
+  ic_api.to_wire(
+      CandidTypeText{since() != 0 ? "often" : (daily() ? "daily" : "no")});
 }
 
 // How long the timer waits once the checks have gone on for so long

@@ -718,7 +718,7 @@ service : () -> {
     "dev_names_answer" : (text, nat64, blob) -> (); // to "GET <url>" or "MX <name>": the status and the body
     "dev_names_asked" : () -> (vec text); // since the last call
     "dev_names_real" : (bool) -> (); // ask the internet instead
-    "dev_names_tick" : () -> (bool); // the timer's check, now; replies whether they still run
+    "dev_names_tick" : () -> (text); // the timer's check, now; replies how they still run: often, daily or no
     "dev_names_pause" : (nat64) -> (nat64) query; // the timer's wait after so long
     "dev_release_set" : (text) -> (); // the newest release known, "" for none
     "dev_cycles_apart" : (nat64) -> (); // how far apart two reports have to be, in ns

@@ -130,7 +130,8 @@ class Deployment:
 
     def check(self) -> str:
         """A check now, as the timer does it, and what it found"""
-        self.still = "true" in call("dev_names_tick")
+        self.goes_on = call("dev_names_tick").strip('()"')
+        self.still = self.goes_on != "no"
         for _ in range(60):
             told = call("admin_names_check")
             if "checking:" not in told:
@@ -138,6 +139,7 @@ class Deployment:
             time.sleep(1)
         raise AssertionError(told)
 
+    goes_on = "no"
     still = False
 
 
@@ -410,6 +412,20 @@ def test__what_is_repaired_is_not_wrong_any_more(
     built.answer(f"GET {SERVICE}{MAIL}/validate", 500, b"")
     told = built.check()
     assert since[0] in told and state_of(told, MAIL) == "ready: "
+
+
+def test__often_until_every_answer_came(built: Deployment) -> None:
+    built.install(managed=True)
+    built.all_ready()
+    built.answer(f"GET {SERVICE}{MAIL}/validate", 500, b"")
+    assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
+    assert " ready = true" in built.check()
+    built.check()
+    assert built.goes_on == "often"
+    built.valid(MAIL, built.webmail)
+    built.check()
+    built.check()
+    assert built.goes_on == "daily"
 
 
 def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
