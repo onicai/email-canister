@@ -26,7 +26,7 @@ A release is a zip that a deployment vendors: the backend wasm built reproducibl
    The workflow refuses to run unless the tag matches `version.txt`, the release notes exist, it runs on `main`, and CI passed that commit: either the `cicd` push run on it, or, while that run has not ended, the pull request's run of the same tree. The merge commit's tree must be the pull request head's, so the branch must hold the head of `main` when it is merged; otherwise wait for the push run and start the release again. A push run that failed before the release started stops it; one that fails after the release is published is handled as under [If something goes wrong](#if-something-goes-wrong). It refuses to publish when the release notes do not name the three hashes it built: of the wasm, the webmail's `dist` and the webmail wasm.
 6. Check the published release:
    - the title carries the wasm sha256;
-   - the zip, the four bare wasms and their `.sha256` files are attached;
+   - the zip, the two bare wasms (`email-canister.wasm` and `webmail.wasm`) and their `.sha256` files are attached;
    - `https://raw.githubusercontent.com/onicai/email-canister/latest-release/version.txt` names it, a few minutes later, unless it is a release candidate;
    - the sha256 in the title matches the one from the pull request's `reproducible-build` job and the one the upgrade notes name: the release workflow built it again, separately.
 7. Republish the page [How email-canister works](https://claude.ai/artifact/ToCBwEqQCT4fojJvNituFr), which the README links to, when the release is final, not a release candidate: the release workflow does not. Publish `docs/how-it-works.html` as it is in the released commit (`git fetch origin tag vX.Y.Z`, then `git show vX.Y.Z:docs/how-it-works.html`) as a new version of that same artifact, so the link stays. Then open the link and check that the page names vX.Y.Z at its top.
@@ -38,7 +38,7 @@ A release is a zip that a deployment vendors: the backend wasm built reproducibl
 1. Builds the toolchain image from `docker/Dockerfile.base`, pinned by digest, without the build cache.
 2. Builds the wasm, the webmail and its wasm in it (`make docker-build`).
 3. Packs `out/email-canister_vX.Y.Z.zip` (`make release-zip`), which fails if the staged files mention any name on the denylist.
-4. Checks that the release notes name the five hashes it built, and writes the description: the release notes, the commits since the previous tag, and the hashes.
+4. Checks that the release notes name the three hashes it built, and writes the description: the release notes, the commits since the previous tag, and the hashes.
 5. Tags the commit and publishes the release.
 6. Announces a full release to the deployments: `scripts/announce-release.sh` puts its number, in a `version.txt`, on the branch `latest-release`, where each backend reads it once a day. Never delete that branch, and change it only with that script.
 
