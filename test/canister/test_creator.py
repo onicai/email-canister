@@ -285,7 +285,8 @@ def test__a_setup_that_failed_is_tried_again_or_given_up(
     called(group, CREATOR, "order", wanted(new_key()), USER_A)
     # Not while a deployment can come of it
     wait_until(lambda: '"installing"' in newest(group), "the manager's turn")
-    assert "Failed call" in by_id(group, "try_again")
+    for method in ("try_again", "give_up"):
+        assert "Failed call" in by_id(group, method), method
     assert order_ended(group) == "failed"
     assert "its upgrades say why" in newest(group)
     canisters = [part(newest(group), name) for name in ("backend", "webmail")]
