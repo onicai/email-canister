@@ -148,6 +148,12 @@ curl -sS https://example.com/.well-known/ic-smtp-canister-id
 curl -sS https://example.com/ | grep canonical
 ```
 
+Without a website yet, the second prints nothing. Check for the page instead:
+
+```bash
+curl -sS https://example.com/ | grep "Website coming soon"
+```
+
 ## Limits
 
 - An unknown address gives "404 Not Found". The asset canister gives the webmail's page there.

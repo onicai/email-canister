@@ -44,17 +44,16 @@ struct Known {
   int64_t id{0};
   int64_t attempt{0};
   std::string step;
-  bool ended{false};
+  int64_t ended_ns{0};
 };
 std::optional<Known> known(const std::string &creator, int64_t setup_number) {
-  Query row("SELECT s.id, s.attempt, j.step, j.ended_ns != 0 FROM setups s "
+  Query row("SELECT s.id, s.attempt, j.step, j.ended_ns FROM setups s "
             "JOIN jobs j ON "
             "j.kind = 'setup' AND j.of = s.id WHERE s.creator = ? AND "
             "s.number = ? ORDER BY j.id DESC LIMIT 1",
             creator, setup_number);
   if (!row.next()) return std::nullopt;
-  return Known{row.integer(0), row.integer(1), row.text(2),
-               row.integer(3) != 0};
+  return Known{row.integer(0), row.integer(1), row.text(2), row.integer(3)};
 }
 
 } // namespace
@@ -70,7 +69,7 @@ std::string request(const Setup &setup, int64_t attempt,
     require(attempt >= before->attempt, "a later attempt was asked for");
     if (attempt == before->attempt || before->step == "done")
       return before->step;
-    require(before->ended, "the attempt before has not ended yet");
+    require(before->ended_ns != 0, "the attempt before has not ended yet");
     // People can be handing back what was left of it. One that they gave
     // another deployment fails this attempt later: that does not pass.
     require(number("SELECT count(*) FROM jobs WHERE kind = 'hand_back' AND "
@@ -121,10 +120,12 @@ std::string backend_of(const std::string &creator, int64_t setup_number) {
   require(found && found->step == "done",
           "there is no such deployment, or it is not set up yet");
   const std::string backend = of(found->id).backend;
+  // The very deployment that the setup made, in the same moment: one that was
+  // added again since can be somebody else's by now
   require(number("SELECT count(*) FROM deployments WHERE canister = ? AND "
-                 "ended_ns = 0",
-                 backend) != 0,
-          "the deployment is no longer under the manager");
+                 "ended_ns = 0 AND added_ns = ?",
+                 backend, found->ended_ns) != 0,
+          "the deployment is no longer under the manager, or was added again");
   return backend;
 }
 

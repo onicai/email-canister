@@ -370,9 +370,18 @@ def test__another_attempt_uses_the_same_canisters(group: Group, creator: str) ->
     here = listed(group, parts[0])
     assert all(part in here for part in parts)
     passed(group, parts[0], real("backend", FIRST))
-    # It has no admin yet, and its first link works
+    # It has no admin yet, and can get a link
     assert linked(group, number_of) == "true"
     assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
+    # What is handed back and added again can be for somebody else by then
+    given_to_me(group, parts[0])
+    for part in parts:
+        ours = ("--add-controller", group.ids[MANAGER], "-f")
+        group.run("canister", "settings", "update", part, *ours)
+    group.settle(deployment(*parts))
+    assert parts[0] in listed(group, parts[0])
+    assert "or was added again" in linked(group, number_of)
+    given_to_me(group, parts[0])
 
 
 def test__what_is_left_of_a_setup_goes_back_to_people(
