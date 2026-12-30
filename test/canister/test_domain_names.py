@@ -65,6 +65,7 @@ class Deployment:
         mail_domain: str = f'opt "{DOMAIN}"',
         backend: Optional[str] = None,
         bridge: Optional[str] = None,
+        managed: bool = False,
     ) -> None:
         icp(
             *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
@@ -80,6 +81,8 @@ class Deployment:
             ids += f'domain_canister = opt principal "{DOMAIN_CANISTER}"; '
         if bridge:
             ids += f'bridge = opt principal "{bridge}"; '
+        if managed:
+            ids += "managed = opt true; "
         claim_hash = candid_blob(hashlib.sha256(CODE.encode()).digest())
         icp(
             *("deploy", CANISTER_NAME, "--mode", "reinstall", "--yes", "--args"),
@@ -321,6 +324,40 @@ def test__the_priority_of_an_mx_record_is_the_domains_own(
     deployment.hosts(f"MX {DOMAIN}", other)
     told = deployment.check()
     assert "mx_ready = true" in told and " ready = true" in told
+
+
+def test__three_of_the_gateways_hosts_are_enough(deployment: Deployment) -> None:
+    deployment.all_ready()
+    gateway = [f"10 mx{n}.gateway.example." for n in range(1, 6)]
+    deployment.hosts(GATEWAY, gateway)
+    deployment.hosts(f"MX {DOMAIN}", gateway[:2])
+    assert "mx_ready = false" in deployment.check()
+    deployment.hosts(f"MX {DOMAIN}", gateway[1:4])
+    assert "mx_ready = true" in deployment.check()
+    # Mail that goes to another service as well is lost here
+    deployment.hosts(f"MX {DOMAIN}", [*gateway[1:4], "20 mx.elsewhere.example."])
+    assert "mx_ready = false" in deployment.check()
+
+
+def test__a_hosted_deployment_is_checked_every_day(built: Deployment) -> None:
+    built.install(managed=True)
+    built.all_ready()
+    assert "wrong_since_ns = null" in built.check()
+    # It goes on although everything works
+    built.hosts(f"MX {DOMAIN}", ["10 mx.elsewhere.example."])
+    told = built.check()
+    assert built.still
+    since = re.search(r"wrong_since_ns = opt \(([\d_]+)", told)
+    assert since, told
+    # Neither no answer nor an upgrade changes that
+    built.answer(f"MX {DOMAIN}", 500, b"")
+    assert since[0] in built.check()
+    argument = "(record { hold_seconds = 0 : nat64 })"
+    assert upgrade(built.identity, args=argument, args_format="candid") == ""
+    assert since[0] in call("admin_names")
+    built.all_ready()
+    assert "wrong_since_ns = null" in built.check()
+    assert built.still
 
 
 def test__another_domain_is_checked_anew(deployment: Deployment) -> None:

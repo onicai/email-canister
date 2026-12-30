@@ -11,6 +11,7 @@
 #include "candid_value.h"
 #include "cycles_use.h"
 #include "db.h"
+#include "domain_names.h"
 #include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
@@ -469,6 +470,7 @@ CandidTypeRecord status_now(IC_API &ic_api, const std::string &problem) {
   r.append("penalties", CandidTypeVecOf(record(Penalty{}), penalties));
   r.append("given", CandidTypeVecOf(record(Given{0, 0, "aaaaa-aa"}), given));
   r.append("top_up_url", CandidTypeText{db::setting(k_url)});
+  r.append("dns_wrong_since_ns", CandidTypeOptNat64{names::wrong_since()});
   return r;
 }
 

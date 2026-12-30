@@ -250,6 +250,9 @@ type Names = record {
     ready : bool; // everything works
     problem : text; // why the webmail's addresses are not in names, or empty
     checked_ns : opt nat64; // null before the first check
+    // Since when a DNS record or the website is wrong; null when nothing is. A
+    // check without an answer changes nothing
+    wrong_since_ns : opt nat64;
     // What the bridge needs to send the domain's mail; null when it is one
     // that does not say
     sending : opt Sending;
@@ -394,6 +397,7 @@ type CyclesStatus = record {
   penalties : vec CyclesPenalty;
   given : vec CyclesGiven;
   top_up_url : text;
+  dns_wrong_since_ns : opt nat64; // as admin_names has it
 };
 
 type UpgradeHealth = record {
