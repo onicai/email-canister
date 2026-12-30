@@ -97,6 +97,17 @@ def deployment(network: str, identity: str) -> Deployment:
     return made
 
 
+@pytest.fixture
+def counting(deployment: Deployment) -> Deployment:
+    """One that is its own controller, which the network asks for"""
+    icp(
+        *("canister", "settings", "update", CANISTER_NAME),
+        *("--add-controller", deployment.own, "-f"),
+        identity=deployment.identity,
+    )
+    return deployment
+
+
 @pytest.mark.usefixtures("deployment")
 def test__only_the_payer_reports() -> None:
     told = call("add_cycles", "(record { total = 0; top_up_url = null })")
@@ -108,12 +119,8 @@ def test__it_says_that_it_cannot_count(deployment: Deployment) -> None:
     assert told.excess == -1 and "controller" in told.problem, told
 
 
-def test__ninety_percent_of_a_direct_top_up_goes(deployment: Deployment) -> None:
-    icp(
-        *("canister", "settings", "update", CANISTER_NAME),
-        *("--add-controller", deployment.own, "-f"),
-        identity=deployment.identity,
-    )
+def test__ninety_percent_of_a_direct_top_up_goes(counting: Deployment) -> None:
+    deployment = counting
     assert deployment.report() == Paid(0, 0, "")
     before = deployment.cycles(deployment.receiver)
 
@@ -166,8 +173,10 @@ def test__another_payer(deployment: Deployment) -> None:
 
 
 def test__one_that_was_its_owners_again_starts_a_new_count(
-    deployment: Deployment,
+    counting: Deployment,
 ) -> None:
+    deployment = counting
+
     def become(settings: str) -> None:
         argument = f"(record {{ hold_seconds = 0 : nat64; {settings} }})"
         assert not upgrade(deployment.identity, args=argument, args_format="candid")

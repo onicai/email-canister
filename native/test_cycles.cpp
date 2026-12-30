@@ -30,6 +30,7 @@ MockIC *g_ic = nullptr;
 Cycles g_used = 0;
 Cycles g_outcalls = 0;
 Cycles g_idle = 0; // what a day costs without any use
+uint64_t g_freezing_days = 30;
 
 std::string hex(const CandidTypeRecord &r) {
   CandidArgs args;
@@ -58,7 +59,7 @@ void tell() {
   CandidTypeRecord settings;
   settings.append("controllers",
                   CandidTypeVecPrincipal{std::vector<std::string>{SELF}});
-  settings.append("freezing_threshold", nat(30 * 86'400));
+  settings.append("freezing_threshold", nat(g_freezing_days * 86'400));
   CandidTypeRecord status;
   status.append("status", CandidTypeVariant{"running"});
   status.append("settings", settings);
@@ -278,6 +279,21 @@ void test_the_penalty() {
     expect_sent_on(test, 0);
   }
   {
+    const std::string test = "the reserve of a longer freezing threshold";
+    begin(test);
+    deposit(10 * k_t);
+    use(20 * k_t);
+    g_idle = k_t / 10; // 12T for 120 days, and 10.25T are left
+    g_freezing_days = 120;
+    tell();
+    for (int i = 0; i < 3; ++i) {
+      later();
+      report(test, 0);
+      expect_sent_on(test, 0);
+    }
+    g_freezing_days = 30;
+  }
+  {
     const std::string test = "without a receiver the excess only shows";
     begin(test, "");
     deposit(5 * k_t);
@@ -321,6 +337,9 @@ void test_the_penalty() {
                    IC_API::to_string_128(5 * k_t));
       expect_equal(test, field(reply, "balance"),
                    IC_API::to_string_128(25 * k_t + k_free));
+      // The next one only sees it: there may be another receiver by then
+      later();
+      expect_excess(test, report(test, 0), 5 * k_t);
     }
     receiver_takes();
     later();
