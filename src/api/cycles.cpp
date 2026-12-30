@@ -31,8 +31,8 @@ const size_t k_max_url = 500;
 const size_t k_kept_penalties = 20;
 const size_t k_max_problem = 300;
 
-// Between the two reports that see an excess. One alone could have overtaken
-// the payer's own cycles, or be the first after a snapshot was restored.
+// Between the two reports that see an excess: one alone could come between the
+// payer's own cycles and the total that tells of them
 uint64_t g_apart_ns = 3'600'000'000'000;
 
 const char *const k_payer = "payer";
@@ -117,8 +117,6 @@ Seen g_seen;
 // Another one when the count was given up, for a call that is still under way
 uint64_t g_epoch = 0;
 
-// Gives up the count, as the deployment has no payer any more: if it gets one
-// again, what it holds then is official
 bool forget() {
   ++g_epoch;
   g_seen = {};
@@ -329,6 +327,8 @@ bool keep(const std::optional<std::string> &payer,
          (!excess_to || db::set_setting(k_excess_to, *excess_to));
 }
 
+bool end() { return keep("", "") && forget(); }
+
 } // namespace cycles
 
 // For the payer: how many cycles it has sent in all, this call's included
@@ -347,8 +347,8 @@ void set_payer() {
   ic_api.from_wire(in);
   if (payer && !setup::managed())
     IC_API::trap("only a managed deployment has a payer");
-  if (!cycles::keep(payer.value_or(""), excess_to.value_or("")) ||
-      (!payer && !forget()))
+  if ((!payer && !cycles::end()) ||
+      !cycles::keep(payer.value_or(""), excess_to.value_or("")))
     IC_API::trap("could not store the settings");
   ic_api.to_wire();
 }

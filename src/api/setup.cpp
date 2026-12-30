@@ -82,6 +82,7 @@ struct Common {
     if ((managed && !db::set_setting("managed", *managed ? "1" : "")) ||
         (bridge && !store::set_bridge(*bridge)) ||
         !cycles::keep(payer, excess_to) ||
+        (managed && !*managed && !cycles::end()) ||
         (webmail && !db::set_setting("webmail", *webmail)) ||
         // The two are told together, so none here is none there
         ((webmail || domain_canister) &&

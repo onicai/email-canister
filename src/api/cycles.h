@@ -28,4 +28,8 @@ namespace cycles {
 bool keep(const std::optional<std::string> &payer,
           const std::optional<std::string> &excess_to);
 
+// The deployment has no payer any more, and forgets the count: if it gets one
+// again, what it holds then is official. False when it could not be stored.
+bool end();
+
 } // namespace cycles

@@ -164,3 +164,22 @@ def test__another_payer(deployment: Deployment) -> None:
     call("set_payer", named)
     told = stub("stub_pay", f'(principal "{deployment.own}", {4 * T}, 0)')
     assert "only the canister that pays for this deployment" in told
+
+
+def test__one_that_was_its_owners_again_starts_a_new_count(
+    deployment: Deployment,
+) -> None:
+    def become(settings: str) -> None:
+        argument = f"(record {{ hold_seconds = 0 : nat64; {settings} }})"
+        assert not upgrade(deployment.identity, args=argument, args_format="candid")
+
+    receiver = f'excess_to = opt principal "{deployment.receiver}"'
+    become(f'payer = opt principal "{deployment.payer}"; {receiver}')
+    assert not deployment.report(4 * T).problem
+    become("managed = opt false")
+    deployment.top_up("2t")
+    become("managed = opt true")
+    told = stub("stub_pay", f'(principal "{deployment.own}", {4 * T}, 0)')
+    assert "only the canister that pays for this deployment" in told
+    become(f'payer = opt principal "{deployment.payer}"; {receiver}')
+    assert deployment.report(4 * T) == Paid(0, 0, "")
