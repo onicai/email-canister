@@ -65,6 +65,7 @@ RULES = {
     "mail_openchat_set": NO_MAILBOX,
     "upgrade_health": CONTROLLERS,
     "upgrade_finish": CONTROLLERS,
+    "claim_renew": CONTROLLERS,
     "smtp_request": "unauthorized",
     "smtp_request_validate": "unauthorized",
     # Called by the bridge's canister, whose calls are not inspected

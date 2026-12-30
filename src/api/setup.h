@@ -1,7 +1,8 @@
 // The settings that a deployment gets with its installation and with an
 // upgrade, from whoever installs it, a controller. So no method has to give
 // them later, which another canister that installs deployments would need the
-// right to call: above all, there is none that makes somebody an admin.
+// right to call: above all, there is none that makes somebody an admin once the
+// deployment has had one (claim_renew).
 
 #pragma once
 

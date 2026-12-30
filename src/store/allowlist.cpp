@@ -18,6 +18,8 @@ namespace {
 const char *const k_anonymous = "2vxsx-fae";
 const size_t k_max_local_part = 64;
 const size_t k_max_name = 64;
+// The setting that marks a deployment which had no admin yet
+const char *const k_first_admin = "waits_for_first_admin";
 
 #define ENTRY_COLUMNS                                                          \
   "id, local, vacant, disabled, quota_bytes, used_bytes, message_count, "      \
@@ -278,8 +280,10 @@ std::string add_admin(const std::string &principal) {
     return "the anonymous principal cannot be an admin";
   if (has_admin_role(principal)) return "already an admin";
   db::Stmt insert(db::control(), "INSERT INTO admins(principal) VALUES(?)");
-  return insert && insert.text(1, principal).done() ? ""
-                                                    : "could not add the admin";
+  return insert && insert.text(1, principal).done() &&
+                 db::set_setting(k_first_admin, "")
+             ? ""
+             : "could not add the admin";
 }
 
 std::string remove_admin(const std::string &principal) {
@@ -292,6 +296,17 @@ std::string remove_admin(const std::string &principal) {
 bool set_claim(const std::string &code_hash, int64_t until_ns) {
   return db::set_setting("claim_hash", code_hash) &&
          db::set_setting("claim_until_ns", std::to_string(until_ns));
+}
+
+bool wait_for_first_admin() { return db::set_setting(k_first_admin, "1"); }
+
+bool waits_for_first_admin() {
+  if (db::setting(k_first_admin).empty()) return false;
+  // Without an answer it does not wait
+  db::Stmt empty(db::control(),
+                 "SELECT NOT EXISTS(SELECT 1 FROM admins) AND NOT EXISTS("
+                 "SELECT 1 FROM mailboxes WHERE vacant = 0)");
+  return empty && empty.row() && empty.column_integer(0) == 1;
 }
 
 bool claim_open(const std::string &code, int64_t now_ns) {
