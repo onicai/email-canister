@@ -35,7 +35,7 @@ jobs:
           mkdir -p gen
           cp ../../vendor/certified-assets/src/* gen/
           curl -fsSL --retry 3 -o gen/json.h https://github.com/nlohmann/json/releases/download/v3.12.0/json.hpp
-          sha256sum gen/json.h
+          echo "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63  gen/json.h" | sha256sum -c -
           python ../../vendor/certified-assets/tools/embed_assets.py dist gen/page_files.cpp --name page_files
           icpp build-wasm
           ls -l build/mcp.wasm
@@ -46,23 +46,40 @@ jobs:
           npm install -g @icp-sdk/icp-cli@${ICP_CLI_VERSION}
           icp identity new email-canister-test --storage plaintext >/dev/null
           icp network start -d
-          icp deploy mcp --yes --environment local --identity email-canister-test
-          id=$(icp canister status mcp --id-only --environment local --identity email-canister-test)
+          args="--environment local --identity email-canister-test"
+          icp deploy --yes $args
+          id=$(icp canister status mcp --id-only $args)
+          front=$(icp canister status front --id-only $args)
           port=$(icp network status --json --environment local | python -c 'import json,sys,urllib.parse as u; print(u.urlparse(json.load(sys.stdin)["gateway_url"]).port)')
-          echo "127.0.0.1 $id.localhost id.ai.localhost" | sudo tee -a /etc/hosts
+          echo "127.0.0.1 $id.localhost $front.localhost id.ai.localhost" | sudo tee -a /etc/hosts
+          echo "MCP_CANISTER=$id" >>"$GITHUB_ENV"
           echo "MCP_ORIGIN=http://$id.localhost:$port" >>"$GITHUB_ENV"
-          icp canister call mcp set_origin "(\"http://$id.localhost:$port\")" --environment local --identity email-canister-test
-      - name: what the gateway lets through
+          echo "FRONT_ORIGIN=http://$front.localhost:$port" >>"$GITHUB_ENV"
+          icp canister call mcp set_origin "(\"http://$id.localhost:$port\")" $args
+      - name: one canister
         working-directory: prototype/mcp
-        run: node --test --test-reporter=spec test/1-gateway.test.mjs
-      - name: the official client
+        run: |
+          failed=0
+          node --test --test-reporter=spec test/1-gateway.test.mjs || failed=1
+          node --test --test-reporter=spec test/2-flow.test.mjs || failed=1
+          node node_modules/@playwright/test/cli.js test || failed=1
+          exit $failed
+      - name: a front canister that passes requests on
         if: ${{ !cancelled() && env.MCP_ORIGIN }}
         working-directory: prototype/mcp
-        run: node --test --test-reporter=spec test/2-flow.test.mjs
-      - name: the page in a browser
-        if: ${{ !cancelled() && env.MCP_ORIGIN }}
-        working-directory: prototype/mcp
-        run: node node_modules/@playwright/test/cli.js test
+        env:
+          MCP_FRONT: "1"
+        run: |
+          export MCP_ORIGIN=$FRONT_ORIGIN
+          args="--environment local --identity email-canister-test"
+          icp canister call front set_origin "(\"$FRONT_ORIGIN\")" $args
+          icp canister call front set_backend "(principal \"$MCP_CANISTER\")" $args
+          icp canister call mcp set_origin "(\"$FRONT_ORIGIN\")" $args
+          failed=0
+          node --test --test-reporter=spec test/1-gateway.test.mjs || failed=1
+          node --test --test-reporter=spec test/2-flow.test.mjs || failed=1
+          node node_modules/@playwright/test/cli.js test || failed=1
+          exit $failed
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:

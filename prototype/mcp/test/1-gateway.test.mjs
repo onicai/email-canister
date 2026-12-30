@@ -6,12 +6,14 @@ import { origin, post, stats } from './support.mjs'
 
 test('a stranger gets a 401 with the way to sign in, at no update call', async () => {
   const before = stats()
-  for (const headers of [{}, { Authorization: 'Bearer mcpa_guess' }]) {
+  for (const headers of [{}, { Authorization: 'Bearer mcpa_guess' }, { Authorization: `Bearer mcpa_${'0'.repeat(64)}` }]) {
     const answer = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers)
     assert.equal(answer.status, 401)
     assert.match(answer.headers.get('www-authenticate') ?? '', /resource_metadata="[^"]+\/mcp"/)
   }
-  assert.equal(stats().updates, before.updates)
+  // A front canister does not know the tokens, so a guess of the right shape
+  // costs an update call there
+  assert.equal(stats().updates - before.updates, process.env.MCP_FRONT ? 1 : 0)
 })
 
 test('the metadata names this server', async () => {

@@ -8,7 +8,7 @@ import { Ed25519KeyIdentity } from '@icp-sdk/core/identity'
 import { idl } from '../page/shared.js'
 
 export const origin = process.env.MCP_ORIGIN
-export const canisterId = new URL(origin).hostname.split('.')[0]
+export const canisterId = process.env.MCP_CANISTER // has the mails and the rights
 export const CALLBACK = 'http://127.0.0.1:45454/callback'
 
 export function icp(...args) {
@@ -18,8 +18,8 @@ export function icp(...args) {
 }
 export const admin = (method, argument) => icp('canister', 'call', 'mcp', method, argument)
 
-export function stats() {
-  const out = admin('stats', '()')
+export function stats(canister = 'mcp') {
+  const out = icp('canister', 'call', canister, 'stats', '()')
   const number = (name) => Number(out.match(new RegExp(`${name} = ([\\d_]+)`))[1].replaceAll('_', ''))
   return { updates: number('updates'), instructions: number('instructions'), balance: number('balance') }
 }

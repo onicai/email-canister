@@ -8,9 +8,8 @@ import { idl, clientOf, registered } from './shared.js'
 const byId = (id) => document.getElementById(id)
 const { protocol, port, hostname, origin, search } = window.location
 const local = hostname.endsWith('.localhost')
-// The canister's address: the only one this prototype has
-const canisterId = hostname.split('.')[0]
 
+const settings = fetch('/settings.json').then((answer) => answer.json())
 const asked = Object.fromEntries(new URLSearchParams(search))
 
 function back(answer) {
@@ -46,6 +45,7 @@ function start() {
     byId('allow').disabled = true
     byId('problem').textContent = ''
     try {
+      const { canister: canisterId } = await settings
       const identity = await auth.signIn({ maxTimeToLive: 600n * 1_000_000_000n })
       const agent = await HttpAgent.create({ identity, host: origin, shouldFetchRootKey: local })
       const actor = Actor.createActor(idl, { agent, canisterId })

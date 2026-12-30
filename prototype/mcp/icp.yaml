@@ -4,6 +4,12 @@ canisters:
       steps:
         - type: pre-built
           path: build/mcp.wasm
+  # The same wasm, which passes requests on to the other
+  - name: front
+    build:
+      steps:
+        - type: pre-built
+          path: build/mcp.wasm
 networks:
   - name: local
     mode: managed

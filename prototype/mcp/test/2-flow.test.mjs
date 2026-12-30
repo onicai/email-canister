@@ -91,7 +91,7 @@ test('what the calls cost and how long they take here', async (t) => {
   ]
   for (const [name, args] of calls) {
     const rounds = 5
-    const before = stats()
+    const [before, front] = [stats(), stats('front')]
     const start = performance.now()
     let size = 0
     for (let i = 0; i < rounds; ++i) size = said(await client.callTool({ name, arguments: args })).length
@@ -99,7 +99,8 @@ test('what the calls cost and how long they take here', async (t) => {
     const after = stats()
     t.diagnostic(
       `${name} ${JSON.stringify(args).slice(0, 12)}: ${size} chars, ${Math.round(ms)} ms, ` +
-        `${after.instructions} instructions, ${Math.round((before.balance - after.balance) / rounds)} cycles`
+        `${after.instructions} instructions, ${Math.round((before.balance - after.balance) / rounds)} cycles` +
+        (process.env.MCP_FRONT ? `, front ${Math.round((front.balance - stats('front').balance) / rounds)} cycles` : '')
     )
   }
 })

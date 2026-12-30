@@ -20,6 +20,9 @@ constexpr size_t k_max_request = 100'000;
 
 std::unique_ptr<certified_assets::CertifiedAssets> g_assets;
 uint64_t g_updates = 0, g_instructions = 0;
+// Set in a canister that only passes requests on, as the canister of a website
+// would to the one that has the mail and the agents' rights
+std::string g_backend;
 
 using certified_assets::Headers;
 
@@ -57,6 +60,10 @@ void certify(IC_API &ic_api) {
       {"authorization_servers", json::array({origin})},
       {"scopes_supported", scopes},
       {"bearer_methods_supported", json::array({"header"})}};
+  // For the page: where to sign the person's call to
+  set("/settings.json", 200,
+      {{"canister", g_backend.empty() ? ic_api.get_canister_self().get_text()
+                                      : g_backend}});
   set("/.well-known/oauth-protected-resource", 200, protected_resource);
   set("/.well-known/oauth-protected-resource/mcp", 200, protected_resource);
   json with_refresh = scopes;
@@ -92,6 +99,29 @@ std::string path_of(const std::string &url) {
   return url.substr(0, url.find_first_of("?#"));
 }
 
+// All that a canister without the tokens can check
+bool looks_like_token(const std::vector<IC_HeaderField> &headers) {
+  const std::string value = header(headers, "authorization");
+  return value.size() == 7 + 5 + 64 && value.substr(7, 5) == "mcpa_";
+}
+
+IC_CallResult<IC_HttpResponse> decoded(IC_CallResult<IC_CallReply> reply) {
+  if (!reply) return reply.error();
+  IC_HttpResponse response;
+  std::vector<std::string> names, values;
+  CandidTypeRecord header;
+  header.append(CandidTypeVecText{&names});
+  header.append(CandidTypeVecText{&values});
+  CandidTypeRecord r;
+  r.append("status_code", CandidTypeNat16{&response.status_code});
+  r.append("headers", CandidTypeVecRecord{&header});
+  r.append("body", CandidTypeVecNat8{&response.body});
+  reply->decode(r);
+  for (size_t i = 0; i < names.size() && i < values.size(); ++i)
+    response.headers.push_back({names[i], values[i]});
+  return response;
+}
+
 std::string text(const std::vector<uint8_t> &bytes) {
   return {bytes.begin(), bytes.end()};
 }
@@ -104,6 +134,9 @@ template <typename Request> bool needs_update(const Request &request) {
       path == "/mcp" || path == "/oauth/token" || path == "/oauth/register";
   if (!api || request.body.size() > k_max_request) return false;
   if (request.method == "OPTIONS") return true;
+  if (!g_backend.empty())
+    return path == "/mcp" ? looks_like_token(request.headers)
+                          : request.method == "POST";
   if (path == "/mcp") return oauth::authorized(request.headers) != nullptr;
   if (request.method != "POST") return false;
   const std::string body = text(request.body);
@@ -113,6 +146,7 @@ template <typename Request> bool needs_update(const Request &request) {
 
 IC_Async update_async() {
   IC_API ic_api(CanisterUpdate{"http_request_update"}, false);
+  const std::vector<uint8_t> argument = ic_api.get_B_in().vec_uint8_t();
   IC_HttpUpdateRequest request;
   ic_api.from_wire(request);
   ++g_updates;
@@ -138,6 +172,13 @@ IC_Async update_async() {
                oauth::g_origin +
                "/.well-known/oauth-protected-resource/mcp\""});
     } else response = json_response(400, {{"error", "invalid_request"}});
+  } else if (!g_backend.empty()) {
+    auto answer =
+        decoded(co_await IC_Call::bounded_wait(CandidTypePrincipal{g_backend},
+                                               "http_request_update")
+                    .with_raw_args(argument));
+    if (answer) response = *answer;
+    else response = json_response(503, {{"error", "try again"}});
   } else if (path == "/oauth/register") {
     response = oauth::register_client(body);
   } else if (path == "/oauth/token") {
@@ -216,6 +257,15 @@ void set_origin() {
   if (!ic_api.is_controller(ic_api.get_caller()))
     IC_API::trap("controllers only");
   ic_api.from_wire(CandidTypeText{&oauth::g_origin});
+  certify(ic_api);
+  ic_api.to_wire();
+}
+
+void set_backend() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  if (!ic_api.is_controller(ic_api.get_caller()))
+    IC_API::trap("controllers only");
+  ic_api.from_wire(CandidTypePrincipal{&g_backend});
   certify(ic_api);
   ic_api.to_wire();
 }

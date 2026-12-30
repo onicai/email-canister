@@ -21,6 +21,7 @@ type Stats = record {
 service : () -> {
     // For controllers: the address people use, and how long each lasts in seconds
     "set_origin" : (text) -> ();
+    "set_backend" : (principal) -> (); // passes every request on to it
     "set_lifetimes" : (code : nat64, access : nat64, grant : nat64) -> ();
     "stats" : () -> (Stats) query;
 

@@ -6,6 +6,7 @@ void canister_init() WASM_SYMBOL_EXPORTED("canister_init");
 void canister_inspect_message()
     WASM_SYMBOL_EXPORTED("canister_inspect_message");
 void set_origin() WASM_SYMBOL_EXPORTED("canister_update set_origin");
+void set_backend() WASM_SYMBOL_EXPORTED("canister_update set_backend");
 void set_lifetimes() WASM_SYMBOL_EXPORTED("canister_update set_lifetimes");
 void stats() WASM_SYMBOL_EXPORTED("canister_query stats");
 void allow() WASM_SYMBOL_EXPORTED("canister_update allow");
