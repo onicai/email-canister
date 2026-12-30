@@ -157,7 +157,10 @@ std::vector<uint8_t> argument(const Setup &setup, int64_t part) {
     // No link yet: new_link gives it one, when somebody is about to use it
     r.append("claim_hash", CandidTypeVecNat8{std::vector<uint8_t>{}});
     r.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
-    r.append("bridge", CandidTypeOptPrincipal{rules::present().sender});
+    const rules::Settings settings = rules::present();
+    r.append("bridge", CandidTypeOptPrincipal{settings.sender});
+    r.append("payer", CandidTypeOptPrincipal{settings.payer});
+    r.append("excess_to", CandidTypeOptPrincipal{settings.excess_to});
     // For the checks of its own names
     r.append("webmail",
              CandidTypeOptPrincipal{std::optional<std::string>{setup.webmail}});

@@ -12,6 +12,8 @@
 //   undo_stop, undo_load, undo_start
 //                     back to the snapshot, only while no mail can have come in
 //   finish, watch     mail comes in: from here on, only people can undo it
+//   own               the backend becomes a controller of itself, if it needs
+//                     that and the manager alone controls it
 //
 // A new deployment (setups.h) has steps of its own, for canisters that never
 // held anything:
@@ -275,8 +277,11 @@ IC_Blob upgrade_argument(const Job &job, uint64_t hold_seconds) {
   CandidTypeRecord hold;
   hold.append("hold_seconds", CandidTypeNat64{hold_seconds});
   hold.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
-  // None leaves the backend the bridge it has
-  hold.append("bridge", CandidTypeOptPrincipal{rules::present().sender});
+  // None leaves the backend what it has
+  const rules::Settings settings = rules::present();
+  hold.append("bridge", CandidTypeOptPrincipal{settings.sender});
+  hold.append("payer", CandidTypeOptPrincipal{settings.payer});
+  hold.append("excess_to", CandidTypeOptPrincipal{settings.excess_to});
   for (const auto &[name, part] :
        {std::pair{"webmail", jobs::k_webmail},
         std::pair{"domain_canister", jobs::k_domain}}) {
@@ -1239,11 +1244,52 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return true;
   }
   if (well) rollout::passes(job);
+  if (well && rules::present().payer) {
+    jobs::turn_to(job, jobs::k_backend, "own");
+    co_return true;
+  }
   // One that ran the release before the manager came, and that is too old for
   // the check, says nothing about the others: it does not pass, nor pause them
   const bool untouched = jobs::part_after(job, -1, jobs::Among::Changed) < 0;
   jobs::end(job, well ? "done" : silent && untouched ? "cancelled" : "failed");
   co_return true;
+}
+
+// The backend stays as it is, which is no fault of the release: that has passed
+bool not_own(Job &job, const std::string &why) {
+  database::log("", job.on +
+                        " is no controller of itself, so it counts no "
+                        "cycles: " +
+                        plain(why));
+  job.note.clear();
+  jobs::end(job, "done");
+  return true;
+}
+
+// The IC tells what a canister has used only to its controllers, and a backend
+// with a payer goes by that. Where people control the backend too, they decide
+// whether it gets this.
+IC_Task<bool> own(Job job, IC_CanisterStatus status, uint64_t run) {
+  const std::vector<std::string> only = {g_self};
+  if (status.settings.controllers != only) {
+    job.note.clear();
+    jobs::end(job, "done");
+    co_return true;
+  }
+  if (job.tries >= k_max_tries) co_return not_own(job, job.note);
+  // Counted before the call, as a trap undoes what follows it
+  ++job.tries;
+  jobs::save(job);
+  IC_CanisterSettings settings;
+  settings.controllers = {g_self, job.on};
+  auto given = co_await made(
+      job.step, IC_Management::update_settings(CandidTypePrincipal{job.on},
+                                               std::move(settings)));
+  if (gone(run)) co_return false;
+  if (given) co_return true; // the next look at the facts goes on
+  job.note = plain(given.error().to_string());
+  jobs::again(job, soon(30));
+  co_return false;
 }
 
 IC_Task<bool> look_back(Job job, uint64_t run) {
@@ -1598,8 +1644,10 @@ IC_Task<bool> step(uint64_t run) {
                                  : status.error().to_string());
     if (job.unseen == 0) blame(job, why);
     const bool untouched = before_stop(job) || job.step == "look_back" ||
-                           job.step == "hand_back" || job.step == "watch";
+                           job.step == "hand_back" || job.step == "watch" ||
+                           job.step == "own";
     if (++job.unseen >= k_max_tries && (untouched || dismissed)) {
+      if (job.step == "own" && !dismissed) co_return not_own(job, why);
       // A webmail that is not the manager's any more cannot keep the backend
       // from being handed back
       if (job.step == "hand_back" && dismissed && job.part != jobs::k_backend) {
@@ -1675,6 +1723,7 @@ IC_Task<bool> step(uint64_t run) {
   if (job.step == "check") co_return co_await check(job, run);
   if (job.step == "finish") co_return co_await finish(job, run);
   if (job.step == "watch") co_return co_await watch(job, *status, run);
+  if (job.step == "own") co_return co_await own(job, *status, run);
   if (job.step == "look_back") co_return co_await look_back(job, run);
   if (job.step == "undo_load") co_return co_await load(job, *status, run);
   if (job.step == "hand_back") co_return co_await hand_back(job, *status, run);

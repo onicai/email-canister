@@ -78,6 +78,8 @@ CandidTypeRecord settings(rules::Settings &s) {
   r.append("creator", CandidTypeOptPrincipal{&s.creator});
   r.append("new_per_day", CandidTypeNat64{&s.new_per_day});
   r.append("sender", CandidTypeOptPrincipal{&s.sender});
+  r.append("payer", CandidTypeOptPrincipal{&s.payer});
+  r.append("excess_to", CandidTypeOptPrincipal{&s.excess_to});
   return r;
 }
 

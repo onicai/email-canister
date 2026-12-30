@@ -51,6 +51,9 @@ void admin_set_reminder_mailbox()
     WASM_SYMBOL_EXPORTED("canister_update admin_set_reminder_mailbox");
 void admin_look() WASM_SYMBOL_EXPORTED("canister_update admin_look");
 void admin_set_look() WASM_SYMBOL_EXPORTED("canister_update admin_set_look");
+void admin_website() WASM_SYMBOL_EXPORTED("canister_update admin_website");
+void admin_set_website()
+    WASM_SYMBOL_EXPORTED("canister_update admin_set_website");
 void admin_names() WASM_SYMBOL_EXPORTED("canister_query admin_names");
 void admin_names_check()
     WASM_SYMBOL_EXPORTED("canister_update admin_names_check");

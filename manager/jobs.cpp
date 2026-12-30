@@ -205,7 +205,7 @@ void begin(Job &job) {
 std::string not_restorable(int64_t upgrade) {
   const std::optional<Job> job = one("WHERE id = ?", upgrade);
   if (!job || job->kind != k_upgrade) return "no such upgrade";
-  if (job->ended_ns == 0 && job->step != "watch")
+  if (job->ended_ns == 0 && job->step != "watch" && job->step != "own")
     return "the upgrade has not ended yet";
   // Else the webmail alone would go back
   if (number("SELECT count(*) FROM job_parts WHERE job = ? AND part = 0 AND "

@@ -381,10 +381,16 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
              std::string::npos) {
     co_return;
   }
-  // This canister goes first: it keeps twice the amount above its own reserve,
-  // also after what it used since the report
+  // This canister goes first: it gives a third of what is above its own reserve
+  // at most, also after what it used since the report. And it keeps enough for
+  // an upgrade of its own, as the manager counts it: twice what 30 days cost,
+  // which is a third of the reserve at most.
   const Cycles own = std::min(g_own, ic_api.get_canister_self_cycle_balance());
-  if (amount < k_least || own < read_status().reserve + 3 * amount) co_return;
+  const Cycles reserve = read_status().reserve;
+  const Cycles keep = std::max(reserve, 2 * reserve / 3 + k_low);
+  if (own <= keep) co_return;
+  amount = std::min({amount, (own - reserve) / 3, own - keep});
+  if (amount < k_least) co_return;
   const Given given{IC_API::time(), amount, canister};
   all.push_back(given);
   if (!keep_given(all, read_count().given + amount)) co_return;

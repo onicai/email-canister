@@ -32,6 +32,7 @@ from .manager_group import (
     WEBMAIL,
     Group,
     backend,
+    controllers,
     going_on,
     group,
     put_old,
@@ -643,9 +644,11 @@ def test__real_mail_backends_keep_their_mail(
         (first, "Second", own),
         (second, "Third", sender),
     ):
-        # Without a sending canister in the settings, it keeps its own bridge
+        # Without a sending canister in the settings, it keeps its own bridge,
+        # and without a payer it has none
         if bridge == sender:
-            group.change(sender=f'opt principal "{sender}"')
+            named = f'opt principal "{sender}"'
+            group.change(sender=named, payer=named)
         new = as_version(build, version)
         group.approve(new, version)
         group.start(version, mails)
@@ -654,11 +657,14 @@ def test__real_mail_backends_keep_their_mail(
         assert f'version = "{version}"' in support.call("upgrade_health")
         assert "held_until_ns = null" in support.call("upgrade_health")
         assert bridge in support.call("admin_settings")
+        assert ("(null)" in support.call("admin_cycles")) == (bridge == own)
         # Mail comes in again, next to the mail from before
         assert "Ok" in deliver(f"{subject} lapwing", f"<{subject}@sender.example>")
         wait_until_drained()
     assert found("lapwing") == 3
-    group.change(sender="null")
+    # People control it too, so they decide whether it controls itself
+    assert controllers(group, group.ids[mails]) == {group.me, group.ids[MANAGER]}
+    group.change(sender="null", payer="null")
 
     # A release that says it is another one: back to the mail from before, and
     # the restored version goes on by itself

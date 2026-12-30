@@ -197,4 +197,7 @@ CREATE INDEX job_snapshots ON job_parts(delete_ns) WHERE delete_ns != 0;
 inline const std::vector<const char *> k_schema_steps = {
     // The canister that every deployment sends through, or ''
     "ALTER TABLE settings ADD COLUMN sender TEXT NOT NULL DEFAULT '';",
+    // Who tops the deployments up, and who gets the excess, or ''
+    "ALTER TABLE settings ADD COLUMN payer TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE settings ADD COLUMN excess_to TEXT NOT NULL DEFAULT '';",
 };

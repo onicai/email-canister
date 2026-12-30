@@ -35,7 +35,7 @@ from .support import (
 from .test_mailbox import USER_A, USER_B, principal_of
 from .test_outbox import STUB, stub
 from .test_storage import upgrade
-from .test_webmail_canister import WEBMAIL, settings
+from .test_webmail_canister import WEBMAIL, settings, website
 
 SERVICE = "https://icp0.io/custom-domains/v1/"
 GATEWAY = "MX boundary.dfinity.network"
@@ -709,6 +709,48 @@ def test__a_webmail_that_takes_no_look_offers_none(built: Deployment) -> None:
     # Nor does a canister without the methods, as an asset canister is
     built.install(webmail=built.backend)
     assert "(null)" in call("admin_look")
+
+
+def test__an_admin_changes_the_website(built: Deployment) -> None:
+    # The webmail's canister is here the one of the bare domain
+    def bare(mail_domain: str) -> None:
+        icp(
+            *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
+            settings(
+                backend=f'principal "{built.backend}"',
+                domains=f'vec {{ "{DOMAIN}" }}',
+                mail_domain=mail_domain,
+                shows=website(""),
+            ),
+            identity=built.identity,
+        )
+
+    def change(to: str, user: str = USER_A) -> str:
+        return call("admin_set_website", f'("{to}")', user)
+
+    built.install(domain_canister=False)
+    bare(f'opt "{DOMAIN}"')
+    admin = f'(principal "{principal_of(USER_A)}")'
+    assert call("admin_add_admin", admin) == "()"
+    assert "(null)" in call("admin_website", "()", USER_A)
+    assert "was not told" in change("https://www.example.com")
+    canister = f'opt principal "{built.webmail}"'
+    built.upgrade(f"webmail = {canister}; domain_canister = {canister}")
+    assert 'opt ""' in call("admin_website", "()", USER_A)
+    assert "admins only" in call("admin_website", "()", USER_B)
+    assert "admins only" in change("https://www.example.com", USER_B)
+    assert change("https://www.example.com") == "()"
+    assert 'opt "https://www.example.com"' in call("admin_website", "()", USER_A)
+    # What the canister says of a wrong one reaches the admin
+    assert "give one like" in change("http://www.example.com")
+    assert "browsers would loop" in change(f"https://{DOMAIN}")
+    assert 'opt "https://www.example.com"' in call("admin_website", "()", USER_A)
+    assert change("") == "()"
+    assert 'opt ""' in call("admin_website", "()", USER_A)
+    # One that only its controllers change
+    bare("null")
+    assert "(null)" in call("admin_website", "()", USER_A)
+    assert "controllers only" in change("https://www.example.com")
 
 
 def test__what_the_nodes_agree_on() -> None:

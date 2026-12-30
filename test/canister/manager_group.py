@@ -12,7 +12,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set
 
 import pytest
 
@@ -495,6 +495,13 @@ def given_to_me(group: Group, backend_id: str) -> None:
         return number(job, "id") > before and 'step = "done"' in job
 
     wait_until(over, "the hand-back", 300)
+
+
+def controllers(group: Group, canister: str) -> Set[str]:
+    told = group.run("canister", "status", canister, "--json")
+    found = re.search(r'"controllers":\s*\[(.*?)\]', told, re.S)
+    assert found, told
+    return set(re.findall(r'"([^"]+)"', found[1]))
 
 
 def called(
