@@ -8,6 +8,7 @@
 
 #include "allowlist.h"
 #include "api.h"
+#include "cycles_use.h"
 #include "dev_hooks.h"
 #include "ic_api.h"
 #include "ingest.h"
@@ -182,7 +183,12 @@ void mail_send() {
                 [&]() { message.attachments.push_back(attachment); }));
   const store::Mailbox box = require_writable_file(read_mailbox(ic_api, {in}));
   message.sent_by = ic_api.get_caller().get_text();
-  ic_api.to_wire(nat64(queue_message(box, message)));
+  size_t bytes = message.html_body.size();
+  for (const store::OutboxAttachment &a : message.attachments)
+    bytes += a.content.size();
+  const auto id = queue_message(box, message);
+  cycles::count_queued(bytes);
+  ic_api.to_wire(nat64(id));
   dev_record_cost(__func__);
 }
 

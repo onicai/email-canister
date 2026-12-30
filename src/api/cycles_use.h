@@ -1,0 +1,53 @@
+// What a deployment with a payer uses (cycles.h): one reading a day, of the
+// network's counters and of the work for mail, and from these how long its
+// cycles last. The work is counted in the heap, which costs a mail next to
+// nothing, and is stored with the day's reading; an upgrade loses what was
+// counted since the last one, which then shows as other use.
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace cycles {
+
+using Cycles = __uint128_t;
+
+// The end of a call that receives a mail of so many bytes. own: from an address
+// of the same domain, which counts as sending.
+void count_received(size_t bytes, bool own);
+// The end of a call that works on mail received before
+void count_background();
+// The end of a call that took a mail to send from a member, or gave it to the
+// bridge
+void count_queued(size_t bytes);
+void count_relayed(size_t bytes, bool sent);
+
+// The numbers in a line of a setting; none when one of them is not valid
+std::vector<__int128_t> numbers(const std::string &line);
+std::string line_of(const std::vector<__int128_t> &numbers);
+
+struct Used {
+  uint64_t since_ns = 0; // of the last 30 days, or of what was measured
+  Cycles total = 0;
+  Cycles storage = 0;
+  Cycles receiving = 0;
+  Cycles sending = 0;
+  uint64_t received = 0; // mails
+  uint64_t sent = 0;
+  Cycles received_day = 0; // receiving, since the reading a day before
+  // The higher average of the last 7 and the last 30 days. 0: less than a day
+  // was measured.
+  Cycles per_day = 0;
+};
+
+// The use until now, from what the network counted. day: whether a new day's
+// reading was stored.
+Used use_until(uint64_t now, Cycles used, Cycles storage, bool &day);
+
+bool forget_use();
+
+} // namespace cycles

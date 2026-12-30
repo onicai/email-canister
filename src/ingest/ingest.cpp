@@ -6,6 +6,7 @@
 
 #include "allowlist.h"
 #include "api.h"
+#include "cycles_use.h"
 #include "dev_hooks.h"
 #include "dkim.h"
 #include "dkim_keys.h"
@@ -319,6 +320,7 @@ void ingest_move() {
   if (!store::move(static_cast<int64_t>(id), since)) {
     IC_API::trap("the message could not be moved");
   }
+  cycles::count_background();
   dev_record_cost(__func__);
   ic_api.to_wire();
 }
@@ -336,6 +338,7 @@ void ingest_process() {
                       mail_domain(ic_api))) {
     IC_API::trap("the message could not be stored");
   }
+  cycles::count_background();
   dev_record_cost(__func__);
   ic_api.to_wire();
 }
@@ -396,6 +399,7 @@ void ingest_merge() {
   uint64_t mailbox = 0;
   ic_api.from_wire(CandidTypeNat64{&mailbox});
   store::merge_index(static_cast<int64_t>(mailbox), k_merge_pages);
+  cycles::count_background();
   ic_api.to_wire();
 }
 

@@ -459,6 +459,136 @@ void test_what_cannot_be_read() {
   expect_excess(test, report(test, k_t), 4 * k_t);
 }
 
+const uint64_t k_day = 24 * k_hour_ns;
+
+void test_time_left() {
+  const std::string test = "how long the cycles last";
+  begin(test);
+  std::string reply = report(test, 0);
+  expect(test, reply, "days_left = null");
+  // Ten days of 0.5T: 15.25T are left, less a reserve of 0.09T
+  for (int day = 0; day < 10; ++day) {
+    use(k_t / 2);
+    later(k_day);
+    reply = report(test, 0);
+  }
+  // 30 days, and a week less
+  expect_equal(test, field(reply, "days_left"), "23");
+  // The last week counts when it used more: 1T a day, and 8.25T are left
+  for (int day = 0; day < 7; ++day) {
+    use(k_t);
+    later(k_day);
+    reply = report(test, 0);
+  }
+  expect_equal(test, field(reply, "per_day"), IC_API::to_string_128(k_t));
+  expect_equal(test, field(reply, "days_left"), "1");
+  // What came in another way does not make it longer, as most of it will go
+  deposit(50 * k_t);
+  later(k_hour_ns / 2);
+  expect_equal(test, field(report(test, 0), "days_left"), "1");
+  use(57 * k_t);
+  later(k_hour_ns / 4);
+  expect_equal(test, field(report(test, 0), "days_left"), "0");
+
+  // The admins see the same, and nobody else sees any of it
+  reply = CALL(test, admin_cycles, "()", CONTROLLER);
+  expect_equal(test, field(reply, "days_left"), "0");
+  TRAPS(test, admin_cycles, "()", USER_B, "admins only");
+  set_payer_to(test, "", "");
+  expect(test, CALL(test, admin_cycles, "()", CONTROLLER), "(null)");
+}
+
+void has(const std::string &canister, Cycles balance, Cycles frozen) {
+  CandidTypeRecord r;
+  r.append("balance", nat(balance));
+  r.append("liquid", nat(balance - frozen));
+  g_ic->expect_call(canister, "cycles", MockIC::MockResponse::reply(hex(r)));
+}
+
+void test_the_other_canisters() {
+  const std::string webmail = "rrkah-fqaaa-aaaaa-aaaaq-cai";
+  // Known after the first report, which would ask it already
+  const auto begin_with = [&](const std::string &test) {
+    check(test, db::set_setting("webmail", ""), "not stored");
+    begin(test);
+    check(test, db::set_setting("webmail", webmail), "not stored");
+  };
+  {
+    const std::string test = "the webmail gets cycles, with a limit";
+    begin_with(test);
+    // Enough: twice 0.2T, and 1.25T
+    has(webmail, k_t * 165 / 100, k_t / 5);
+    later(k_day);
+    expect_excess(test, report(test, 0), 0);
+    expect_sent_on(test, 0);
+    // To three times 0.2T, and 1.5T
+    has(webmail, k_t * 3 / 2, k_t / 5);
+    later(k_day);
+    std::string reply = report(test, 0);
+    expect_sent_on(test, k_t * 6 / 10);
+    expect_excess(test, reply, 0);
+    expect_equal(test, field(reply, "amount"),
+                 IC_API::to_string_128(k_t * 6 / 10));
+    // Only 0.4T are left of its 1T for 30 days
+    later(k_day);
+    reply = report(test, 0);
+    expect_sent_on(test, k_t * 4 / 10);
+    for (int day = 0; day < 3; ++day) {
+      later(k_day);
+      expect_excess(test, report(test, 0), 0);
+      expect_sent_on(test, 0);
+    }
+    later(27 * k_day);
+    expect_excess(test, report(test, 0), 0);
+    expect_sent_on(test, k_t * 6 / 10);
+    // It counts as use: 1T in some 30 days
+    check(test, field(reply, "per_day") != "0", reply);
+  }
+  {
+    const std::string test = "the webmail is asked once a day";
+    begin_with(test);
+    has(webmail, k_t, k_t / 5);
+    later();
+    report(test, 0);
+    expect_sent_on(test, 0);
+    later(k_day);
+    report(test, 0);
+    expect_sent_on(test, k_t);
+  }
+  {
+    const std::string test = "this canister keeps enough for itself";
+    begin_with(test);
+    use(k_t * 1725 / 100); // 3T are left
+    later(k_day);
+    report(test, 0);
+    expect_sent_on(test, 0);
+  }
+  {
+    const std::string test = "cycles for the webmail that come back";
+    begin_with(test);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    later(k_day);
+    const std::string reply = report(test, 0);
+    expect(test, reply, "given = vec {}");
+    expect_equal(test, field(reply, "balance"),
+                 IC_API::to_string_128(20 * k_t + k_free));
+    receiver_takes();
+    later();
+    expect_excess(test, report(test, 0), 0);
+  }
+  {
+    const std::string test = "a webmail that has no such method";
+    begin_with(test);
+    g_ic->expect_call(webmail, "cycles",
+                      MockIC::MockResponse::reject(5, "no such method"));
+    later(k_day);
+    expect_excess(test, report(test, 0), 0);
+    expect_sent_on(test, 0);
+  }
+  check("the webmail goes", db::set_setting("webmail", ""), "not stored");
+}
+
 void test_the_address() {
   const std::string test = "the address of the top-up page";
   begin(test);
@@ -485,6 +615,8 @@ void test_cycles(MockIC &mock_ic) {
   test_official();
   test_what_cannot_be_read();
   test_the_address();
+  test_time_left();
+  test_the_other_canisters();
   set_payer_to("the payer goes", "", "");
   check("the payer goes", db::set_setting("managed", ""), "not stored");
   mock_ic.sub_cycles_balance(mock_ic.get_canister_self_cycle_balance());

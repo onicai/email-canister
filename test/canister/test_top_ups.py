@@ -2,7 +2,7 @@
 network does the counting. The rules one by one are native tests
 (native/test_cycles.cpp).
 
-$ make build-test build-relay-stub
+$ make build-test build-webmail build-relay-stub
 $ icp network start -d
 $ pytest --network=local --identity=$TEST_IDENTITY test/canister/test_top_ups.py
 
@@ -19,17 +19,21 @@ import pytest
 
 from .support import (
     CANISTER_NAME,
+    ROOT,
     add_mailbox,
     call,
     canister_id,
     deliver,
     icp,
+    icp_any,
+    number,
     wait_until_drained,
 )
 from .test_mailbox import USER_A, principal_of
 from .test_outbox import STUB, stub
 from .test_setup import reinstall, settings_argument
 from .test_storage import upgrade
+from .test_webmail_canister import settings
 
 T = 10**12
 # What the first report lets through once, on a subnet of 13 nodes
@@ -149,6 +153,52 @@ def test__ninety_percent_of_a_direct_top_up_goes(deployment: Deployment) -> None
     assert deployment.cycles(deployment.receiver) - before <= got
 
 
+@pytest.mark.usefixtures("deployment")
+def test__what_the_cycles_went_to() -> None:
+    told = call("admin_cycles")
+    used = told[told.index("used = ") :]
+    total, receiving = number(used, "total"), number(used, "receiving")
+    assert number(used, "received") == 3, told
+    # Some of it for each mail, and never more than the network counted
+    assert T // 10_000 < receiving < total, told
+    assert number(used, "storage") > 0, told
+    assert "days_left = null" in told, told  # nothing to go by yet
+
+
+def test__a_webmail_that_runs_low_gets_cycles(deployment: Deployment) -> None:
+    controller = principal_of(deployment.identity)
+    told = stub("stub_create", f'(principal "{controller}", "poor")')
+    found = re.search(r'"([\w-]+-cai)"', told)
+    assert found, told
+    webmail = found[1]
+    icp(
+        *("canister", "install", webmail, "--mode", "install", "--yes"),
+        *("--wasm", str(ROOT / "build" / "webmail.wasm")),
+        *("--args", settings(backend=f'principal "{deployment.own}"')),
+        identity=deployment.identity,
+    )
+    before = deployment.cycles(webmail)
+    # The first report of a new count is the day's
+    become = f'payer = opt principal "{deployment.payer}"; excess_to = null'
+    call("set_payer", "(record { payer = null; excess_to = null })")
+    ids = (
+        f'(record {{ hold_seconds = 0 : nat64; webmail = opt principal "{webmail}" }})'
+    )
+    assert not upgrade(deployment.identity, args=ids, args_format="candid")
+    call("set_payer", f"(record {{ {become} }})")
+    assert deployment.report(3 * T) == Paid(0, 0, "")
+    got = deployment.cycles(webmail) - before
+    assert abs(got - T) < NEAR, got
+    assert f'canister = principal "{webmail}"' in call("admin_cycles")
+    assert deployment.report(3 * T) == Paid(0, 0, "")
+    assert deployment.cycles(webmail) - before <= got
+    # Nobody else is told what it has
+    assert "the backend only" in icp_any(
+        *("canister", "call", webmail, "cycles", "()", "--query"),
+        identity=deployment.identity,
+    )
+
+
 def test__a_report_waits_while_an_upgrade_is_checked(deployment: Deployment) -> None:
     call("dev_hold", "(600 : nat64)")
     told = stub("stub_pay", f'(principal "{deployment.own}", {4 * T}, {T})')
@@ -168,8 +218,8 @@ def test__another_payer(deployment: Deployment) -> None:
 def test__one_that_was_its_owners_again_starts_a_new_count(
     deployment: Deployment,
 ) -> None:
-    def become(settings: str) -> None:
-        argument = f"(record {{ hold_seconds = 0 : nat64; {settings} }})"
+    def become(changed: str) -> None:
+        argument = f"(record {{ hold_seconds = 0 : nat64; {changed} }})"
         assert not upgrade(deployment.identity, args=argument, args_format="candid")
 
     receiver = f'excess_to = opt principal "{deployment.receiver}"'
