@@ -1,11 +1,13 @@
 // The admin methods: settings, entries, and what they refuse. Sets up the
 // domain, the bridge and the mailboxes the later groups use.
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "api.h"
+#include "reminder_store.h"
 #include "support.h"
 
 using namespace native;
@@ -30,6 +32,7 @@ std::vector<AdminCall> admin_calls() {
       ADMIN_CALL(admin_set_domain, "(\"mail.example\")"),
       ADMIN_CALL(admin_set_bridge, "(principal \"" + USER_C + "\")"),
       ADMIN_CALL(admin_settings, "()"),
+      ADMIN_CALL(admin_reminder_mailbox, "()"),
       ADMIN_CALL(admin_create_mailbox,
                  "(record { local = \"roles\"; quota_bytes = null; "
                  "first_member = null })"),
@@ -345,6 +348,61 @@ void test_admin(MockIC &mock_ic) {
           "controllers only");
     expect(test, CALL(test, admin_settings, "()", USER_A),
            "bridge = opt principal \"" + USER_C + "\"");
+  }
+  {
+    const std::string test = "where an admin reads the reminders";
+    const std::string admin = "rrkah-fqaaa-aaaaa-aaaaq-cai"; // in no mailbox
+    const auto theirs = [&](const std::string &caller) {
+      return CALL(test, admin_reminder_mailbox, "()", caller);
+    };
+    const auto create = [&](const std::string &local) {
+      CALL(test, admin_create_mailbox,
+           "(record { local = \"" + local +
+               "\"; quota_bytes = null; first_member = opt principal \"" +
+               admin + "\" })",
+           CONTROLLER);
+    };
+    const auto add_to = [&](const std::string &local, const std::string &who) {
+      CALL(test, admin_add_member,
+           "(\"" + local + "\", principal \"" + who + "\", null)", CONTROLLER);
+    };
+    const std::string d = "(principal \"" + admin + "\")";
+    CALL(test, admin_add_admin, d, CONTROLLER);
+    create("shared-one");
+    add_to("shared-one", USER_A);
+    expect(test, theirs(admin), "\"shared-one\"");
+    // One that only they are in goes before an older one that they share
+    create("own-one");
+    create("own-with-a-longer-name");
+    expect(test, theirs(admin), "\"own-one\"");
+    CALL(test, admin_set_reminder_mailbox, "(\"own-with-a-longer-name\")",
+         admin);
+    expect(test, theirs(admin), "\"own-with-a-longer-name\"");
+    TRAPS(test, admin_set_reminder_mailbox, "(\"bob\")", admin,
+          "no such mailbox for this principal");
+    // Without the chosen one it is as before
+    CALL(test, admin_set_disabled, "(\"own-with-a-longer-name\", true)",
+         CONTROLLER);
+    expect(test, theirs(admin), "\"own-one\"");
+    // A controller may read all of this, but only an admin gets reminders
+    add_to("shared-one", CONTROLLER);
+    expect(test, theirs(CONTROLLER), "null");
+    TRAPS(test, admin_set_reminder_mailbox, "(\"shared-one\")", CONTROLLER,
+          "admins only");
+    const auto all = store::reminder_mailboxes();
+    check(test,
+          std::count(all.begin(), all.end(), "own-one") == 1 &&
+              std::count(all.begin(), all.end(), "shared-one") == 0,
+          "not the admins' mailboxes");
+    CALL(test, admin_remove_admin, d, CONTROLLER);
+    const auto after = store::reminder_mailboxes();
+    check(test, std::count(after.begin(), after.end(), "own-one") == 0,
+          "one who is no admin gets reminders");
+    for (const std::string local :
+         {"shared-one", "own-one", "own-with-a-longer-name"}) {
+      CALL(test, admin_set_disabled, "(\"" + local + "\", true)", CONTROLLER);
+      CALL(test, admin_purge, "(\"" + local + "\")", CONTROLLER);
+    }
   }
   TRAPS("an admin is added once", admin_add_admin, a, CONTROLLER,
         "already an admin");

@@ -128,7 +128,7 @@ uint64_t upgrade(IC_API &ic_api) {
   common.keep();
   // Another bridge may need records of its own: names::start goes on from here
   if (store::bridge() != before && !db::setting("webmail").empty() &&
-      !db::set_setting("names_since_ns", std::to_string(IC_API::time())))
+      !names::count_anew(true))
     IC_API::trap("could not store the settings");
   return hold_seconds;
 }

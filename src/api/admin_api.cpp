@@ -22,6 +22,7 @@
 #include "outbox.h"
 #include "outbox_store.h"
 #include "owner.h"
+#include "reminder_store.h"
 #include "queue_store.h"
 #include "setup.h"
 
@@ -121,7 +122,7 @@ void admin_set_bridge() {
   ic_api.from_wire(CandidTypePrincipal{&bridge});
   const bool another = bridge != store::bridge();
   if (!store::set_bridge(bridge)) IC_API::trap("could not store the bridge");
-  if (another) names::begin(); // it may need records of its own
+  if (another) names::begin(true); // it may need records of its own
   ic_api.to_wire();
 }
 
@@ -136,6 +137,29 @@ void admin_settings() {
                                         : std::optional<std::string>{bridge}});
   r.append("managed", CandidTypeBool{setup::managed()});
   ic_api.to_wire(r);
+}
+
+// Where the caller, an admin, reads the operator's reminders. A controller
+// without the role gets none.
+void admin_reminder_mailbox() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  require_admin(ic_api);
+  const std::string caller = ic_api.get_caller().get_text();
+  const std::string local =
+      store::has_admin_role(caller) ? store::reminder_mailbox(caller) : "";
+  ic_api.to_wire(CandidTypeOptText{
+      local.empty() ? std::nullopt : std::optional<std::string>{local}});
+}
+
+void admin_set_reminder_mailbox() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_admin(ic_api);
+  const std::string caller = ic_api.get_caller().get_text();
+  if (!store::has_admin_role(caller)) IC_API::trap(k_admins_only);
+  std::string local;
+  ic_api.from_wire(CandidTypeText{&local});
+  if (!store::set_reminder_mailbox(caller, local)) IC_API::trap(k_no_mailbox);
+  ic_api.to_wire();
 }
 
 void admin_create_mailbox() {

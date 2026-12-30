@@ -11,17 +11,31 @@
 
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
 namespace names {
 
 // Goes on with the checks that began with the one-time link, if they are not
-// done. Timers do not survive an upgrade: call from init and post_upgrade.
+// done, and with the daily ones of a hosted deployment. Timers do not survive
+// an upgrade: call from init and post_upgrade.
 void start(const std::string &self);
 
 // From now on they run by themselves: often at first, then rarer, until every
-// name works, for four weeks at most. When the one-time link is used, and when
-// the mail domain or the bridge changes.
-void begin();
+// name works, for four weeks at most; in a hosted deployment then once a day.
+// When the one-time link is used, and when the mail domain or the bridge
+// changes. Since when something is wrong is forgotten then; with another
+// bridge, only of what the bridge said.
+void begin(bool other_bridge = false);
+
+// The part of it that is stored, before start(). False when it could not be.
+bool count_anew(bool other_bridge);
+
+// Since when a check finds something wrong, the oldest of it; none when nothing
+// is. The date is that of the first check that found it, and one check can be
+// mistaken, as a website that is down for a moment counts: warn once the next
+// day's report still has it.
+std::optional<uint64_t> wrong_since();
 
 } // namespace names

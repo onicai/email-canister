@@ -975,6 +975,27 @@ void test_the_other_canisters() {
   check("the webmail goes", db::set_setting("webmail", ""), "not stored");
 }
 
+void test_what_to_tell_the_admins() {
+  const std::string test = "what the payer can tell the admins";
+  const std::string admin = "(principal \"rrkah-fqaaa-aaaaa-aaaaq-cai\")";
+  begin(test);
+  expect(test, report(test, 0), "dns_wrong_since_ns = null");
+  check(test, db::set_setting("names_wrong_since_ns", "5 MX records"),
+        "not stored");
+  CALL(test, admin_add_admin, admin, CONTROLLER);
+  CALL(test, admin_create_mailbox,
+       "(record { local = \"told\"; quota_bytes = null; first_member = opt " +
+           admin.substr(1, admin.size() - 2) + " })",
+       CONTROLLER);
+  const std::string reply = report(test, 0);
+  expect(test, reply, "dns_wrong_since_ns = opt (5 : nat64)");
+  expect(test, reply, "\"told@");
+  CALL(test, admin_remove_admin, admin, CONTROLLER);
+  CALL(test, admin_set_disabled, "(\"told\", true)", CONTROLLER);
+  CALL(test, admin_purge, "(\"told\")", CONTROLLER);
+  check(test, db::set_setting("names_wrong_since_ns", ""), "not stored");
+}
+
 void test_the_address() {
   const std::string test = "the address of the top-up page";
   begin(test);
@@ -1001,6 +1022,7 @@ void test_cycles(MockIC &mock_ic) {
   test_official();
   test_what_cannot_be_read();
   test_the_address();
+  test_what_to_tell_the_admins();
   test_time_left();
   test_a_quiet_week();
   test_what_it_went_to();

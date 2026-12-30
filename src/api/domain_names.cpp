@@ -24,6 +24,7 @@
 #include "mail_store.h"
 #include "outbox_store.h"
 #include "owner.h"
+#include "setup.h"
 
 namespace {
 
@@ -55,6 +56,8 @@ const char *const k_registering = "registering"; // the service is at it
 const char *const k_failed = "failed";           // it refused, or gave up
 const char *const k_records = "records";         // a DNS record is missing
 const char *const k_website = "website";         // its website does not name us
+const char *const k_preparing = "preparing";     // the bridge has yet to look
+const char *const k_paused = "paused";           // the bridge sends nothing now
 const char *const k_unknown = "unknown";         // no answer; asked again later
 
 struct Name {
@@ -62,6 +65,7 @@ struct Name {
   std::string canister; // that answers on it; empty for a website elsewhere
   std::string state = k_unknown;
   std::string problem;
+  bool unsure = false; // it works, but no answer about its records
 };
 
 // A DNS record that the bridge needs, or advises, on the mail domain
@@ -82,16 +86,49 @@ const size_t k_max_value = 1000; // of a record, in bytes
 
 using Hosts = std::vector<std::string>; // as "<priority> <host>"
 
-// The priority is the domain's own choice: some providers fix it
-bool same_hosts(const Hosts &a, const Hosts &b) {
-  const auto names = [](const Hosts &hosts) {
-    std::set<std::string> out;
-    for (const std::string &host : hosts)
-      out.insert(host.substr(host.find(' ') + 1));
-    return out;
-  };
-  return names(a) == names(b);
+// Without the priority, which is the domain's own choice: some providers fix it
+std::set<std::string> without_priority(const Hosts &hosts) {
+  std::set<std::string> out;
+  for (const std::string &host : hosts)
+    out.insert(host.substr(host.find(' ') + 1));
+  return out;
 }
+
+// Whether mail goes to the gateway and nowhere else: a domain needs three of
+// its hosts, as it may add one at any time, or all when it has fewer. One that
+// the gateway retired must go from the domain's records.
+bool leads_to(const Hosts &found, const Hosts &gateway) {
+  const std::set<std::string> has = without_priority(found);
+  const std::set<std::string> can = without_priority(gateway);
+  return !can.empty() && has.size() >= std::min<size_t>(3, can.size()) &&
+         std::includes(can.begin(), can.end(), has.begin(), has.end());
+}
+
+// Whether a record or the website must be repaired: none when that is not known,
+// as something did not answer or is under way. Not the opposite of ready, as
+// the service can fail with records that are right.
+std::optional<bool> is_wrong(const Name &n) {
+  if (n.state == k_records || n.state == k_website) return true;
+  if (n.state == k_unknown || n.state == k_registering || n.unsure)
+    return std::nullopt;
+  return false;
+}
+
+// Also while it is paused, as the record is still missing then
+std::optional<bool> is_wrong(const Sending &s) {
+  if (s.state == k_records || s.state == k_website ||
+      (s.state == k_paused && std::any_of(s.records.begin(), s.records.end(),
+                                          [](const SendingRecord &r) {
+                                            return r.needed && !r.found;
+                                          })))
+    return true;
+  if (s.state == k_unknown || s.state == k_preparing) return std::nullopt;
+  return false;
+}
+
+// The parts that are no name, as a valid one has no space
+const char *const k_mx = "MX records";
+const char *const k_sending = "sending mail";
 
 struct Found {
   std::vector<Name> names;
@@ -102,15 +139,50 @@ struct Found {
   uint64_t checked_ns = 0;
 
   [[nodiscard]] bool mx_ready() const {
-    return mx_wanted && mx_found && !mx_wanted->empty() &&
-           same_hosts(*mx_wanted, *mx_found);
+    return mx_wanted && mx_found && leads_to(*mx_found, *mx_wanted);
   }
   [[nodiscard]] bool ready() const {
     return problem.empty() && mx_ready() && (!sending || sending->ready) &&
            std::all_of(names.begin(), names.end(),
                        [](const Name &n) { return n.state == k_ready; });
   }
+  // Whether each part is wrong; a name is a part of its own
+  [[nodiscard]] std::map<std::string, std::optional<bool>> parts() const {
+    std::map<std::string, std::optional<bool>> out;
+    out[k_mx] =
+        mx_wanted && mx_found ? std::optional(!mx_ready()) : std::nullopt;
+    if (sending) out[k_sending] = is_wrong(*sending);
+    for (const Name &n : names)
+      out[n.name] = is_wrong(n);
+    return out;
+  }
+  // Something did not answer, or is under way: it can still turn out wrong
+  [[nodiscard]] bool undecided() const {
+    const auto all = parts();
+    return !problem.empty() ||
+           std::any_of(all.begin(), all.end(),
+                       [](const auto &part) { return !part.second; });
+  }
 };
+
+// Since when each part is wrong that is: "<ns> <part>", one to a line
+const char *const k_wrong_since = "names_wrong_since_ns";
+
+using Since = std::map<std::string, uint64_t>;
+
+Since read_since() {
+  Since out;
+  for (const std::string &line : split_lines(db::setting(k_wrong_since)))
+    out[line.substr(line.find(' ') + 1)] = std::stoull(line);
+  return out;
+}
+
+bool keep_since(const Since &since) {
+  std::vector<std::string> lines;
+  for (const auto &[part, ns] : since)
+    lines.push_back(std::to_string(ns) + " " + part);
+  return db::set_setting(k_wrong_since, join_lines(lines));
+}
 
 const char *const k_not_told =
     "this deployment was not told the ids of its other canisters";
@@ -128,6 +200,10 @@ std::vector<std::string> g_gateway;
 uint64_t g_gateway_ns = 0;
 
 std::string webmail() { return db::setting("webmail"); }
+
+// A hosted deployment goes on for good, once a day: its operator tells the
+// admins when a record was changed
+bool daily() { return setup::managed() && !webmail().empty(); }
 
 // The text of a field in the service's JSON, wherever it is, printable and
 // cut short; empty without one. Its fields' names do not come twice, and a
@@ -237,13 +313,16 @@ IC_Task<std::optional<std::vector<std::string>>> hosts_of(std::string name) {
 // are others
 IC_Task<std::optional<std::vector<std::string>>>
 gateway_hosts(std::optional<std::vector<std::string>> found) {
-  if (g_gateway.empty() || !found || !same_hosts(*found, g_gateway) ||
+  if (g_gateway.empty() || !found || !leads_to(*found, g_gateway) ||
       IC_API::time() - g_gateway_ns >= k_day_ns) {
     const std::optional<std::vector<std::string>> now =
         co_await hosts_of(k_gateway_name);
     if (now && !now->empty()) {
       g_gateway = *now;
       g_gateway_ns = IC_API::time();
+    } else if (found && !leads_to(*found, g_gateway)) {
+      // It may have others by now, so nothing says which records are wrong
+      co_return std::nullopt;
     }
   }
   if (g_gateway.empty()) co_return std::nullopt;
@@ -301,6 +380,10 @@ IC_Task<Name> look_at_website(std::string host) {
   out.name = host;
   const Said known = co_await ask_service(host);
   if (known.status != 200 && known.status != 404) co_return out;
+  if (known.state == "registering") {
+    out.state = k_registering;
+    co_return out;
+  }
   if (known.status == 404 || known.state != "registered") {
     out.state = k_website;
     out.problem = "The name is not registered with the Internet Computer's "
@@ -331,8 +414,9 @@ IC_Task<Name> look(std::string host, std::string canister) {
   const Said known = co_await ask_service(host);
   if (known.status != 200 && known.status != 404) co_return out;
   const bool ours = known.canister == canister;
-  if (ours && known.state == "registered") {
-    g_registered_ns.erase(host);
+  const bool works = ours && known.state == "registered";
+  if (works) g_registered_ns.erase(host);
+  if (works && !daily()) {
     out.state = k_ready;
     co_return out;
   }
@@ -340,6 +424,8 @@ IC_Task<Name> look(std::string host, std::string canister) {
     out.state = k_registering;
     co_return out;
   }
+  // The service keeps a name whose records went away, so a daily check asks
+  // about one that works too
   const Said valid = co_await ask_service(host + "/validate");
   if (valid.status == 422) {
     out.state = k_records;
@@ -348,6 +434,9 @@ IC_Task<Name> look(std::string host, std::string canister) {
     out.state = k_records;
     out.problem = "The TXT record _canister-id." + host +
                   " names another canister: " + valid.canister;
+  } else if (works) {
+    out.state = k_ready;
+    out.unsure = valid.status != 200;
   } else if (valid.status == 200) {
     out.state = k_registering;
     const auto last = g_registered_ns.find(host);
@@ -438,6 +527,25 @@ IC_Task<std::optional<Sending>> ask_bridge(std::string domain) {
   co_return unknown;
 }
 
+// A part that is wrong stays so until its own answer says that it is right
+void keep_since_when() {
+  const Since before = read_since();
+  const auto parts = g_found.parts();
+  Since now;
+  for (const auto &[part, wrong] : parts) {
+    const auto known = before.find(part);
+    const bool was = known != before.end();
+    if (wrong.value_or(was))
+      now[part] = was ? known->second : g_found.checked_ns;
+  }
+  // Without the webmail's answer its names were not looked at
+  if (!g_found.problem.empty()) {
+    for (const auto &each : before)
+      if (!parts.contains(each.first)) now.insert(each);
+  }
+  if (now != before) keep_since(now);
+}
+
 // One check of everything. Only one runs at a time, but for one that is void, as
 // the domain changed meanwhile.
 IC_Task<void> check() {
@@ -465,8 +573,10 @@ IC_Task<void> check() {
   if (mine != g_check) co_return;
   g_found = std::move(found);
   g_running_since = 0;
-  // All works: nothing to look for any more
-  if (g_found.ready()) db::set_setting("names_since_ns", "");
+  keep_since_when();
+  // All works, and every answer came: nothing to look for any more
+  if (g_found.ready() && !g_found.undecided())
+    db::set_setting("names_since_ns", "");
 }
 
 bool running() {
@@ -490,15 +600,16 @@ void arm();
 
 IC_Async tick() {
   arm(); // first, so that a trap below ends one check and not all of them
-  if (since() != 0 && !running() && !hold::active()) co_await check();
+  if ((since() != 0 || daily()) && !running() && !hold::active())
+    co_await check();
 }
 
 void arm() {
   const uint64_t began = since();
   IC_API::cancel_timer(g_timer); // one series of checks, not two
-  if (began == 0) return;
-  if (const uint64_t wait = pause(IC_API::time() - began))
-    g_timer = IC_API::set_timer(wait, [] { tick(); });
+  uint64_t wait = began == 0 ? 0 : pause(IC_API::time() - began);
+  if (wait == 0 && daily()) wait = k_day_ns;
+  if (wait != 0) g_timer = IC_API::set_timer(wait, [] { tick(); });
 }
 
 CandidTypeRecord record() {
@@ -552,6 +663,7 @@ CandidTypeRecord record() {
   r.append("ready", CandidTypeBool{g_found.ready()});
   r.append("problem", CandidTypeText{g_found.problem});
   r.append("checked_ns", CandidTypeOptNat64{checked});
+  r.append("wrong_since_ns", CandidTypeOptNat64{names::wrong_since()});
   r.append("sending",
            g_found.sending
                ? CandidTypeOptOf(sending(Sending{}), sending(*g_found.sending))
@@ -578,17 +690,35 @@ namespace names {
 
 void start(const std::string &self) {
   g_self = self;
-  if (since() != 0)
-    g_timer = IC_API::set_timer(60 * k_second_ns, [] { tick(); });
+  if (since() == 0 && !daily()) return;
+  g_timer = IC_API::set_timer(since() == 0 ? k_hour_ns : 60 * k_second_ns,
+                              [] { tick(); });
 }
 
-void begin() {
+std::optional<uint64_t> wrong_since() {
+  std::optional<uint64_t> first;
+  for (const auto &[part, ns] : read_since())
+    first = std::min(first.value_or(ns), ns);
+  return first;
+}
+
+bool count_anew(bool other_bridge) {
+  Since since;
+  if (other_bridge) {
+    since = read_since();
+    since.erase(k_sending);
+  }
+  return db::set_setting("names_since_ns", std::to_string(IC_API::time())) &&
+         keep_since(since);
+}
+
+void begin(bool other_bridge) {
   // What was found, or is being asked, may be about another domain
   g_found = Found{};
   g_running_since = 0;
   ++g_check;
   if (webmail().empty()) return;
-  if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())))
+  if (!count_anew(other_bridge))
     IC_API::trap("could not begin the checks of the domain's records");
   arm();
 }
@@ -626,7 +756,7 @@ void dev_names_answer() {
   args.append(CandidTypeVecNat8{&answer.body});
   ic_api.from_wire(args);
   g_canned[asked] = std::move(answer);
-  g_gateway.clear(); // read again at the next check
+  g_gateway_ns = 0; // read again at the next check
   ic_api.to_wire();
 }
 
@@ -645,14 +775,15 @@ void dev_names_real() {
   ic_api.to_wire();
 }
 
-// The check of the timer, now, and the last one forgotten. Replies whether
-// they still run by themselves.
+// The check of the timer, now, and the last one forgotten. Replies how they
+// still run by themselves: often, daily or not at all.
 void dev_names_tick() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
   g_began_ns = g_found.checked_ns = 0;
   tick();
-  ic_api.to_wire(CandidTypeBool{since() != 0});
+  ic_api.to_wire(
+      CandidTypeText{since() != 0 ? "often" : (daily() ? "daily" : "no")});
 }
 
 // How long the timer waits once the checks have gone on for so long

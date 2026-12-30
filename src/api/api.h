@@ -44,6 +44,10 @@ void admin_set_domain()
 void admin_set_bridge()
     WASM_SYMBOL_EXPORTED("canister_update admin_set_bridge");
 void admin_settings() WASM_SYMBOL_EXPORTED("canister_query admin_settings");
+void admin_reminder_mailbox()
+    WASM_SYMBOL_EXPORTED("canister_query admin_reminder_mailbox");
+void admin_set_reminder_mailbox()
+    WASM_SYMBOL_EXPORTED("canister_update admin_set_reminder_mailbox");
 void admin_look() WASM_SYMBOL_EXPORTED("canister_update admin_look");
 void admin_set_look() WASM_SYMBOL_EXPORTED("canister_update admin_set_look");
 void admin_names() WASM_SYMBOL_EXPORTED("canister_query admin_names");

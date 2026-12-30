@@ -65,6 +65,7 @@ class Deployment:
         mail_domain: str = f'opt "{DOMAIN}"',
         backend: Optional[str] = None,
         bridge: Optional[str] = None,
+        managed: bool = False,
     ) -> None:
         icp(
             *("deploy", WEBMAIL, "--mode", "reinstall", "--yes", "--args"),
@@ -80,6 +81,8 @@ class Deployment:
             ids += f'domain_canister = opt principal "{DOMAIN_CANISTER}"; '
         if bridge:
             ids += f'bridge = opt principal "{bridge}"; '
+        if managed:
+            ids += "managed = opt true; "
         claim_hash = candid_blob(hashlib.sha256(CODE.encode()).digest())
         icp(
             *("deploy", CANISTER_NAME, "--mode", "reinstall", "--yes", "--args"),
@@ -87,6 +90,10 @@ class Deployment:
             f"{ids}}})",
             identity=self.identity,
         )
+
+    def upgrade(self, changed: str) -> None:
+        argument = f"(record {{ hold_seconds = 0 : nat64; {changed} }})"
+        assert upgrade(self.identity, args=argument, args_format="candid") == ""
 
     def answer(self, asked: str, status: int, body: bytes) -> None:
         argument = f'("{asked}", {status} : nat64, blob "{candid_blob(body)}")'
@@ -120,12 +127,15 @@ class Deployment:
     def all_ready(self) -> None:
         self.registered(DOMAIN, DOMAIN_CANISTER)
         self.registered(MAIL, self.webmail)
+        self.valid(DOMAIN, DOMAIN_CANISTER)
+        self.valid(MAIL, self.webmail)
         self.hosts(GATEWAY, HOSTS)
         self.hosts(f"MX {DOMAIN}", HOSTS)
 
     def check(self) -> str:
         """A check now, as the timer does it, and what it found"""
-        self.still = "true" in call("dev_names_tick")
+        self.goes_on = call("dev_names_tick").strip('()"')
+        self.still = self.goes_on != "no"
         for _ in range(60):
             told = call("admin_names_check")
             if "checking:" not in told:
@@ -133,6 +143,7 @@ class Deployment:
             time.sleep(1)
         raise AssertionError(told)
 
+    goes_on = "no"
     still = False
 
 
@@ -193,6 +204,12 @@ def state_of(told: str, name: str) -> str:
             assert state and problem, each
             return f"{state.group(1)}: {problem.group(1)}"
     raise AssertionError(f"no {name} in {told}")
+
+
+def wrong_since(told: str) -> Optional[int]:
+    found = re.search(r"\bwrong_since_ns = (?:null|opt \(([\d_]+))", told)
+    assert found, told
+    return int(found[1].replace("_", "")) if found[1] else None
 
 
 def listed(told: str, field: str) -> List[str]:
@@ -274,6 +291,9 @@ def test__a_website_elsewhere_names_the_mail_server(built: Deployment) -> None:
     built.unknown(DOMAIN)
     assert "not registered" in state_of(built.check(), DOMAIN)
     built.registered(DOMAIN, OTHER)
+    built.registered(DOMAIN, OTHER, "registering")
+    assert state_of(built.check(), DOMAIN) == "registering: "
+    built.registered(DOMAIN, OTHER)
     built.answer(f"GET {FILE}", 404, b"<html>")
     assert "does not answer with" in state_of(built.check(), DOMAIN)
     # Too long to read, such as a page of the website, is no answer at all
@@ -323,19 +343,150 @@ def test__the_priority_of_an_mx_record_is_the_domains_own(
     assert "mx_ready = true" in told and " ready = true" in told
 
 
+def test__three_of_the_gateways_hosts_are_enough(deployment: Deployment) -> None:
+    deployment.all_ready()
+    gateway = [f"10 mx{n}.gateway.example." for n in range(1, 6)]
+    deployment.hosts(GATEWAY, gateway)
+    deployment.hosts(f"MX {DOMAIN}", gateway[:2])
+    assert "mx_ready = false" in deployment.check()
+    deployment.hosts(f"MX {DOMAIN}", gateway[1:4])
+    assert "mx_ready = true" in deployment.check()
+    # Mail that goes to another service as well is lost here
+    deployment.hosts(f"MX {DOMAIN}", [*gateway[1:4], "20 mx.elsewhere.example."])
+    assert "mx_ready = false" in deployment.check()
+
+
+def test__a_hosted_deployment_is_checked_every_day(built: Deployment) -> None:
+    built.install(managed=True)
+    built.all_ready()
+    assert "wrong_since_ns = null" in built.check()
+    # It goes on although everything works
+    built.hosts(f"MX {DOMAIN}", ["10 mx.elsewhere.example."])
+    told = built.check()
+    assert built.still
+    since = re.search(r"wrong_since_ns = opt \(([\d_]+)", told)
+    assert since, told
+    # Neither no answer nor an upgrade changes that
+    built.answer(f"MX {DOMAIN}", 500, b"")
+    assert since[0] in built.check()
+    argument = "(record { hold_seconds = 0 : nat64 })"
+    assert upgrade(built.identity, args=argument, args_format="candid") == ""
+    assert since[0] in call("admin_names")
+    # Nor does the gateway's silence make right records wrong
+    built.all_ready()
+    assert "wrong_since_ns = null" in built.check()
+    built.hosts(f"MX {DOMAIN}", [*HOSTS, "10 mx3.gateway.example."])
+    built.answer(GATEWAY, 500, b"")
+    told = built.check()
+    assert "wrong_since_ns = null" in told and "mx_wanted = null" in told
+    assert built.still
+
+
+def test__what_is_repaired_is_not_wrong_any_more(
+    built: Deployment, stub_id: str
+) -> None:
+    built.install(managed=True, bridge=stub_id)
+    built.all_ready()
+    # What the bridge has yet to look for is not wrong
+    says("preparing", CNAME % "false")
+    assert wrong_since(built.check()) is None
+    says("records", CNAME % "false")
+    since = wrong_since(built.check())
+    assert since
+    # Nor is it repaired by a pause, or by a new look
+    says("paused", CNAME % "false")
+    assert wrong_since(built.check()) == since
+    says("preparing", CNAME % "false")
+    assert wrong_since(built.check()) == since
+    # Nothing is sent for now, but no record is wrong
+    says("paused", CNAME % "true")
+    told = built.check()
+    assert wrong_since(told) is None and " ready = true" not in told
+    # The service keeps a name whose record went away
+    missing = f"missing DNS CNAME record from {MAIL}."
+    built.service(f"{MAIL}/validate", 422, errors=f"unprocessable_entity: {missing}")
+    told = built.check()
+    assert state_of(told, MAIL) == f"records: {missing}"
+    since = wrong_since(told)
+    assert since
+    # No answer about its records does not repair them, nor does a registration
+    built.answer(f"GET {SERVICE}{MAIL}/validate", 500, b"")
+    told = built.check()
+    assert wrong_since(told) == since and state_of(told, MAIL) == "ready: "
+    built.registered(MAIL, built.webmail, "registering")
+    assert wrong_since(built.check()) == since
+    # The service itself can fail, with records that are right
+    built.valid(MAIL, built.webmail)
+    built.registered(MAIL, built.webmail, "An unexpected error occurred")
+    told = built.check()
+    assert state_of(told, MAIL).startswith("failed: ")
+    assert wrong_since(told) is None
+
+
+def test__each_part_is_wrong_since_its_own_day(built: Deployment, stub_id: str) -> None:
+    built.install(managed=True, bridge=stub_id)
+    built.all_ready()
+    says("records", CNAME % "false")
+    sending = wrong_since(built.check())
+    missing = f"missing DNS CNAME record from {MAIL}."
+    built.service(f"{MAIL}/validate", 422, errors=f"unprocessable_entity: {missing}")
+    assert sending and wrong_since(built.check()) == sending, "the oldest one"
+    # Another bridge has only its own part anew, by a call or by an upgrade
+    call("admin_set_bridge", f'(principal "{OTHER}")')
+    name = wrong_since(call("admin_names"))
+    assert name and name > sending
+    call("admin_set_bridge", f'(principal "{stub_id}")')
+    assert wrong_since(built.check()) == name
+    built.upgrade(f'bridge = opt principal "{OTHER}"')
+    assert wrong_since(call("admin_names")) == name
+    built.all_ready()
+    assert wrong_since(built.check()) is None
+    # One that never answers does not keep what was repaired elsewhere
+    built.hosts(f"MX {DOMAIN}", ["10 mx.elsewhere.example."])
+    assert wrong_since(built.check())
+    built.answer(f"GET {SERVICE}{MAIL}", 500, b"")
+    built.hosts(f"MX {DOMAIN}", HOSTS)
+    assert wrong_since(built.check()) is None
+    # Without the webmail's answer its names are not looked at, nor repaired
+    built.all_ready()
+    built.service(f"{MAIL}/validate", 422, errors=f"unprocessable_entity: {missing}")
+    name = wrong_since(built.check())
+    built.upgrade(f'webmail = opt principal "{OTHER}"')
+    built.all_ready()
+    told = built.check()
+    assert "did not say which addresses" in told
+    assert name and wrong_since(told) == name
+
+
+def test__often_until_every_answer_came(built: Deployment) -> None:
+    built.install(managed=True)
+    built.all_ready()
+    built.answer(f"GET {SERVICE}{MAIL}/validate", 500, b"")
+    assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
+    assert " ready = true" in built.check()
+    built.check()
+    assert built.goes_on == "often"
+    built.valid(MAIL, built.webmail)
+    built.check()
+    built.check()
+    assert built.goes_on == "daily"
+
+
 def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
     assert " ready = true" in deployment.check()
     assert call("admin_set_domain", f'("{DOMAIN}")') == "()"
     assert "checked_ns = opt" in call("admin_names")
     assert not deployment.still
+    deployment.hosts(f"MX {DOMAIN}", [])
+    assert "wrong_since_ns = opt" in deployment.check()
     # Not at once, however often it changes
-    deployment.check()
     asked()
     assert call("admin_set_domain", '("example.org")') == "()"
     assert "checking: " in call("admin_names_check")
     assert not asked()
     told = call("admin_names")
     assert " ready = false" in told and DOMAIN not in told
+    assert "wrong_since_ns = null" in told  # that was the other domain
     deployment.unknown("example.org")
     deployment.valid("example.org", DOMAIN_CANISTER)
     told = deployment.check()
@@ -497,7 +648,7 @@ def test__a_deployment_that_was_told_nothing_checks_nothing(built: Deployment) -
     assert "(null)" in call("admin_look")
     assert "was not told" in call("admin_set_look", '(blob "x")')
     assert call("claim_admin", f'("{CODE}")', USER_A) == "()"
-    assert "false" in call("dev_names_tick")
+    assert call("dev_names_tick") == '("no")'
     assert not asked()
     # An upgrade can tell it, and what it leaves out stays
     webmail = f'opt principal "{built.webmail}"'
