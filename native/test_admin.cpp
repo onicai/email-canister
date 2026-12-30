@@ -302,6 +302,9 @@ void test_admin(MockIC &mock_ic) {
     for (const AdminCall &c : admin_calls())
       traps(test + ": " + c.method, c.fn, c.method,
             c.args.empty() ? "(1)" : c.args, caller, refusal(c));
+    // Not in the list, as for an admin they go on to call another canister
+    TRAPS(test, admin_website, "()", caller, "admins only");
+    TRAPS(test, admin_set_website, "(\"\")", caller, "admins only");
   };
   refused_all("a member is no admin", USER_A); // with a name, and in mailboxes
   refused_all("the anonymous caller is no admin", ANONYMOUS);
