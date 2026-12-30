@@ -231,9 +231,10 @@ bool in_hand(const std::string &deployment) {
 // Whether the canister is part of another deployment than this one. A webmail
 // can go to another backend once its own deployment ended and no job of that
 // can touch it any more, but a backend names its deployment until it is handed
-// back.
+// back. One that is being handed back by itself is taken too.
 bool taken(const std::string &canister, const std::string &deployment) {
-  if (setups::holds(canister)) return true;
+  if (setups::holds(canister) || (canister != deployment && in_hand(canister)))
+    return true;
   Query row("SELECT d.canister, d.ended_ns = 0 OR p.part = 0 FROM parts p "
             "JOIN deployments d ON d.canister = p.deployment "
             "WHERE p.canister = ? AND d.canister != ?",
@@ -264,7 +265,7 @@ bool add_deployment(const rules::Deployment &added) {
   for (const std::string &canister : parts)
     if (!canister.empty() && taken(canister, added.backend)) {
       log("", added.backend + " is not added: " + canister +
-                  " is part of another deployment");
+                  " is part of another deployment, or is being handed back");
       return false;
     }
   if (in_hand(added.backend)) {
@@ -505,7 +506,8 @@ int64_t propose_deployment(const std::string &who, const std::string &self,
     require(!reserved(canister, self), canister + " is no deployment's");
     require(named.insert(canister).second, canister + " is named twice");
     require(!taken(canister, deployment.backend),
-            canister + " is part of another deployment");
+            canister +
+                " is part of another deployment, or is being handed back");
   }
   require(number("SELECT count(*) FROM deployments WHERE canister = ? AND "
                  "ended_ns = 0",

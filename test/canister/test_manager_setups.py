@@ -44,7 +44,7 @@ from .support import (
     text,
     wait_until,
 )
-from .test_manager import deployment
+from .test_manager import deployment, new_id
 
 CODE = "a code of the first admin's link"
 FIRST, SECOND, THIRD = as_long("3.1.1"), as_long("3.1.2"), as_long("3.1.5")
@@ -382,8 +382,15 @@ def test__what_is_left_of_a_setup_goes_back_to_people(
         given_to_me(group, part)
         assert group.ids[MANAGER] not in group.run("canister", "status", part)
     # One that is not there stops nothing else
-    gone = fake_principal(4711)
+    gone, other = fake_principal(4711), fake_principal(4712)
+    adding = f"(variant {{ {deployment(other, gone)} }})"
+    before = new_id(group.ask("propose", adding))
     group.settle(hand_back_of(group, gone))
+    # Until that ends, no deployment gets it
+    assert "is being handed back" in group.call(MANAGER, "propose", adding)
+    group.agree(before)
+    page = "(record { before = null; limit = 20 : nat64 })"
+    assert f"{other} is not added: {gone}" in group.ask("events", page)
 
     def failed() -> bool:
         group.ask("wake")
