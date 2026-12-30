@@ -776,11 +776,11 @@ void test_the_other_canisters() {
     expect_sent_on(test, 0);
   }
   {
-    // 4T of its own is enough for one of them
+    // 3.75T of its own is enough for one of them
     const std::string test =
         "the second canister gets what the first one leaves";
     begin_with(test);
-    use(16 * k_t);
+    use(16 * k_t + k_t / 2);
     has(webmail, k_t, k_t / 5);
     check(test, db::set_setting("domain_canister", domain), "not stored");
     has(domain, k_t, k_t / 5);
@@ -789,6 +789,63 @@ void test_the_other_canisters() {
     expect(test, reply, webmail);
     expect_not(test, reply, domain);
     check(test, db::set_setting("domain_canister", ""), "not stored");
+  }
+  {
+    const std::string test =
+        "the second canister gets what the first one could "
+        "not take";
+    begin_with(test);
+    use(16 * k_t + k_t / 2);
+    has(webmail, k_t, k_t / 5);
+    check(test, db::set_setting("domain_canister", domain), "not stored");
+    has(domain, k_t, k_t / 5);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("one");
+    // Two readings, the webmail's balance and the transfer to it
+    for (int i = 0; i < 7; ++i)
+      g_ic->drain_one();
+    receiver_takes();
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    const std::string reply = CALL(test, admin_cycles, "()", CONTROLLER);
+    expect(test, reply, domain);
+    expect_not(test, reply, webmail);
+    check(test, db::set_setting("domain_canister", ""), "not stored");
+  }
+  {
+    // 2.8T of its own, and the 0.5T that stays of an excess of 5T
+    const std::string test = "what stays of an excess is its own";
+    begin_with(test);
+    use(17 * k_t + k_t / 20 * 9);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    report(test, 0);
+    expect_sent_on(test, k_t);
+    begin_with(test);
+    use(17 * k_t + k_t / 20 * 9);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    has(webmail, k_t, k_t / 5);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("one");
+    // Two readings, and the transfer of the 90%
+    for (int i = 0; i < 5; ++i)
+      g_ic->drain_one();
+    receiver_takes();
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    // But not when it all came back
+    expect(test, CALL(test, admin_cycles, "()", CONTROLLER), "given = vec {}");
   }
   {
     const std::string test = "a transfer that fails after a status that does";

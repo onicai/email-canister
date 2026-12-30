@@ -342,6 +342,7 @@ void undo(const Penalty &penalty, const std::string &problem) {
   Count count = read_count();
   if (!count.start) return;
   *count.start -= penalty.stays();
+  g_own -= std::min<Cycles>(g_own, penalty.stays());
   std::vector<Penalty> all = read_penalties();
   std::erase_if(all,
                 [&](const Penalty &p) { return p.at_ns == penalty.at_ns; });
@@ -388,6 +389,7 @@ IC_Task<void> top_up(std::string canister, uint64_t epoch) {
       CandidTypePrincipal{canister}, amount);
   if (sent || epoch != g_epoch) co_return;
   // The network sent them back
+  g_own += amount;
   all = read_given();
   std::erase_if(all, [&](const Given &g) {
     return g.at_ns == given.at_ns && g.canister == canister;
@@ -525,7 +527,10 @@ IC_Async add_cycles_async() {
     // Not while an upgrade that began meanwhile may still be taken back
     if (amount > 0 && !to.empty() && to != self && !hold::active())
       penalty = begin_taking(count, amount, balance, reading.reserve);
-    if (penalty) *excess -= penalty->came_in;
+    if (penalty) {
+      *excess -= penalty->came_in;
+      g_own += penalty->stays();
+    }
   }
   // One that could not count leaves what the last one found
   Status status = read_status();
