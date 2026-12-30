@@ -72,10 +72,17 @@ std::vector<orders::Order> where(const std::string &end, const Args &...args) {
   return rows(row);
 }
 
-orders::Order known(int64_t id) {
-  const std::vector<orders::Order> found = where("WHERE id = ?", id);
-  require(!found.empty(), "no such order");
+template <class... Args>
+std::optional<orders::Order> one(const std::string &end, const Args &...args) {
+  const std::vector<orders::Order> found = where(end, args...);
+  if (found.empty()) return std::nullopt;
   return found[0];
+}
+
+orders::Order known(int64_t id) {
+  const std::optional<orders::Order> found = one("WHERE id = ?", id);
+  require(found.has_value(), "no such order");
+  return *found;
 }
 
 } // namespace
@@ -149,10 +156,10 @@ int64_t left_today() {
 Order place(const std::string &person, const std::string &key,
             const std::string &mail_domain) {
   // First: who ordered all that they may can still ask for one again
-  if (const std::optional<Order> known = find(person, key)) {
-    require(known->mail_domain == mail_domain,
+  if (const std::optional<Order> before = find(person, key)) {
+    require(before->mail_domain == mail_domain,
             "this key was for another order: choose a new one");
-    return *known;
+    return *before;
   }
   require(!key.empty() && key.size() <= k_max_key,
           "give the order a key of 1 to 100 characters");
@@ -167,14 +174,11 @@ Order place(const std::string &person, const std::string &key,
       person, key, mail_domain, now());
   const int64_t id = db::last_insert_id(database::connection());
   log(person, "ordered number " + std::to_string(id) + " for " + mail_domain);
-  return where("WHERE id = ?", id).at(0);
+  return known(id);
 }
 
 std::optional<Order> find(const std::string &person, const std::string &key) {
-  const std::vector<Order> found =
-      where("WHERE person = ? AND key = ?", person, key);
-  if (found.empty()) return std::nullopt;
-  return found[0];
+  return one("WHERE person = ? AND key = ?", person, key);
 }
 
 std::string next_step(const Order &order) {
@@ -188,9 +192,7 @@ void try_again(const std::string &who, int64_t id) {
   Order order = known(id);
   require(order.step == "failed", "the order has not failed: " + order.step);
   order.step = next_step(order);
-  // The manager knows the attempt that failed. Without all of its canisters, it
-  // was never asked.
-  if (order.taken != 0) ++order.attempt;
+  ++order.attempt; // the manager takes any higher one
   order.taken = 0;
   order.note = "";
   order.next_ns = order.tries = order.ended_ns = 0;
@@ -218,12 +220,9 @@ std::vector<Order> of(const std::string &person) {
 }
 
 std::optional<Order> due() {
-  const std::vector<Order> found =
-      where("WHERE ended_ns = 0 AND asked_ns = 0 AND next_ns <= ? "
-            "ORDER BY next_ns, id LIMIT 1",
-            now());
-  if (found.empty()) return std::nullopt;
-  return found[0];
+  return one("WHERE ended_ns = 0 AND asked_ns = 0 AND next_ns <= ? "
+             "ORDER BY next_ns, id LIMIT 1",
+             now());
 }
 
 bool waits(const Order &order) {

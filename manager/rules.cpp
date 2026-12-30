@@ -249,6 +249,12 @@ bool in_use(const std::string &canister) {
                 canister) != 0;
 }
 
+// Whether it is the backend of a deployment, also of one that ended
+bool is_deployment(const std::string &canister) {
+  return number("SELECT count(*) FROM deployments WHERE canister = ?",
+                canister) != 0;
+}
+
 // Adds the deployment, or begins anew with one that had ended. Replies false
 // when something changed since the proposal, so that it cannot.
 bool add_deployment(const rules::Deployment &added) {
@@ -371,9 +377,7 @@ void carry_out(int64_t id) {
         now(), row.integer(4), id);
   } else if (kind == "hand_back") {
     // A canister by itself can have come into use since
-    if (number("SELECT count(*) FROM deployments WHERE canister = ?",
-               row.text(1)) == 0 &&
-        in_use(row.text(1))) {
+    if (!is_deployment(row.text(1)) && in_use(row.text(1))) {
       log("", name_of(id) + " is void: the canister is in use by now");
       end(id, "void");
       return;
@@ -564,9 +568,7 @@ int64_t propose_hand_back(const std::string &who, const std::string &self,
                           const std::vector<std::string> &controllers) {
   // One that is left of a setup, or in no deployment for another reason, goes
   // back by itself. A part goes only with its deployment.
-  const bool listed = number("SELECT count(*) FROM deployments WHERE "
-                             "canister = ?",
-                             canister) != 0;
+  const bool listed = is_deployment(canister);
   require(listed || !reserved(canister, self), canister + " is no canister");
   require(listed || !in_use(canister),
           "it is part of a deployment: name the backend");

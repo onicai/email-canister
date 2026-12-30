@@ -470,13 +470,18 @@ def passed(group: Group, backend_id: str, wasm: bytes) -> None:
     wait_until(there, "the last look at the new deployment", 300)
 
 
+def hand_back_of(group: Group, canister: str) -> str:
+    """The action that hands it back, to this test's identity"""
+    return (
+        f'hand_back = record {{ canister = principal "{canister}"; '
+        f'controllers = vec {{ principal "{group.me}" }} }}'
+    )
+
+
 def given_to_me(group: Group, backend_id: str) -> None:
     """Hands the deployment back, as only a controller may ask its parts"""
     before = group.newest()
-    group.settle(
-        f'hand_back = record {{ canister = principal "{backend_id}"; '
-        f'controllers = vec {{ principal "{group.me}" }} }}'
-    )
+    group.settle(hand_back_of(group, backend_id))
 
     def over() -> bool:
         group.ask("wake")

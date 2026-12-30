@@ -189,6 +189,7 @@ CREATE INDEX jobs_canister ON jobs(canister, id);
 CREATE INDEX jobs_proposal ON jobs(proposal);
 CREATE INDEX jobs_setup ON jobs(of) WHERE kind = 'setup';
 CREATE INDEX jobs_setups ON jobs(created_ns) WHERE kind = 'setup';
+CREATE INDEX job_targets ON job_parts(target);
 CREATE INDEX job_snapshots ON job_parts(delete_ns) WHERE delete_ns != 0;
 )sql";
 

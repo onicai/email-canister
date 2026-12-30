@@ -42,32 +42,33 @@ void require_valid(const setups::Setup &s, const std::string &self) {
 // The setup's row, and its last job
 struct Known {
   int64_t id{0};
+  int64_t attempt{0};
   std::string step;
   bool ended{false};
 };
 std::optional<Known> known(const std::string &creator, int64_t setup_number) {
-  Query row("SELECT s.id, j.step, j.ended_ns != 0 FROM setups s JOIN jobs j ON "
+  Query row("SELECT s.id, s.attempt, j.step, j.ended_ns != 0 FROM setups s "
+            "JOIN jobs j ON "
             "j.kind = 'setup' AND j.of = s.id WHERE s.creator = ? AND "
             "s.number = ? ORDER BY j.id DESC LIMIT 1",
             creator, setup_number);
   if (!row.next()) return std::nullopt;
-  return Known{row.integer(0), row.text(1), row.integer(2) != 0};
+  return Known{row.integer(0), row.integer(1), row.text(2),
+               row.integer(3) != 0};
 }
 
 } // namespace
 
 namespace setups {
 
-std::string request(const Setup &setup, const std::string &self, bool can_pay) {
+std::string request(const Setup &setup, int64_t attempt,
+                    const std::string &self, bool can_pay) {
   int64_t id = 0;
   if (const std::optional<Known> before = known(setup.creator, setup.number)) {
-    const Setup present = of(before->id);
-    Setup same = setup;
-    same.attempt = present.attempt;
-    require(same == present, "this number was for another deployment");
-    // An earlier attempt cannot come back, nor one be left out
-    require(setup.attempt >= present.attempt, "a later attempt was asked for");
-    if (setup.attempt == present.attempt || before->step == "done")
+    require(of(before->id) == setup, "this number was for another deployment");
+    // An earlier attempt cannot come back
+    require(attempt >= before->attempt, "a later attempt was asked for");
+    if (attempt == before->attempt || before->step == "done")
       return before->step;
     require(before->ended, "the attempt before has not ended yet");
     id = before->id;
@@ -87,11 +88,11 @@ std::string request(const Setup &setup, const std::string &self, bool can_pay) {
   if (id == 0) {
     run("INSERT INTO setups(creator, number, attempt, backend, webmail, "
         "domain, mail_domain) VALUES(?, ?, ?, ?, ?, ?, ?)",
-        setup.creator, setup.number, setup.attempt, setup.backend,
-        setup.webmail, setup.domain, setup.mail_domain);
+        setup.creator, setup.number, attempt, setup.backend, setup.webmail,
+        setup.domain, setup.mail_domain);
     id = db::last_insert_id(database::connection());
   } else {
-    run("UPDATE setups SET attempt = ? WHERE id = ?", setup.attempt, id);
+    run("UPDATE setups SET attempt = ? WHERE id = ?", attempt, id);
   }
   jobs::Job job;
   job.kind = jobs::k_setup;
@@ -105,7 +106,7 @@ std::string request(const Setup &setup, const std::string &self, bool can_pay) {
   // Not the domain: the log is public
   log(setup.creator, "asked for a new deployment, " + setup.backend +
                          ", with release " + release->version + ", attempt " +
-                         std::to_string(setup.attempt));
+                         std::to_string(attempt));
   return added.step;
 }
 
@@ -122,18 +123,17 @@ std::string backend_of(const std::string &creator, int64_t setup_number) {
 }
 
 Setup of(int64_t id) {
-  Query row("SELECT creator, number, attempt, backend, webmail, domain, "
+  Query row("SELECT creator, number, backend, webmail, domain, "
             "mail_domain FROM setups WHERE id = ?",
             id);
   require(row.next(), "the setup has no request");
   Setup setup;
   setup.creator = row.text(0);
   setup.number = row.integer(1);
-  setup.attempt = row.integer(2);
-  setup.backend = row.text(3);
-  setup.webmail = row.text(4);
-  setup.domain = row.text(5);
-  setup.mail_domain = row.text(6);
+  setup.backend = row.text(2);
+  setup.webmail = row.text(3);
+  setup.domain = row.text(4);
+  setup.mail_domain = row.text(5);
   return setup;
 }
 

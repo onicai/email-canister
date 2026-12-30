@@ -32,6 +32,8 @@ using orders::Order;
 
 namespace {
 
+using texts::refused;
+
 const uint64_t k_every_ns = 60 * k_second_ns;
 const __uint128_t k_trillion = 1'000'000'000'000;
 // What each new canister starts with, on top of what making it costs: the setup
@@ -131,14 +133,6 @@ IC_Task<IC_CallResult<IC_CallReply>> set_up_call(CandidTypeRecord wanted) {
   co_return co_await IC_Call::bounded_wait(
       CandidTypePrincipal{orders::manager()}, "set_up")
       .with_arg(wanted);
-}
-
-// Whether this call certainly changed nothing at the manager: it said no, or it
-// is stopped
-bool refused(const IC_CallError &error) {
-  return error.kind == IC_CallError::Kind::CallRejected &&
-         (error.reject_code == IC_RejectCode::CanisterReject ||
-          error.reject_code == IC_RejectCode::CanisterError);
 }
 
 // `taken` is what was known before this call: a manager that took the attempt in

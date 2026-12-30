@@ -134,15 +134,15 @@ void fill(jobs::Job &job) {
     run("INSERT INTO job_parts(job, part, target) SELECT ?, part, canister "
         "FROM parts WHERE deployment = ?",
         job.id, job.canister);
-  // A canister that is in no deployment, by itself
-  if (job.kind == k_hand_back)
+  if (job.kind == k_hand_back) {
+    // A canister that is in no deployment, by itself
     run("INSERT INTO job_parts(job, part, target) SELECT ?1, 0, ?2 WHERE NOT "
         "EXISTS (SELECT 1 FROM job_parts WHERE job = ?1)",
         job.id, job.canister);
-  if (job.kind == k_hand_back)
     run("UPDATE jobs SET part = (SELECT max(part) FROM job_parts WHERE "
         "job = ?1) WHERE id = ?1",
         job.id);
+  }
   const std::optional<Job> filled = one("WHERE id = ?", job.id);
   if (!filled) IC_API::trap("the job has no part");
   job = *filled;

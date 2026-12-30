@@ -212,9 +212,8 @@ void set_up() {
       attempt > static_cast<uint64_t>(INT64_MAX))
     IC_API::trap("the number is too large");
   asked.number = static_cast<int64_t>(number);
-  asked.attempt = static_cast<int64_t>(attempt);
   const std::string state = setups::request(
-      asked, g_self,
+      asked, static_cast<int64_t>(attempt), g_self,
       steps::can_pay(ic_api.get_canister_liquid_cycle_balance()));
   steps::wake();
   ic_api.to_wire(CandidTypeText{state});

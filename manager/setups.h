@@ -21,8 +21,7 @@ namespace setups {
 
 struct Setup {
   std::string creator;
-  int64_t number{0};  // the creator's own: the same request twice is one
-  int64_t attempt{1}; // a higher one tries again after a failure
+  int64_t number{0}; // the creator's own: the same request twice is one
   std::string backend;
   std::string webmail;
   std::string domain; // the canister of the bare domain
@@ -31,10 +30,12 @@ struct Setup {
   bool operator==(const Setup &) const = default;
 };
 
-// Asks for it, or how it goes when it was asked for already: queued, a step of
-// steps.cpp, done, failed or cancelled. Traps when it is refused: then nothing
-// was begun, and nothing of that attempt will be.
-std::string request(const Setup &setup, const std::string &self, bool can_pay);
+// Asks for it, where a higher attempt tries again after a failure. Or how it
+// goes when it was asked for already: queued, a step of steps.cpp, done, failed
+// or cancelled. Traps when it is refused: then nothing was begun, and nothing of
+// that attempt will be.
+std::string request(const Setup &setup, int64_t attempt,
+                    const std::string &self, bool can_pay);
 
 // The backend of this creator's deployment, once it is set up and as long as it
 // is under the manager. Traps otherwise.

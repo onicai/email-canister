@@ -29,6 +29,7 @@ from .manager_group import (
     given_to_me,
     going_on,
     group,
+    hand_back_of,
     listed,
     passed,
     real,
@@ -179,10 +180,7 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     assert "rror" not in called(group, parts[0], "claim_admin", f'("{CODE}")')
     assert linked(group, 1, "a code of somebody else") == "false"
     # A part goes back only with its deployment
-    alone = (
-        f'(variant {{ hand_back = record {{ canister = principal "{parts[1]}"; '
-        f'controllers = vec {{ principal "{group.me}" }} }} }})'
-    )
+    alone = f"(variant {{ {hand_back_of(group, parts[1])} }})"
     assert "name the backend" in group.call(MANAGER, "propose", alone)
     given_to_me(group, parts[0])
     assert "no longer under the manager" in linked(group, 1)
@@ -377,10 +375,7 @@ def test__what_is_left_of_a_setup_goes_back_to_people(
     parts, number_of = fresh(group), next(NUMBERS)
     group.fail("found", "ok crash", grace=5)
     assert asked(group, number_of, parts) == "queued"
-    hand_back = (
-        f'(variant {{ hand_back = record {{ canister = principal "{parts[0]}"; '
-        f'controllers = vec {{ principal "{group.me}" }} }} }})'
-    )
+    hand_back = f"(variant {{ {hand_back_of(group, parts[0])} }})"
     assert "part of a deployment" in group.call(MANAGER, "propose", hand_back)
     assert ended(group, parts[0]) == "failed"
     for part in parts:

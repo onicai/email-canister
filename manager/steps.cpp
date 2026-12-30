@@ -62,6 +62,7 @@ using database::number;
 using database::Query;
 using jobs::Job;
 using texts::plain;
+using texts::refused;
 
 namespace {
 
@@ -147,12 +148,6 @@ IC_Blob from_hex(const std::string &text) {
 bool lost(const IC_CallError &error) {
   return error.kind == IC_CallError::Kind::CallRejected &&
          error.reject_code == IC_RejectCode::SysUnknown;
-}
-
-bool refused(const IC_CallError &error) {
-  return error.kind == IC_CallError::Kind::CallRejected &&
-         (error.reject_code == IC_RejectCode::CanisterReject ||
-          error.reject_code == IC_RejectCode::CanisterError);
 }
 
 // Whether the canister is not the manager's to change, or not there
@@ -324,6 +319,20 @@ struct Unfit {
   std::string how;
   std::string why;
 };
+
+// The approved release whose wasm for this part the canister runs, or empty
+std::string known_version(const Job &job, const IC_CanisterStatus &status) {
+  Query row("SELECT version FROM known WHERE sha256 = ? AND program = ?",
+            runs(status), jobs::program_of(job.part));
+  return row.next() ? row.text(0) : "";
+}
+
+// Why the job's release does not take the place of this one, or empty
+std::string newer(const Job &job, const std::string &version) {
+  if (uploads::order_of(version) <= uploads::order_of(job.version)) return "";
+  return "it runs " + version + ", which is newer";
+}
+
 Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
   const std::optional<rollout::Release> release = rollout::present();
   if (!release || release->proposal != job.proposal)
@@ -332,12 +341,11 @@ Unfit unfit(const Job &job, const IC_CanisterStatus &status) {
     return {"failed", "it is not running"};
   const std::string present = runs(status);
   if (present == job.wanted()) return {"check", ""};
-  Query known("SELECT version FROM known WHERE sha256 = ? AND program = ?",
-              present, jobs::program_of(job.part));
-  if (!known.next())
+  const std::string version = known_version(job, status);
+  if (version.empty())
     return {"failed", "it runs a wasm that is no approved release: " + present};
-  if (uploads::order_of(known.text(0)) > uploads::order_of(job.version))
-    return {"cancelled", "it runs " + known.text(0) + ", which is newer"};
+  if (const std::string why = newer(job, version); !why.empty())
+    return {"cancelled", why};
   if (status.settings.snapshot_visibility.kind !=
       IC_Visibility::Kind::Controllers)
     return {"failed", "others than its controllers can read its snapshots, and "
@@ -1422,12 +1430,9 @@ IC_Task<bool> vet(Job job, IC_CanisterStatus status, uint64_t run) {
 // empty. A canister without one is new.
 std::string not_older(const Job &job, const IC_CanisterStatus &status) {
   if (!status.module_hash) return "";
-  Query known("SELECT version FROM known WHERE sha256 = ? AND program = ?",
-              runs(status), jobs::program_of(job.part));
-  if (!known.next()) return "it runs a wasm that is no approved release";
-  if (uploads::order_of(known.text(0)) > uploads::order_of(job.version))
-    return "it runs " + known.text(0) + ", which is newer";
-  return "";
+  const std::string version = known_version(job, status);
+  if (version.empty()) return "it runs a wasm that is no approved release";
+  return newer(job, version);
 }
 
 // The first installation, or the upgrade of what an earlier attempt installed.
@@ -1651,6 +1656,12 @@ IC_Task<bool> step(uint64_t run) {
   if (job.step == "try") co_return co_await try_it(job, run);
   if (job.step == "look") co_return co_await look(job, *status, run);
   if (job.step == "reserve") co_return co_await reserve(job, *status, run);
+  // What an earlier attempt installed needs no wasm: found leaves it
+  if (job.step == "send" && job.kind == jobs::k_setup &&
+      runs(*status) == job.wanted()) {
+    jobs::go(job, "found");
+    co_return true;
+  }
   if (job.step == "send") co_return co_await send(job, run);
   if (job.step == "stop" || job.step == "undo_stop")
     co_return co_await stop(job, *status, run);

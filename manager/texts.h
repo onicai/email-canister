@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "ic_async.h"
+
 namespace texts {
 
 // What the manager wants of a new canister, at least: a freezing threshold in
@@ -24,5 +26,9 @@ bool nobody(const std::string &principal);
 
 // For the log and the pages, whatever another canister said
 std::string plain(const std::string &text);
+
+// Whether this call certainly changed nothing: the canister said no, or it is
+// stopped
+bool refused(const IC_CallError &error);
 
 } // namespace texts
