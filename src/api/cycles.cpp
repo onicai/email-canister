@@ -175,8 +175,9 @@ std::optional<Cycles> excess_of(Count &count, const Reading &reading,
     // What was used while the network was read is in neither number, and would
     // look like an excess for good. So the start takes the higher balance.
     // Calls that are open at this moment hold cycles, which come back when
-    // they end and would look like an excess too. So as much as several of them can hold, which like all prices goes by the size of the subnet,
-    // is let through once.
+    // they end and would look like an excess too. So as much as several of them
+    // can hold, which like all prices goes by the size of the subnet, is let
+    // through once.
     count.start =
         now + static_cast<__int128_t>(std::max(before, balance) - balance +
                                       IC_API::cost_create_canister() / 2);
