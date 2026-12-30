@@ -352,7 +352,6 @@ def test__another_attempt_uses_the_same_canisters(group: Group, creator: str) ->
     assert asked(group, number_of, parts) == "failed"
     other = asked(group, number_of, parts, mail_domain="example.org", attempt=2)
     assert "was for another deployment" in other
-    # It counts for the limit of a day like a new one
     group.change(new_per_day="0 : nat64")
     assert "the limit of new" in asked(group, number_of, parts, attempt=2)
     group.change(new_per_day="100 : nat64")
@@ -361,6 +360,13 @@ def test__another_attempt_uses_the_same_canisters(group: Group, creator: str) ->
     assert number(job_of(group, parts[0]), "id") > before
     assert "a later attempt" in asked(group, number_of, parts, attempt=1)
     assert asked(group, number_of, parts, attempt=3) == "done"
+    # Each attempt counts for the limit of a day, not each deployment
+    page = "(record { before = null; limit = 100 : nat64 })"
+    jobs = [outer(each) for each in records(group.ask("upgrades", page))]
+    attempts = sum('kind = "setup"' in each for each in jobs)
+    group.change(new_per_day=f"{attempts} : nat64")
+    assert "the limit of new" in asked(group, next(NUMBERS), fresh(group))
+    group.change(new_per_day="100 : nat64")
     here = listed(group, parts[0])
     assert all(part in here for part in parts)
     passed(group, parts[0], real("backend", FIRST))
