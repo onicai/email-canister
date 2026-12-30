@@ -273,7 +273,9 @@ def test__one_that_cannot_be_its_own_controller_passes(
     # People can go back meanwhile, as before it: here there is no snapshot
     restore = f"(variant {{ restore = {group.newest()} : nat64 }})"
     assert "no snapshot" in group.call(MANAGER, "propose", restore)
+    assert "ended_ns = null" in group.job(), "that was after the step"
     assert group.ended() == "done", group.job()
+    assert ("its status: " in group.events()) == silent
     assert controllers(group, parts[0]) == {group.ids[MANAGER]}
     assert f"{parts[0]} is no controller of itself" in group.events()
     assert not group.paused()

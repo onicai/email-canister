@@ -36,8 +36,9 @@ type Settings = record {
   // The canister that tops up every deployment and reports that to it, and the
   // one that gets most of the cycles that come to it in another way: see
   // add_cycles of the backend. Given as the sender is, and with null each keeps
-  // its own. With a payer, a backend that only the manager controls becomes a
-  // controller of itself too, as it can count its cycles only then.
+  // its own. Another payer goes on from the totals of the one before. With a
+  // payer, a backend that only the manager controls becomes a controller of
+  // itself too, as it can count its cycles only then.
   payer : opt principal;
   excess_to : opt principal; // not without a payer
 };

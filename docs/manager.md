@@ -133,6 +133,7 @@ The settings can name a **payer** (`payer`): one canister that tops every deploy
 - **Where people control a backend too**, the manager leaves its controllers alone. They add it with `icp canister settings update <backend> --add-controller <backend>`.
 - **Begin without `excess_to`.** The reports then only tell what came in another way, and take nothing. Look at them for some days before you name the canister.
 - New settings reach a deployment with its next upgrade only. To change one at once, a controller of it calls `set_payer`.
+- **Another payer** goes on from the total that the one before reported to each deployment, as a backend refuses a lower one. So take these totals over first: the reply to a report has them.
 - Taking either out of the settings changes no deployment. To end it, a controller calls `set_payer` without them, or name another canister and wait for the next upgrade.
 - `hand_back` sets all controllers, so the backend is no controller of itself any more, and counts nothing. It still has the payer: its new controllers end that with `set_payer '(record { payer = null; excess_to = null })'`, or add the backend to its controllers and go on. When the manager gets the deployment back while they still control it, they do the latter too.
 - It takes the approvals and the wait of `settings`. As with the sending canister, change it only while no release is on its way.
