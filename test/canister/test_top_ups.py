@@ -187,11 +187,11 @@ def test__what_the_cycles_went_to(counting: Deployment) -> None:
     assert used("storage") > 0
 
 
-@pytest.mark.parametrize("frozen", [T, 4 * T], ids=["low", "out"])
+@pytest.mark.parametrize("frozen", [T, 7 * T // 2], ids=["low", "out"])
 def test__a_webmail_that_runs_low_gets_cycles(
     frozen: int, counting: Deployment
 ) -> None:
-    """Of its 2.5T it cannot use as much, or nothing at all"""
+    """It has 3T, of which it cannot use so much, or nothing at all until then"""
     deployment = counting
     webmail = created(deployment.identity)
     icp(
@@ -200,6 +200,7 @@ def test__a_webmail_that_runs_low_gets_cycles(
         *("--args", settings(backend=f'principal "{deployment.own}"')),
         identity=deployment.identity,
     )
+    before = deployment.cycles(webmail)
     status = icp("canister", "status", webmail, identity=deployment.identity)
     found = re.search(r"Idle cycles burned per day: ([\d_,]+)", status)
     assert found, status
@@ -209,7 +210,6 @@ def test__a_webmail_that_runs_low_gets_cycles(
         *("--freezing-threshold", str(threshold)),
         identity=deployment.identity,
     )
-    before = deployment.cycles(webmail)
     # The first report of a new count is the day's
     become = f'payer = opt principal "{deployment.payer}"; excess_to = null'
     call("set_payer", "(record { payer = null; excess_to = null })")
@@ -229,8 +229,7 @@ def test__a_webmail_that_runs_low_gets_cycles(
         *("canister", "call", webmail, "cycles", "()", "--query"),
         identity=deployment.identity,
     )
-    assert "balance" not in told
-    assert frozen > T or "the backend only" in told, told
+    assert "the backend only" in told, told
 
 
 def test__a_report_waits_while_an_upgrade_is_checked(deployment: Deployment) -> None:
