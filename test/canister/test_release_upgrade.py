@@ -30,7 +30,7 @@ to Trash.
 From v1.2.4 also as a canister that upgrades others does it: with a snapshot, a
 hold and the deployment's settings in the upgrade's argument. During the hold
 the mail can be read, and the snapshot brings v1.2.4 back with its mail, which
-goes on by itself and can be upgraded again.
+goes on by itself and can be upgraded again. So does a snapshot of this build.
 
 An invitation that an aligned DKIM signature keys by its From domain stores
 that domain where an envelope's goes. Such an invitation is not made or
@@ -587,20 +587,29 @@ def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
         assert birds() == mails
         assert "code = 451" in deliver("Held lapwing", "<held@sender.example>")
 
+    def snapshot() -> str:
+        icp("canister", "stop", CANISTER_NAME, identity=identity)
+        taken = icp(
+            *("canister", "snapshot", "create", CANISTER_NAME, "--quiet"),
+            identity=identity,
+        )
+        icp("canister", "start", CANISTER_NAME, identity=identity)
+        return taken.strip()
+
+    def restored(taken: str) -> None:
+        icp("canister", "stop", CANISTER_NAME, identity=identity)
+        for step in ("restore", "delete"):
+            icp("canister", "snapshot", step, CANISTER_NAME, taken, identity=identity)
+        icp("canister", "start", CANISTER_NAME, identity=identity)
+
     reinstall(identity, download(tmp_path, LAST_RELEASE))
     brought("First")
     assert birds() == 1
-    icp("canister", "stop", CANISTER_NAME, identity=identity)
-    snapshot = icp(
-        "canister", "snapshot", "create", CANISTER_NAME, "--quiet", identity=identity
-    ).strip()
-    icp("canister", "start", CANISTER_NAME, identity=identity)
+    before = snapshot()
     upgraded(1)
 
     # Back to the release and the mail from before, without anything else
-    icp("canister", "stop", CANISTER_NAME, identity=identity)
-    icp("canister", "snapshot", "restore", CANISTER_NAME, snapshot, identity=identity)
-    icp("canister", "start", CANISTER_NAME, identity=identity)
+    restored(before)
     status = icp("canister", "status", CANISTER_NAME, identity=identity)
     assert LAST_RELEASE[1] in status
     assert bridge not in call("admin_settings")
@@ -608,7 +617,7 @@ def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
     # What the sender's server tries again comes in, and new mail
     brought("Held")
     brought("Second")
-    icp("canister", "snapshot", "delete", CANISTER_NAME, snapshot, identity=identity)
+    assert birds() == 3
 
     upgraded(3)
     assert call("upgrade_finish") == "()"
@@ -617,3 +626,12 @@ def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
     assert birds() == 4
     # Null without a payer
     assert "(null)" not in call("admin_cycles")
+
+    # Back from a later upgrade to this build, which goes on by itself too
+    before = snapshot()
+    upgraded(4)
+    restored(before)
+    assert "held_until_ns = null" in health()
+    assert birds() == 4
+    brought("Fourth")
+    assert birds() == 5
