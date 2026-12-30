@@ -244,6 +244,7 @@ def test__a_new_deployment_counts_its_cycles(group: Group, creator: str) -> None
     assert asked(group, number_of, parts, attempt=2) == "queued"
     assert ended(group, parts[0]) == "done", job_of(group, parts[0])
     passed(group, parts[0], real("backend", FIRST))
+    assert group.ended() == "done", group.job()
     assert controllers(group, parts[0]) == {manager, parts[0]}
     assert controllers(group, parts[1]) == controllers(group, parts[2]) == {manager}
     told = report(group, parts[0])
@@ -257,14 +258,22 @@ def test__a_new_deployment_counts_its_cycles(group: Group, creator: str) -> None
     gives_excess_away(group, parts[0])
 
 
+@pytest.mark.parametrize("silent", [False, True], ids=["refused", "no status"])
 def test__one_that_cannot_be_its_own_controller_passes(
-    group: Group, creator: str
+    group: Group, creator: str, silent: bool
 ) -> None:
     parts = fresh(group)
     group.fail("own", " ".join(["refuse"] * 5), grace=5)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "done", job_of(group, parts[0])
     passed(group, parts[0], real("backend", FIRST))
+    wait_until(lambda: group.at("own"), "the step after the last look")
+    if silent:
+        group.fail(f"status {parts[0]}", " ".join(["vanish"] * 5), grace=5)
+    # People can go back meanwhile, as before it: here there is no snapshot
+    restore = f"(variant {{ restore = {group.newest()} : nat64 }})"
+    assert "no snapshot" in group.call(MANAGER, "propose", restore)
+    assert group.ended() == "done", group.job()
     assert controllers(group, parts[0]) == {group.ids[MANAGER]}
     assert f"{parts[0]} is no controller of itself" in group.events()
     assert not group.paused()

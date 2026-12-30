@@ -1243,11 +1243,11 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
     jobs::turn_to(job, next, "watch");
     co_return true;
   }
+  if (well) rollout::passes(job);
   if (well && rules::present().payer) {
     jobs::turn_to(job, jobs::k_backend, "own");
     co_return true;
   }
-  if (well) rollout::passes(job);
   // One that ran the release before the manager came, and that is too old for
   // the check, says nothing about the others: it does not pass, nor pause them
   const bool untouched = jobs::part_after(job, -1, jobs::Among::Changed) < 0;
@@ -1255,36 +1255,41 @@ IC_Task<bool> watch(Job job, IC_CanisterStatus status, uint64_t run) {
   co_return true;
 }
 
+// The backend stays as it is, which is no fault of the release: that has passed
+bool not_own(Job &job, const std::string &why) {
+  database::log("", job.on +
+                        " is no controller of itself, so it counts no "
+                        "cycles: " +
+                        plain(why));
+  job.note.clear();
+  jobs::end(job, "done");
+  return true;
+}
+
 // The IC tells what a canister has used only to its controllers, and a backend
 // with a payer goes by that. Where people control the backend too, they decide
-// whether it gets this. A failure is no fault of the release.
+// whether it gets this.
 IC_Task<bool> own(Job job, IC_CanisterStatus status, uint64_t run) {
   const std::vector<std::string> only = {g_self};
-  const bool wanted = status.settings.controllers == only;
-  if (wanted && job.tries < k_max_tries) {
-    // Counted before the call, as a trap undoes what follows it
-    ++job.tries;
-    jobs::save(job);
-    IC_CanisterSettings settings;
-    settings.controllers = {g_self, job.on};
-    auto given = co_await made(
-        job.step, IC_Management::update_settings(CandidTypePrincipal{job.on},
-                                                 std::move(settings)));
-    if (gone(run)) co_return false;
-    if (given) co_return true; // the next look at the facts goes on
-    job.note = plain(given.error().to_string());
-    jobs::again(job, soon(30));
-    co_return false;
+  if (status.settings.controllers != only) {
+    job.note.clear();
+    jobs::end(job, "done");
+    co_return true;
   }
-  if (wanted)
-    database::log("", job.on +
-                          " is no controller of itself, so it counts no "
-                          "cycles: " +
-                          job.note);
-  job.note.clear();
-  rollout::passes(job);
-  jobs::end(job, "done");
-  co_return true;
+  if (job.tries >= k_max_tries) co_return not_own(job, job.note);
+  // Counted before the call, as a trap undoes what follows it
+  ++job.tries;
+  jobs::save(job);
+  IC_CanisterSettings settings;
+  settings.controllers = {g_self, job.on};
+  auto given = co_await made(
+      job.step, IC_Management::update_settings(CandidTypePrincipal{job.on},
+                                               std::move(settings)));
+  if (gone(run)) co_return false;
+  if (given) co_return true; // the next look at the facts goes on
+  job.note = plain(given.error().to_string());
+  jobs::again(job, soon(30));
+  co_return false;
 }
 
 IC_Task<bool> look_back(Job job, uint64_t run) {
@@ -1642,6 +1647,7 @@ IC_Task<bool> step(uint64_t run) {
                            job.step == "hand_back" || job.step == "watch" ||
                            job.step == "own";
     if (++job.unseen >= k_max_tries && (untouched || dismissed)) {
+      if (job.step == "own" && !dismissed) co_return not_own(job, why);
       // A webmail that is not the manager's any more cannot keep the backend
       // from being handed back
       if (job.step == "hand_back" && dismissed && job.part != jobs::k_backend) {
