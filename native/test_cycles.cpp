@@ -980,7 +980,7 @@ void test_what_to_tell_the_admins() {
   const std::string admin = "(principal \"rrkah-fqaaa-aaaaa-aaaaq-cai\")";
   begin(test);
   expect(test, report(test, 0), "dns_wrong_since_ns = null");
-  check(test, db::set_setting("names_wrong_since_ns", "5"), "not stored");
+  check(test, db::set_setting("names_wrong_since_ns", "5 mx"), "not stored");
   CALL(test, admin_add_admin, admin, CONTROLLER);
   CALL(test, admin_create_mailbox,
        "(record { local = \"told\"; quota_bytes = null; first_member = opt " +

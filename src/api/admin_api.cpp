@@ -122,7 +122,7 @@ void admin_set_bridge() {
   ic_api.from_wire(CandidTypePrincipal{&bridge});
   const bool another = bridge != store::bridge();
   if (!store::set_bridge(bridge)) IC_API::trap("could not store the bridge");
-  if (another) names::begin(); // it may need records of its own
+  if (another) names::begin(true); // it may need records of its own
   ic_api.to_wire();
 }
 

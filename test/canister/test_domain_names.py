@@ -91,6 +91,10 @@ class Deployment:
             identity=self.identity,
         )
 
+    def upgrade(self, changed: str) -> None:
+        argument = f"(record {{ hold_seconds = 0 : nat64; {changed} }})"
+        assert upgrade(self.identity, args=argument, args_format="candid") == ""
+
     def answer(self, asked: str, status: int, body: bytes) -> None:
         argument = f'("{asked}", {status} : nat64, blob "{candid_blob(body)}")'
         assert call("dev_names_answer", argument) == "()"
@@ -202,6 +206,12 @@ def state_of(told: str, name: str) -> str:
     raise AssertionError(f"no {name} in {told}")
 
 
+def wrong_since(told: str) -> Optional[int]:
+    found = re.search(r"\bwrong_since_ns = (?:null|opt \(([\d_]+))", told)
+    assert found, told
+    return int(found[1].replace("_", "")) if found[1] else None
+
+
 def listed(told: str, field: str) -> List[str]:
     """A list of texts, wherever the reply has the field"""
     found = re.search(rf"\b{field} = (?:opt )?vec \{{(.*?)\}}", told, re.S)
@@ -280,6 +290,9 @@ def test__a_website_elsewhere_names_the_mail_server(built: Deployment) -> None:
     built.all_ready()
     built.unknown(DOMAIN)
     assert "not registered" in state_of(built.check(), DOMAIN)
+    built.registered(DOMAIN, OTHER)
+    built.registered(DOMAIN, OTHER, "registering")
+    assert state_of(built.check(), DOMAIN) == "registering: "
     built.registered(DOMAIN, OTHER)
     built.answer(f"GET {FILE}", 404, b"<html>")
     assert "does not answer with" in state_of(built.check(), DOMAIN)
@@ -376,48 +389,73 @@ def test__what_is_repaired_is_not_wrong_any_more(
     built.all_ready()
     # What the bridge has yet to look for is not wrong
     says("preparing", CNAME % "false")
-    assert "wrong_since_ns = null" in built.check()
+    assert wrong_since(built.check()) is None
     says("records", CNAME % "false")
-    since = re.search(r"wrong_since_ns = opt \(([\d_]+)", built.check())
+    since = wrong_since(built.check())
     assert since
-    # Nor by a pause, or a registration that is tried again
+    # Nor is it repaired by a pause, or by a new look
     says("paused", CNAME % "false")
-    assert since[0] in built.check()
+    assert wrong_since(built.check()) == since
     says("preparing", CNAME % "false")
-    assert since[0] in built.check()
-    says("paused", CNAME % "true")
-    built.registered(MAIL, built.webmail, "registering")
-    assert since[0] in built.check()
-    built.registered(MAIL, built.webmail)
+    assert wrong_since(built.check()) == since
     # Nothing is sent for now, but no record is wrong
-    told = built.check()
-    assert "wrong_since_ns = null" in told and " ready = true" not in told
-    # The service itself can fail, with records that are right
-    says("paused", CNAME % "false")
-    assert "wrong_since_ns = opt" in built.check()
     says("paused", CNAME % "true")
-    built.registered(MAIL, built.webmail, "An unexpected error occurred")
     told = built.check()
-    assert state_of(told, MAIL).startswith("failed: ")
-    assert "wrong_since_ns = null" in told
-    # It keeps a name whose record went away
-    built.registered(MAIL, built.webmail)
+    assert wrong_since(told) is None and " ready = true" not in told
+    # The service keeps a name whose record went away
     missing = f"missing DNS CNAME record from {MAIL}."
     built.service(f"{MAIL}/validate", 422, errors=f"unprocessable_entity: {missing}")
     told = built.check()
     assert state_of(told, MAIL) == f"records: {missing}"
-    since = re.search(r"wrong_since_ns = opt \(([\d_]+)", told)
+    since = wrong_since(told)
     assert since
-    # and no answer about its records does not repair them
+    # No answer about its records does not repair them, nor does a registration
     built.answer(f"GET {SERVICE}{MAIL}/validate", 500, b"")
     told = built.check()
-    assert since[0] in told and state_of(told, MAIL) == "ready: "
-    # and neither does an upgrade to another bridge
-    argument = (
-        f'(record {{ hold_seconds = 0 : nat64; bridge = opt principal "{OTHER}" }})'
-    )
-    assert upgrade(built.identity, args=argument, args_format="candid") == ""
-    assert since[0] in call("admin_names")
+    assert wrong_since(told) == since and state_of(told, MAIL) == "ready: "
+    built.registered(MAIL, built.webmail, "registering")
+    assert wrong_since(built.check()) == since
+    # The service itself can fail, with records that are right
+    built.valid(MAIL, built.webmail)
+    built.registered(MAIL, built.webmail, "An unexpected error occurred")
+    told = built.check()
+    assert state_of(told, MAIL).startswith("failed: ")
+    assert wrong_since(told) is None
+
+
+def test__each_part_is_wrong_since_its_own_day(built: Deployment, stub_id: str) -> None:
+    built.install(managed=True, bridge=stub_id)
+    built.all_ready()
+    says("records", CNAME % "false")
+    sending = wrong_since(built.check())
+    missing = f"missing DNS CNAME record from {MAIL}."
+    built.service(f"{MAIL}/validate", 422, errors=f"unprocessable_entity: {missing}")
+    assert sending and wrong_since(built.check()) == sending, "the oldest one"
+    # Another bridge has only its own part anew, by a call or by an upgrade
+    call("admin_set_bridge", f'(principal "{OTHER}")')
+    name = wrong_since(call("admin_names"))
+    assert name and name > sending
+    call("admin_set_bridge", f'(principal "{stub_id}")')
+    assert wrong_since(built.check()) == name
+    built.upgrade(f'bridge = opt principal "{OTHER}"')
+    assert wrong_since(call("admin_names")) == name
+    built.all_ready()
+    assert wrong_since(built.check()) is None
+    # One that never answers does not keep what was repaired elsewhere
+    built.hosts(f"MX {DOMAIN}", ["10 mx.elsewhere.example."])
+    assert wrong_since(built.check())
+    built.answer(f"GET {SERVICE}{MAIL}", 500, b"")
+    built.hosts(f"MX {DOMAIN}", HOSTS)
+    assert wrong_since(built.check()) is None
+    # Without the webmail's answer its names are not looked at, nor repaired
+    built.all_ready()
+    built.service(f"{MAIL}/validate", 422, errors=f"unprocessable_entity: {missing}")
+    name = wrong_since(built.check())
+    built.upgrade(f'webmail = opt principal "{OTHER}"')
+    built.all_ready()
+    told = built.check()
+    assert "did not say which addresses" in told
+    assert name and wrong_since(told) == name
 
 
 def test__often_until_every_answer_came(built: Deployment) -> None:

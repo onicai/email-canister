@@ -104,14 +104,31 @@ bool leads_to(const Hosts &found, const Hosts &gateway) {
          std::includes(can.begin(), can.end(), has.begin(), has.end());
 }
 
-// Also while it is paused, as the record is still missing then
-bool sending_wrong(const Sending &s) {
-  return s.state == k_records || s.state == k_website ||
-         (s.state == k_paused && std::any_of(s.records.begin(), s.records.end(),
-                                             [](const SendingRecord &r) {
-                                               return r.needed && !r.found;
-                                             }));
+// Whether a record or the website must be repaired: none when that is not known,
+// as something did not answer or is under way. Not the opposite of ready, as
+// the service can fail with records that are right.
+std::optional<bool> is_wrong(const Name &n) {
+  if (n.state == k_records || n.state == k_website) return true;
+  if (n.state == k_unknown || n.state == k_registering || n.unsure)
+    return std::nullopt;
+  return false;
 }
+
+// Also while it is paused, as the record is still missing then
+std::optional<bool> is_wrong(const Sending &s) {
+  if (s.state == k_records || s.state == k_website ||
+      (s.state == k_paused && std::any_of(s.records.begin(), s.records.end(),
+                                          [](const SendingRecord &r) {
+                                            return r.needed && !r.found;
+                                          })))
+    return true;
+  if (s.state == k_unknown || s.state == k_preparing) return std::nullopt;
+  return false;
+}
+
+// The parts that are no name; a name has a dot
+const char *const k_mx = "mx";
+const char *const k_sending = "sending";
 
 struct Found {
   std::vector<Name> names;
@@ -129,29 +146,43 @@ struct Found {
            std::all_of(names.begin(), names.end(),
                        [](const Name &n) { return n.state == k_ready; });
   }
-  // What a record or the website can repair. Not the opposite of ready, as
-  // something may be under way, or the service may fail with right records.
-  [[nodiscard]] bool wrong() const {
-    return (mx_wanted && mx_found && !mx_ready()) ||
-           (sending && sending_wrong(*sending)) ||
-           std::any_of(names.begin(), names.end(), [](const Name &n) {
-             return n.state == k_records || n.state == k_website;
-           });
+  // Whether each part is wrong; a name is a part of its own
+  [[nodiscard]] std::map<std::string, std::optional<bool>> parts() const {
+    std::map<std::string, std::optional<bool>> out;
+    out[k_mx] =
+        mx_wanted && mx_found ? std::optional(!mx_ready()) : std::nullopt;
+    if (sending) out[k_sending] = is_wrong(*sending);
+    for (const Name &n : names)
+      out[n.name] = is_wrong(n);
+    return out;
   }
   // Something did not answer, or is under way: it can still turn out wrong
   [[nodiscard]] bool undecided() const {
-    return !problem.empty() || !mx_wanted || !mx_found ||
-           (sending &&
-            (sending->state == k_unknown || sending->state == k_preparing)) ||
-           std::any_of(names.begin(), names.end(), [](const Name &n) {
-             return n.state == k_unknown || n.state == k_registering ||
-                    n.unsure;
-           });
+    const auto all = parts();
+    return !problem.empty() ||
+           std::any_of(all.begin(), all.end(),
+                       [](const auto &part) { return !part.second; });
   }
 };
 
-// Since when something is wrong; empty when nothing is
+// Since when each part is wrong that is: "<ns> <part>", one to a line
 const char *const k_wrong_since = "names_wrong_since_ns";
+
+using Since = std::map<std::string, uint64_t>;
+
+Since read_since() {
+  Since out;
+  for (const std::string &line : split_lines(db::setting(k_wrong_since)))
+    out[line.substr(line.find(' ') + 1)] = std::stoull(line);
+  return out;
+}
+
+bool keep_since(const Since &since) {
+  std::vector<std::string> lines;
+  for (const auto &[part, ns] : since)
+    lines.push_back(std::to_string(ns) + " " + part);
+  return db::set_setting(k_wrong_since, join_lines(lines));
+}
 
 const char *const k_not_told =
     "this deployment was not told the ids of its other canisters";
@@ -349,6 +380,10 @@ IC_Task<Name> look_at_website(std::string host) {
   out.name = host;
   const Said known = co_await ask_service(host);
   if (known.status != 200 && known.status != 404) co_return out;
+  if (known.state == "registering") {
+    out.state = k_registering;
+    co_return out;
+  }
   if (known.status == 404 || known.state != "registered") {
     out.state = k_website;
     out.problem = "The name is not registered with the Internet Computer's "
@@ -492,14 +527,23 @@ IC_Task<std::optional<Sending>> ask_bridge(std::string domain) {
   co_return unknown;
 }
 
-// What is wrong stays so until a check that got all its answers finds nothing
+// A part that is wrong stays so until its own answer says that it is right
 void keep_since_when() {
-  const bool wrong = g_found.wrong();
-  if ((!wrong && g_found.undecided()) ||
-      wrong == !db::setting(k_wrong_since).empty())
-    return;
-  db::set_setting(k_wrong_since,
-                  wrong ? std::to_string(g_found.checked_ns) : "");
+  const Since before = read_since();
+  const auto parts = g_found.parts();
+  Since now;
+  for (const auto &[part, wrong] : parts) {
+    const auto known = before.find(part);
+    const bool was = known != before.end();
+    if (wrong.value_or(was))
+      now[part] = was ? known->second : g_found.checked_ns;
+  }
+  // Without the webmail's answer its names were not looked at
+  if (!g_found.problem.empty()) {
+    for (const auto &each : before)
+      if (!parts.contains(each.first)) now.insert(each);
+  }
+  if (now != before) keep_since(now);
 }
 
 // One check of everything. Only one runs at a time, but for one that is void, as
@@ -652,19 +696,29 @@ void start(const std::string &self) {
 }
 
 std::optional<uint64_t> wrong_since() {
-  const std::string text = db::setting(k_wrong_since);
-  if (text.empty()) return std::nullopt;
-  return std::stoull(text);
+  std::optional<uint64_t> first;
+  for (const auto &[part, ns] : read_since())
+    first = std::min(first.value_or(ns), ns);
+  return first;
 }
 
-void begin() {
+bool count_anew(bool other_bridge) {
+  Since since;
+  if (other_bridge) {
+    since = read_since();
+    since.erase(k_sending);
+  }
+  return db::set_setting("names_since_ns", std::to_string(IC_API::time())) &&
+         keep_since(since);
+}
+
+void begin(bool other_bridge) {
   // What was found, or is being asked, may be about another domain
   g_found = Found{};
   g_running_since = 0;
   ++g_check;
   if (webmail().empty()) return;
-  if (!db::set_setting("names_since_ns", std::to_string(IC_API::time())) ||
-      !db::set_setting(k_wrong_since, ""))
+  if (!count_anew(other_bridge))
     IC_API::trap("could not begin the checks of the domain's records");
   arm();
 }
