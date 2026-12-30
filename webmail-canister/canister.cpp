@@ -75,6 +75,14 @@ void set_look() {
   ic_api.to_wire();
 }
 
+void set_website() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_controller_or_backend(ic_api);
+  settings::keep_website(ic_api.get_B_in());
+  start(ic_api);
+  ic_api.to_wire();
+}
+
 // The look in force, for whoever changes a part of it
 void look() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);

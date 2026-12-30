@@ -52,7 +52,7 @@ struct Settings {
   std::string backend, network;
   std::vector<std::string> domains;
   std::optional<std::string> mail_domain;
-  // One of the two
+  // One of the two. The website is a bare domain's, empty while it has none.
   std::optional<Look> look;
   std::optional<std::string> website;
 };
@@ -65,11 +65,13 @@ struct Settings {
 std::string content_type(const std::string &file);
 
 // Keep an argument as it came over the wire: the first installation's, and
-// the ones of set_domains and set_look, which take the place of its parts.
+// the ones of set_domains, set_look and set_website, which take the place of
+// its parts.
 // Nothing is checked before read().
 void keep_first(const VecBytes &argument);
 void keep_domains(const VecBytes &argument);
 void keep_look(const VecBytes &argument);
+void keep_website(const VecBytes &argument);
 
 // A look as set_look takes it
 CandidTypeRecord to_candid(const Look &look);
