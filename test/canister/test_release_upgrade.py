@@ -179,6 +179,14 @@ def download(
     return wasm
 
 
+@pytest.fixture(scope="module", autouse=True)
+def canister(network: str, identity: str) -> None:
+    """There to be reinstalled, also when this module runs alone, with the cycles
+    for a snapshot"""
+    icp("deploy", CANISTER_NAME, "--mode", "reinstall", "--yes", identity=identity)
+    icp("canister", "top-up", "--amount", "20t", CANISTER_NAME, identity=identity)
+
+
 @pytest.fixture(scope="module")
 def release_wasm(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return download(tmp_path_factory.mktemp("release"), SCHEMA_RELEASE)
