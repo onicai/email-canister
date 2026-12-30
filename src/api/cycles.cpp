@@ -452,16 +452,20 @@ CandidTypeRecord status_now(IC_API &ic_api, const std::string &problem) {
   const Status s = read_status();
   const Used used = cycles::use(given_lately());
   const Cycles balance = ic_api.get_canister_self_cycle_balance();
-  const Cycles kept = s.reserve + s.excess.value_or(0);
+  // Unknown while the excess is: it could be most of the balance
+  std::optional<uint64_t> days_left;
+  if (s.excess) {
+    const Cycles kept = s.reserve + *s.excess;
+    days_left = cycles::days_left(balance > kept ? balance - kept : 0,
+                                  used.per_day, s.idle_day);
+  }
   CandidTypeRecord r;
   r.append("at_ns", CandidTypeNat64{s.at_ns});
   r.append("total", CandidTypeNat{read_count().total});
   r.append("balance", CandidTypeNat{balance});
   r.append("reserve", CandidTypeNat{s.reserve});
   r.append("excess", CandidTypeOptNat{s.excess});
-  r.append("days_left",
-           CandidTypeOptNat64{cycles::days_left(
-               balance > kept ? balance - kept : 0, used.per_day, s.idle_day)});
+  r.append("days_left", CandidTypeOptNat64{days_left});
   r.append("problem", CandidTypeText{problem});
   r.append("used", record(used));
   r.append("penalties", CandidTypeVecOf(record(Penalty{}), penalties));

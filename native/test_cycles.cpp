@@ -517,6 +517,13 @@ void test_time_left() {
   reply = CALL(test, admin_cycles, "()", CONTROLLER);
   expect_equal(test, field(reply, "days_left"), "0");
   TRAPS(test, admin_cycles, "()", USER_B, "admins only");
+  // The excess could be most of the balance
+  g_ic->expect_call(k_management, "canister_metrics",
+                    MockIC::MockResponse::reject(5, "no metrics"));
+  reply = report(test, 0);
+  expect(test, reply, "excess = null");
+  expect(test, reply, "days_left = null");
+  tell();
   set_payer_to(test, "", "");
   expect(test, CALL(test, admin_cycles, "()", CONTROLLER), "(null)");
 }
