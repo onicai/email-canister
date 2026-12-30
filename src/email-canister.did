@@ -383,9 +383,10 @@ service : () -> {
     // see admin_names. payer and excess_to: see add_cycles.
     "claim_admin" : (text) -> ();
     // For controllers: a new link in place of the last one, by the SHA-256 of
-    // its code, 32 bytes. It works for an hour. Replies false, and changes
-    // nothing, when the deployment has a mailbox, has had an admin, or was
-    // installed without the argument above. "busy:" during a hold.
+    // its code, 32 bytes. It works for an hour, or until there is an admin.
+    // Replies false, and changes nothing, when the deployment has a mailbox,
+    // has had an admin, or was installed without the argument above. "busy:"
+    // during a hold.
     "claim_renew" : (blob) -> (bool);
 
     // For whoever upgrades the canister, a controller. An upgrade with the

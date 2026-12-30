@@ -663,6 +663,16 @@ def test__a_restore_leaves_out_what_is_no_part_any_more(group: Group) -> None:
     group.went("restored")
     assert hashes(group) == {**old, DOMAIN: wanted[DOMAIN]}
     group.settle("resume")
+
+    def keeps_one() -> bool:
+        return any(group.snapshot(DOMAIN, back) for back in range(5))
+
+    # It can be handed back by itself, and its snapshots go with it
+    assert keeps_one()
+    group.run(*controllers, "--add-controller", group.ids[MANAGER], "-f")
+    hand_back(group, DOMAIN)
+    group.went("done")
+    assert not keeps_one() and group.snapshots(DOMAIN)
     hand_back(group)
     group.went("done")
     group.add(FAR)

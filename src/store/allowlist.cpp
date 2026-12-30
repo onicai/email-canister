@@ -293,8 +293,10 @@ std::string remove_admin(const std::string &principal) {
   return db::changes(db::control()) == 1 ? "" : "does not have the admin role";
 }
 
-bool set_claim(const std::string &code_hash, int64_t until_ns) {
+bool set_claim(const std::string &code_hash, int64_t until_ns,
+               bool first_only) {
   return db::set_setting("claim_hash", code_hash) &&
+         db::set_setting("claim_first_only", first_only ? "1" : "") &&
          db::set_setting("claim_until_ns", std::to_string(until_ns));
 }
 
@@ -312,6 +314,8 @@ bool waits_for_first_admin() {
 bool claim_open(const std::string &code, int64_t now_ns) {
   // Whoever hashed an empty code by mistake has given it to everyone
   if (code.empty()) return false;
+  if (!db::setting("claim_first_only").empty() && !waits_for_first_admin())
+    return false;
   const std::string hash = db::setting("claim_hash");
   const std::string until = db::setting("claim_until_ns");
   return !hash.empty() && !until.empty() && now_ns < std::stoll(until) &&

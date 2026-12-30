@@ -169,9 +169,9 @@ void claim_renew() {
   if (claim_hash.size() != 32) IC_API::trap(k_hash_size);
   hold::refuse();
   const bool waits = store::waits_for_first_admin();
-  if (waits &&
-      !store::set_claim(hex(claim_hash),
-                        static_cast<int64_t>(IC_API::time()) + k_renewed_ns))
+  if (waits && !store::set_claim(
+                   hex(claim_hash),
+                   static_cast<int64_t>(IC_API::time()) + k_renewed_ns, true))
     IC_API::trap("could not store the link");
   ic_api.to_wire(CandidTypeBool{waits});
 }

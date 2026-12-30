@@ -98,7 +98,9 @@ void test_setup() {
   {
     const std::string test = "a new link where a controller added an admin";
     check(test, store::wait_for_first_admin(), "the mark was not stored");
+    expect(test, CALL(test, claim_renew, renewed(other), CONTROLLER), "true");
     CALL(test, admin_add_admin, role, CONTROLLER);
+    TRAPS(test, claim_admin, other_link, USER_A, k_refused); // it is over
     expect(test, CALL(test, claim_renew, renewed(k_code), CONTROLLER), "false");
     CALL(test, admin_remove_admin, role, CONTROLLER);
     expect(test, CALL(test, claim_renew, renewed(k_code), CONTROLLER), "false");

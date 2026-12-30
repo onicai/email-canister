@@ -411,14 +411,18 @@ void handed_back(Job &job) {
                   left.text(0);
   }
   run("DELETE FROM deployments WHERE canister = ?", job.canister);
-  run("DELETE FROM parts WHERE deployment = ?", job.canister);
+  // Also what is known of one that was part of another deployment before
+  run("DELETE FROM parts WHERE deployment = ? OR (deployment = '' AND "
+      "canister IN (SELECT target FROM job_parts WHERE job = ?))",
+      job.canister, job.id);
   run("UPDATE jobs SET step = 'cancelled', ended_ns = ? WHERE canister = ? AND "
       "ended_ns = 0 AND (step IN ('queued', 'watch') OR aside = 1)",
       now(), job.canister);
   // Its snapshots are its controllers' now
   run("UPDATE job_parts SET delete_ns = 0, snapshot = '' WHERE job IN "
-      "(SELECT id FROM jobs WHERE canister = ?)",
-      job.canister);
+      "(SELECT id FROM jobs WHERE canister = ?) OR target IN "
+      "(SELECT target FROM job_parts WHERE job = ?)",
+      job.canister, job.id);
   rules::drop_proposals(job.canister);
   end(job, "done");
 }
