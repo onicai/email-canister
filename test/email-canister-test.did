@@ -373,14 +373,14 @@ type CyclesUsed = record {
   per_day : nat;
 };
 type CyclesGiven = record { at_ns : nat64; canister : principal; amount : nat };
-// As the last report that could count found it at at_ns, but total and balance
-// are of now. reserve: what the deployment keeps, for 90 days without any use
-// or for its freezing threshold. excess: what came in another way and is still
-// there; null when it could not be worked out. problem: why, or why it could not
-// be sent on. days_left: how long the balance lasts, a fifth and at least a week less
-// than the average use says; null on the first day. penalties: the last 20, the
-// oldest first. given: what went to the webmail and the domain canister in the
-// last 30 days, at most 1T to each.
+// As the last report that could count found it at at_ns, but total, balance and
+// days_left are of now. reserve: what the deployment keeps, for 90 days without
+// any use or for its freezing threshold. excess: what came in another way and
+// is still there; null when it could not be worked out. problem: why, or why it
+// could not be sent on. days_left: how long the balance lasts, a fifth and at
+// least a week less than the average use says; null on the first day.
+// penalties: the last 20, the oldest first. given: what went to the webmail and
+// the domain canister in the last 30 days, at most 1T to each.
 type CyclesStatus = record {
   at_ns : nat64;
   total : nat;

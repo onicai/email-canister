@@ -661,6 +661,25 @@ void test_the_other_canisters() {
                  IC_API::to_string_128(5 * k_t));
   }
   {
+    const std::string test = "a transfer that fails after a newer report";
+    begin_with(test);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    later();
+    g_ic->set_auto_drain(false);
+    start_report("older");
+    start_report("newer");
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    receiver_takes();
+    const std::string reply = CALL(test, admin_cycles, "()", CONTROLLER);
+    expect_equal(test, field(reply, "excess"), IC_API::to_string_128(5 * k_t));
+    expect(test, reply, "no such canister");
+  }
+  {
     const std::string test = "a webmail that answers nonsense";
     begin_with(test);
     g_ic->expect_call(webmail, "cycles",

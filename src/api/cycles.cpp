@@ -179,20 +179,21 @@ bool keep_given(const std::vector<Given> &all, Cycles total) {
          db::set_setting(k_given, join_lines(lines)) && write.commit();
 }
 
-// What the last report that could count found, for the page of the admins
+// What the last report that could count found
 struct Status {
-  uint64_t at_ns = 0; // 0: there was none
-  std::optional<Cycles> excess;
+  uint64_t at_ns = 0;           // 0: there was none
+  std::optional<Cycles> excess; // none when the last report could not count
   Cycles reserve = 0;
-  std::optional<uint64_t> days_left;
+  Cycles idle_day = 0;
 };
 
-bool keep_status(const Status &s) {
+bool keep_status(const Status &s, const std::string &problem) {
   return db::set_setting(
-      k_status,
-      line_of(s.at_ns, s.excess ? static_cast<__int128_t>(*s.excess) : -1,
-              s.reserve,
-              s.days_left ? static_cast<__int128_t>(*s.days_left) : -1));
+             k_status,
+             line_of(s.at_ns,
+                     s.excess ? static_cast<__int128_t>(*s.excess) : -1,
+                     s.reserve, s.idle_day)) &&
+         db::set_setting(k_problem, problem);
 }
 
 Status read_status() {
@@ -202,7 +203,7 @@ Status read_status() {
   s.at_ns = static_cast<uint64_t>(n[0]);
   if (n[1] >= 0) s.excess = static_cast<Cycles>(n[1]);
   s.reserve = static_cast<Cycles>(n[2]);
-  if (n[3] >= 0) s.days_left = static_cast<uint64_t>(n[3]);
+  s.idle_day = static_cast<Cycles>(n[3]);
   return s;
 }
 
@@ -215,9 +216,6 @@ struct Seen {
 Seen g_seen;
 // Another one when the count was given up, for a call that is still under way
 uint64_t g_epoch = 0;
-// How many reports have read the network. Only the last one stores what it
-// found: an earlier one may still wait for another canister.
-uint64_t g_reports = 0;
 
 bool forget() {
   ++g_epoch;
@@ -336,7 +334,7 @@ std::optional<Penalty> begin_taking(Count count, Cycles amount, Cycles balance,
 
 // The network sent the cycles back, as the receiver is gone. They wait for two
 // reports again, as there may be a new receiver by now, which has seen neither.
-void undo(const Penalty &penalty) {
+void undo(const Penalty &penalty, const std::string &problem) {
   g_seen = {};
   Count count = read_count();
   if (!count.start) return;
@@ -345,7 +343,11 @@ void undo(const Penalty &penalty) {
   std::erase_if(all,
                 [&](const Penalty &p) { return p.at_ns == penalty.at_ns; });
   db::Transaction write(db::control());
-  if (write && keep_count(count) && keep_penalties(all)) write.commit();
+  Status status = read_status();
+  if (status.excess) *status.excess += penalty.came_in;
+  if (write && keep_count(count) && keep_penalties(all) &&
+      keep_status(status, problem))
+    write.commit();
 }
 
 // Brings the webmail or the domain canister up to what it needs. It is only
@@ -448,15 +450,20 @@ CandidTypeRecord status_now(IC_API &ic_api, const std::string &problem) {
   for (const Given &g : read_given())
     given.push_back(record(g));
   const Status s = read_status();
+  const Used used = cycles::use(given_lately());
+  const Cycles balance = ic_api.get_canister_self_cycle_balance();
+  const Cycles kept = s.reserve + s.excess.value_or(0);
   CandidTypeRecord r;
   r.append("at_ns", CandidTypeNat64{s.at_ns});
   r.append("total", CandidTypeNat{read_count().total});
-  r.append("balance", CandidTypeNat{ic_api.get_canister_self_cycle_balance()});
+  r.append("balance", CandidTypeNat{balance});
   r.append("reserve", CandidTypeNat{s.reserve});
   r.append("excess", CandidTypeOptNat{s.excess});
-  r.append("days_left", CandidTypeOptNat64{s.days_left});
+  r.append("days_left",
+           CandidTypeOptNat64{cycles::days_left(
+               balance > kept ? balance - kept : 0, used.per_day, s.idle_day)});
   r.append("problem", CandidTypeText{problem});
-  r.append("used", record(cycles::use(given_lately())));
+  r.append("used", record(used));
   r.append("penalties", CandidTypeVecOf(record(Penalty{}), penalties));
   r.append("given", CandidTypeVecOf(record(Given{0, 0, "aaaaa-aa"}), given));
   r.append("top_up_url", CandidTypeText{db::setting(k_url)});
@@ -495,55 +502,50 @@ IC_Async add_cycles_async() {
   if (epoch != g_epoch)
     reading.problem = "the deployment has another payer since";
   // From here to the next call is one step: nothing comes between
-  const uint64_t number = ++g_reports;
-  Status status = read_status();
-  status.excess.reset();
-  std::optional<Cycles> found;
+  std::optional<Cycles> excess;
   if (reading.problem.empty()) {
     count = read_count(); // again: another report may have come meanwhile
-    found = excess_of(count, reading, before, own_balance(ic_api, count));
-    if (!found) reading.problem = "could not store the count";
+    excess = excess_of(count, reading, before, own_balance(ic_api, count));
+    if (!excess) reading.problem = "could not store the count";
   }
-  if (found) {
-    Cycles excess = *found;
-    const Cycles balance = ic_api.get_canister_self_cycle_balance();
-    const bool first_of_day = cycles::keep_reading(
+  const std::string to = db::setting(k_excess_to);
+  std::optional<Penalty> penalty;
+  bool first_of_day = false;
+  if (excess) {
+    first_of_day = cycles::keep_reading(
         IC_API::time(), reading.used + reading.https, reading.storage);
-    const std::string to = db::setting(k_excess_to);
+    const Cycles amount = due(*excess);
     // Not while an upgrade that began meanwhile may still be taken back
-    std::optional<Penalty> penalty;
-    const Cycles amount = due(excess);
     if (amount > 0 && !to.empty() && to != self && !hold::active())
-      penalty = begin_taking(count, amount, balance, reading.reserve);
-    if (penalty) {
-      IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
-          CandidTypePrincipal{to}, penalty->taken);
-      if (sent) {
-        excess -= penalty->came_in;
-      } else {
-        // Unless the count was given up meanwhile
-        if (epoch == g_epoch) undo(*penalty);
-        reading.problem = clip(sent.error().to_string(), k_max_problem);
-      }
-    }
-    const Cycles kept = reading.reserve + excess;
-    if (first_of_day) {
-      for (const char *key : {"webmail", "domain_canister"}) {
-        const std::string canister = db::setting(key);
-        if (!canister.empty() && canister != self && epoch == g_epoch)
-          co_await top_up(ic_api, canister, kept, epoch);
-      }
-    }
-    const Cycles left = ic_api.get_canister_self_cycle_balance();
-    status = {IC_API::time(), excess, reading.reserve,
-              cycles::days_left(left > kept ? left - kept : 0,
-                                cycles::use(given_lately()).per_day,
-                                reading.idle_day)};
+      penalty =
+          begin_taking(count, amount, ic_api.get_canister_self_cycle_balance(),
+                       reading.reserve);
+    if (penalty) *excess -= penalty->came_in;
   }
-  // Nothing of it for a deployment that has no payer any more
-  if (epoch == g_epoch && number == g_reports &&
-      (!keep_status(status) || !db::set_setting(k_problem, reading.problem)))
+  Status status = read_status();
+  if (excess)
+    status = {IC_API::time(), excess, reading.reserve, reading.idle_day};
+  status.excess = excess;
+  // Before it waits for others, as a newer report may end first
+  if (epoch == g_epoch && !keep_status(status, reading.problem))
     reading.problem = "could not store the status";
+  if (penalty) {
+    IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
+        CandidTypePrincipal{to}, penalty->taken);
+    if (!sent) {
+      reading.problem = clip(sent.error().to_string(), k_max_problem);
+      *excess += penalty->came_in;
+      // Unless the count was given up meanwhile
+      if (epoch == g_epoch) undo(*penalty, reading.problem);
+    }
+  }
+  if (first_of_day) {
+    for (const char *key : {"webmail", "domain_canister"}) {
+      const std::string canister = db::setting(key);
+      if (!canister.empty() && canister != self && epoch == g_epoch)
+        co_await top_up(ic_api, canister, reading.reserve + *excess, epoch);
+    }
+  }
   ic_api.to_wire(status_now(ic_api, reading.problem));
 }
 
