@@ -128,7 +128,7 @@ void count_relayed(size_t bytes) {
 }
 
 // One a day is kept, and the last one: it goes when the next comes on its day
-bool keep_reading(uint64_t now, Cycles used, Cycles storage) {
+std::optional<bool> keep_reading(uint64_t now, Cycles used, Cycles storage) {
   std::vector<Day> days = read_days();
   Day last = days.empty() ? Day{} : days.back();
   last.at_ns = now;
@@ -144,7 +144,8 @@ bool keep_reading(uint64_t now, Cycles used, Cycles storage) {
   while (now - days.front().at_ns > k_month_ns &&
          now - days[1].at_ns >= k_month_ns - k_hour_ns)
     days.erase(days.begin());
-  if (keep_days(days)) g_counted = {};
+  if (!keep_days(days)) return std::nullopt;
+  g_counted = {};
   return first;
 }
 
