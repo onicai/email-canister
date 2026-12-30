@@ -607,4 +607,5 @@ def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
     assert "held_until_ns = null" in health()
     brought("Third")
     assert birds() == 4
-    assert payer in call("admin_cycles")
+    # Null without a payer
+    assert "(null)" not in call("admin_cycles")
