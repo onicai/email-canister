@@ -80,8 +80,8 @@ class Deployment(NamedTuple):
         )
 
 
-def created(identity: str, how: str = "") -> str:
-    told = stub("stub_create", f'(principal "{principal_of(identity)}", "{how}")')
+def created(identity: str) -> str:
+    told = stub("stub_create", f'(principal "{principal_of(identity)}")')
     found = re.search(r'"([\w-]+-cai)"', told)
     assert found, told
     return found[1]

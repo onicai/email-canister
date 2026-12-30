@@ -51,16 +51,6 @@ type Stats = record {
     last_people : nat64; // 0 for none
 };
 
-// As in manager/manager.did
-type NewDeployment = record {
-    number : nat64;
-    attempt : nat64;
-    backend : principal;
-    webmail : principal;
-    domain : principal;
-    mail_domain : text;
-};
-
 service : () -> {
     "relaySend" : (RelayRequest) -> (RelayStatus);
     "stub_commit" : () -> ();
@@ -75,26 +65,11 @@ service : () -> {
     "stub_report" : (principal, vec RelayReport) -> (text);
     // Ends every message left in sending with this outcome: sent or unknown
     "stub_finish" : (text) -> ();
-    // Calls a method of another canister, without an argument, and replies its
-    // error, or "" when it had none
-    "stub_forward" : (principal, text) -> (text);
     // Reports this total to add_cycles of the canister, with these cycles, and
     // replies "back: ..; excess: ..; problem: ..", or its error
     "stub_pay" : (principal, nat, nat) -> (text);
-    // Makes an empty canister with only this controller, or replies the error.
-    // Then one thing is as it should not be: shared, touched, public_status,
-    // public_snapshots, public_log, variable, small,
-    // costly_calls, 30_days, 3000_days, poor, or nothing.
-    "stub_create" : (principal, text) -> (text);
-    // Calls set_up of the canister that stub_set_manager named, with this very
-    // argument, and replies its answer or its error
-    "stub_set_manager" : (principal) -> ();
-    "stub_set_up" : (NewDeployment) -> (text);
-    // The same for new_link: true, false or the error
-    "stub_new_link" : (nat64, blob) -> (text);
-    // Replies only after a stub_wake, or when the canister stops
-    "stub_sleep" : () -> ();
-    "stub_wake" : () -> ();
+    // Makes an empty canister with only this controller, or replies the error
+    "stub_create" : (principal) -> (text);
     "stub_reset" : () -> ();
     "stub_stats" : () -> (Stats) query;
 }

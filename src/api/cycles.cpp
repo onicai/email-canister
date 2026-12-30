@@ -383,7 +383,7 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
   }
   // This canister goes first: it gives a third of what is above its own reserve
   // at most, also after what it used since the report. And it keeps enough for
-  // an upgrade of its own, as the manager counts it: twice what 30 days cost,
+  // an upgrade of its own with a snapshot: twice what 30 days cost,
   // which is a third of the reserve at most.
   const Cycles own = std::min(g_own, ic_api.get_canister_self_cycle_balance());
   const Cycles reserve = read_status().reserve;
