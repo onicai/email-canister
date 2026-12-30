@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <set>
+#include <utility>
 
 #include "database.h"
 #include "ic_api.h"
@@ -79,7 +80,9 @@ std::string text_of(const rules::Settings &s) {
   text += text_of("operators", s.operators) +
           "; creator: " + s.creator.value_or("none") +
           "; new deployments: " + std::to_string(s.new_per_day) + " a day" +
-          "; sending canister: " + s.sender.value_or("none");
+          "; sending canister: " + s.sender.value_or("none") +
+          "; payer: " + s.payer.value_or("none") +
+          "; excess to: " + s.excess_to.value_or("none");
   return text + text_of("group 1", s.first) + text_of("group 2", s.second) +
          text_of("routine", s.routine) + text_of("release", s.release) +
          text_of("urgent", s.urgent) + text_of("restore", s.restore) +
@@ -111,6 +114,15 @@ void require_valid(const rules::Settings &s, const std::string &self) {
     require(!reserved(*s.sender, self) && s.sender->ends_with("-cai") &&
                 !known.contains(*s.sender) && s.sender != s.creator,
             *s.sender + " cannot be the sending canister");
+  // The payer can be the creator, or the one that gets the excess
+  for (const auto &[canister, name] :
+       {std::pair{s.payer, "the payer"},
+        std::pair{s.excess_to, "the canister that gets the excess"}})
+    if (canister)
+      require(!reserved(*canister, self) && canister->ends_with("-cai") &&
+                  !known.contains(*canister),
+              *canister + " cannot be " + name);
+  require(s.payer || !s.excess_to, "without a payer there is no excess");
   require(s.new_per_day <= k_max_new_per_day,
           "there are at most 100 new deployments a day");
   std::set<std::string> placed;
@@ -154,8 +166,9 @@ int64_t store(const rules::Settings &settings) {
   run("INSERT INTO settings(routine_approvals, routine_wait, "
       "release_approvals, release_wait, urgent_approvals, urgent_wait, "
       "restore_approvals, restore_wait, settings_approvals, settings_wait, "
-      "expire, hold, look_again, keep, creator, new_per_day, sender) "
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "expire, hold, look_again, keep, creator, new_per_day, sender, payer, "
+      "excess_to) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       settings.routine.approvals, settings.routine.wait_seconds,
       settings.release.approvals, settings.release.wait_seconds,
       settings.urgent.approvals, settings.urgent.wait_seconds,
@@ -164,7 +177,8 @@ int64_t store(const rules::Settings &settings) {
       settings.expire_seconds, settings.hold_seconds,
       settings.look_again_seconds, settings.keep_seconds,
       settings.creator.value_or(""), settings.new_per_day,
-      settings.sender.value_or(""));
+      settings.sender.value_or(""), settings.payer.value_or(""),
+      settings.excess_to.value_or(""));
   const int64_t id = db::last_insert_id(database::connection());
   for (const std::string &approver : settings.approvers)
     run("INSERT INTO approvers VALUES(?, ?)", id, approver);
@@ -181,8 +195,8 @@ rules::Settings load(int64_t id) {
   Query row("SELECT routine_approvals, routine_wait, release_approvals, "
             "release_wait, urgent_approvals, urgent_wait, restore_approvals, "
             "restore_wait, settings_approvals, settings_wait, expire, hold, "
-            "look_again, keep, creator, new_per_day, sender FROM settings "
-            "WHERE id = ?",
+            "look_again, keep, creator, new_per_day, sender, payer, excess_to "
+            "FROM settings WHERE id = ?",
             id);
   require(row.next(), "no such settings");
   const auto value = [&row](int column) {
@@ -198,11 +212,15 @@ rules::Settings load(int64_t id) {
   s.hold_seconds = value(11);
   s.look_again_seconds = value(12);
   s.keep_seconds = value(13);
-  if (const std::string creator = row.text(14); !creator.empty())
-    s.creator = creator;
+  const auto named = [&row](int column) {
+    const std::string canister = row.text(column);
+    return canister.empty() ? std::nullopt : std::optional{canister};
+  };
+  s.creator = named(14);
   s.new_per_day = value(15);
-  if (const std::string sender = row.text(16); !sender.empty())
-    s.sender = sender;
+  s.sender = named(16);
+  s.payer = named(17);
+  s.excess_to = named(18);
   Query approvers(
       "SELECT principal FROM approvers WHERE settings = ? ORDER BY principal",
       id);

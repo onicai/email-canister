@@ -107,6 +107,8 @@ def settings(approvers: List[str], **changed: Any) -> str:
         "creator": "null",
         "new_per_day": "0 : nat64",
         "sender": "null",
+        "payer": "null",
+        "excess_to": "null",
         **changed,
     }
     who = "; ".join(f'principal "{approver}"' for approver in approvers)
@@ -287,15 +289,23 @@ def test__only_approvers_may_use_it(identity: str) -> None:
 
 def test__operators_prepare_and_decide_nothing(four: Dict[str, str]) -> None:
     operator, everyone = principal_of(NOBODY), list(four.values())
-    sender = fake_principal(257)
+    sender, payer, receiver = (fake_principal(n) for n in (257, 513, 769))
     ready = settings(
-        everyone, operators=principals([operator]), sender=f'opt principal "{sender}"'
+        everyone,
+        operators=principals([operator]),
+        sender=f'opt principal "{sender}"',
+        payer=f'opt principal "{payer}"',
+        excess_to=f'opt principal "{receiver}"',
     )
     wanted = propose(f"settings = {ready}")
     assert f"; operators: {operator}; creator: none; " in proposal(wanted)
-    assert f"; sending canister: {sender}; group 1: " in proposal(wanted)
+    named = f"; sending canister: {sender}; payer: {payer}; excess to: {receiver}"
+    assert f"{named}; group 1: " in proposal(wanted)
     approve(wanted, USER_A, USER_B, USER_C)
     wait_for(wanted)
+    # Who acts under the manager is public
+    page = "(record { before = null; limit = 100 : nat64 })"
+    assert named in ask("events", page, "anonymous")
     for method, argument in APPROVER_CALLS.items():
         assert APPROVERS_ONLY in ask(method, argument, NOBODY), method
     canister = fake_principal(7)
@@ -693,6 +703,12 @@ def test__settings_that_would_lock_everyone_out_are_refused(
         settings(
             everyone, creator=canister, sender=canister
         ): "cannot be the sending canister",
+        settings(everyone, payer=f"opt {one}"): "cannot be the payer",
+        settings(everyone, payer='opt principal "aaaaa-aa"'): "cannot be the payer",
+        settings(
+            everyone, payer=canister, excess_to=f"opt {one}"
+        ): "cannot be the canister that gets the excess",
+        settings(everyone, excess_to=canister): "without a payer there is no excess",
     }
     for argument, why in wrong.items():
         action = f"(variant {{ settings = {argument} }})"
@@ -746,7 +762,7 @@ def test__the_first_releases_manager_can_be_upgraded(
 ) -> None:
     wasm = download(tmp_path, FIRST_MANAGER, "manager.wasm")
     argument = settings(list(four.values()))
-    before = argument.replace("; sender = null", "")
+    before = argument.replace("; sender = null; payer = null; excess_to = null", "")
     assert before != argument
     icp(
         *("canister", "install", MANAGER, "--mode", "reinstall", "--yes"),
@@ -757,15 +773,26 @@ def test__the_first_releases_manager_can_be_upgraded(
     icp("canister", "stop", MANAGER, identity=identity)
     icp("deploy", MANAGER, "--mode", "upgrade", "--yes", identity=identity)
     icp("canister", "start", MANAGER, identity=identity)
-    assert "sender = null" in ask("status") and state(added) == "open"
-    # And the new setting can be stored. New deployments need a new manager: a
+    told = ask("status")
+    for new in ("sender", "payer", "excess_to"):
+        assert f"{new} = null" in told
+    assert state(added) == "open"
+    # And the new settings can be stored. New deployments need a new manager: a
     # setup has other columns since.
-    sender = fake_principal(257)
-    ready = settings(list(four.values()), sender=f'opt principal "{sender}"')
+    named = {
+        new: fake_principal(n)
+        for new, n in (("sender", 257), ("payer", 513), ("excess_to", 769))
+    }
+    ready = settings(
+        list(four.values()),
+        **{new: f'opt principal "{who}"' for new, who in named.items()},
+    )
     wanted = propose(f"settings = {ready}")
     approve(wanted, USER_A, USER_B, USER_C)
     wait_for(wanted)
-    assert sender in ask("status")
+    told = ask("status")
+    for new, who in named.items():
+        assert f'{new} = opt principal "{who}"' in told
 
 
 def test__the_timer_carries_out_what_is_due(identity: str) -> None:

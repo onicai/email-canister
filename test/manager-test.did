@@ -33,6 +33,13 @@ type Settings = record {
   // at once, and the others with their next upgrade, in place of the bridge they
   // have. With null, each keeps its own.
   sender : opt principal;
+  // The canister that tops up every deployment and reports that to it, and the
+  // one that gets most of the cycles that come to it in another way: see
+  // add_cycles of the backend. Given as the sender is, and with null each keeps
+  // its own. With a payer, a backend that only the manager controls becomes a
+  // controller of itself too, as it can count its cycles only then.
+  payer : opt principal;
+  excess_to : opt principal; // not without a payer
 };
 
 type Action = variant {
@@ -115,7 +122,8 @@ type Deployment = record {
 
 // One canister at a time, one step after the other: queued, look at each part,
 // reserve and send for each, then stop, snapshot, install, start and check for
-// the backend and after it for the others; finish, and watch for each. After a
+// the backend and after it for the others; finish, watch for each, and own, with
+// which the backend becomes a controller of itself when it has a payer. After a
 // failure undo_stop, undo_load and undo_start restore the snapshots, the last
 // part first, and reopen starts what is there. A restore: look_back, then the
 // undo steps. A setup, for each part: vet, then send, found and try. It installs

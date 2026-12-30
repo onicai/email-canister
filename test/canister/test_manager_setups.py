@@ -26,6 +26,7 @@ from .manager_group import (
     Group,
     as_long,
     called,
+    controllers,
     given_to_me,
     going_on,
     group,
@@ -92,7 +93,11 @@ def creator(group: Group) -> str:
     group.call(CREATOR, "stub_set_manager", f'(principal "{group.ids[MANAGER]}")')
     one = f'opt principal "{group.ids[CREATOR]}"'
     sender = f'opt principal "{SENDER}"'
-    group.change(creator=one, new_per_day="100 : nat64", sender=sender)
+    # The creator also plays the payer, and gets the excess
+    group.change(
+        **{"creator": one, "sender": sender, "payer": one, "excess_to": one},
+        new_per_day="100 : nat64",
+    )
     group.approve(real("backend", FIRST), FIRST, real("webmail", FIRST))
     return CREATOR
 
@@ -204,6 +209,58 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     other = asked(group, 1, parts, mail_domain="example.org")
     assert "this number was for another deployment" in other
     assert "known to the manager" in asked(group, 2, parts)
+
+
+def test__a_new_deployment_counts_its_cycles(group: Group, creator: str) -> None:
+    parts, number_of = fresh(group), next(NUMBERS)
+    manager = group.ids[MANAGER]
+
+    def report() -> str:
+        argument = f'(principal "{parts[0]}", 0, 0)'
+        return said(group.call(CREATOR, "stub_pay", argument))
+
+    # A second attempt in canisters that the first one installed
+    group.fail("found", "ok crash", grace=5)
+    assert asked(group, number_of, parts) == "queued"
+    assert ended(group, parts[0]) == "failed"
+    assert controllers(group, parts[0]) == {manager}
+    # The backend becomes a controller of itself, also when that fails at first
+    group.fail("own", "refuse vanish", grace=5)
+    assert asked(group, number_of, parts, attempt=2) == "queued"
+    assert ended(group, parts[0]) == "done", job_of(group, parts[0])
+    passed(group, parts[0], real("backend", FIRST))
+    assert controllers(group, parts[0]) == {manager, parts[0]}
+    assert controllers(group, parts[1]) == controllers(group, parts[2]) == {manager}
+    assert "excess: 0; problem: " in report() and "controller" not in report()
+
+    # Handed back, it has only the controllers that people named
+    given_to_me(group, parts[0])
+    assert controllers(group, parts[0]) == {group.me}
+    assert "controller" in report()
+    # They can go on with the payer, and the manager named who gets the excess
+    group.run(
+        *("canister", "settings", "update", parts[0]),
+        *("--add-controller", parts[0], "-f"),
+    )
+    called(group, parts[0], "dev_cycles_apart", "(0 : nat64)")
+    report()
+    group.run("canister", "top-up", parts[0], "--amount", "2t")
+    report()
+    report()
+    assert "taken = " in called(group, parts[0], "admin_cycles")
+
+
+def test__one_that_cannot_be_its_own_controller_passes(
+    group: Group, creator: str
+) -> None:
+    parts = fresh(group)
+    group.fail("own", " ".join(["refuse"] * 5), grace=5)
+    assert asked(group, next(NUMBERS), parts) == "queued"
+    assert ended(group, parts[0]) == "done", job_of(group, parts[0])
+    passed(group, parts[0], real("backend", FIRST))
+    assert controllers(group, parts[0]) == {group.ids[MANAGER]}
+    assert f"{parts[0]} is no controller of itself" in group.events()
+    assert not group.paused()
 
 
 WRONG = {

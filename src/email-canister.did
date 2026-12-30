@@ -515,6 +515,12 @@ service : () -> {
     // it; the webmail checks it.
     "admin_look" : () -> (opt blob);
     "admin_set_look" : (blob) -> ();
+    // Where the mail domain itself leads browsers, https://www.example.com, or
+    // "" while it shows that the website is coming soon. Null when this
+    // canister was not told of a canister there, or may not change it. The
+    // canister there checks a new one.
+    "admin_website" : () -> (opt text);
+    "admin_set_website" : (text) -> ();
     // Checks now, which takes some seconds; within 15 seconds of the last
     // check it replies what that found, and while another runs it refuses
     // with "checking:"

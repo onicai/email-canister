@@ -139,7 +139,7 @@ icp deploy domain --environment ic --args '(record {
   icp canister call domain set_website '("https://www.example.com")' --environment ic
   ```
 
-- With `mail_domain = opt "example.com"` the backend may call `set_website` too. It cannot change where the mail goes. As with the look, only a reinstall adds or removes this.
+- With `mail_domain = opt "example.com"` the backend may call `set_website` too, for an admin who calls its `admin_set_website`. It cannot change where the mail goes. As with the look, only a reinstall adds or removes this.
 
 **Whoever controls this canister decides where the domain's new mail goes.** Moving from an asset canister works as above, with these settings as `--args`, but no one signs in there. So check this instead before you delete the snapshot: the first command must print your backend's id, and the second an address on your website:
 

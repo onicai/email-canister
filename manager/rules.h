@@ -39,6 +39,10 @@ struct Settings {
   // Every deployment sends its mail through it: given to new ones, and with
   // each upgrade. Without one, each keeps the bridge it has.
   std::optional<std::string> sender;
+  // Who tops the deployments up and reports it to them, and who gets most of
+  // the cycles that come to them in another way (src/api/cycles.h): given as
+  // the sender is. Without them, each keeps those it has.
+  std::optional<std::string> payer, excess_to;
 };
 
 // The first settings, those of the installation. `self` is this canister.

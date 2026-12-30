@@ -37,24 +37,33 @@ const uint64_t k_default_quota_bytes = 2ULL * 1024 * 1024 * 1024;
 // still fits in one call: the Inbox's index of step 4 builds about 7.7 GB
 const uint64_t k_max_quota_bytes = 4ULL * 1024 * 1024 * 1024;
 
-// Whether the webmail takes a look from this canister, `self`: one that was
+// What the webmail or the domain canister says of itself
+struct Page {
+  std::optional<std::string> website; // only a bare domain's has one
+};
+
+// Nothing when it takes no changes from this canister, `self`: one that was
 // installed with this backend and a mail domain does, and an asset canister has
-// no such method
-IC_Task<bool> takes_a_look(CandidTypePrincipal webmail, std::string self) {
+// no such methods
+IC_Task<std::optional<Page>> changeable(CandidTypePrincipal canister,
+                                        std::string self) {
   IC_CallResult<IC_CallReply> reply =
-      co_await IC_Call::bounded_wait(webmail, "info");
+      co_await IC_Call::bounded_wait(canister, "info");
   if (!reply) {
     const IC_CallError &error = reply.error();
-    if (never_ran(error, "info")) co_return false;
+    if (never_ran(error, "info")) co_return std::nullopt;
     IC_API::trap(error.to_string());
   }
+  Page page;
   std::string backend;
   std::optional<std::string> mail_domain;
   CandidTypeRecord info;
   info.append("backend", CandidTypePrincipal{&backend});
   info.append("mail_domain", CandidTypeOptText{&mail_domain});
+  info.append("website", CandidTypeOptText{&page.website});
   reply->decode(info);
-  co_return mail_domain.has_value() && backend == self;
+  if (!mail_domain || backend != self) co_return std::nullopt;
+  co_return page;
 }
 
 // The webmail as one wasm keeps its look itself and checks it. This canister
@@ -65,8 +74,8 @@ IC_Async admin_look_async() {
   const CandidTypeVecNat8 none{std::vector<uint8_t>{}};
   const std::string webmail = db::setting("webmail");
   if (webmail.empty() ||
-      !co_await takes_a_look(CandidTypePrincipal{webmail},
-                             ic_api.get_canister_self().get_text())) {
+      !co_await changeable(CandidTypePrincipal{webmail},
+                           ic_api.get_canister_self().get_text())) {
     ic_api.to_wire(CandidTypeOptOf(none));
     co_return;
   }
@@ -92,6 +101,35 @@ IC_Async admin_set_look_async() {
   ic_api.to_wire();
 }
 
+// Where the bare mail domain leads browsers. Its canister keeps that itself,
+// and checks it.
+IC_Async admin_website_async() {
+  IC_API ic_api(CanisterUpdate{"admin_website"}, false);
+  require_admin(ic_api);
+  const std::string domain = db::setting("domain_canister");
+  std::optional<Page> page;
+  if (!domain.empty())
+    page = co_await changeable(CandidTypePrincipal{domain},
+                               ic_api.get_canister_self().get_text());
+  ic_api.to_wire(CandidTypeOptText{page ? page->website : std::nullopt});
+}
+
+IC_Async admin_set_website_async() {
+  IC_API ic_api(CanisterUpdate{"admin_set_website"}, false);
+  require_admin(ic_api);
+  std::string website;
+  ic_api.from_wire(CandidTypeText{&website});
+  const std::string domain = db::setting("domain_canister");
+  if (domain.empty())
+    IC_API::trap("this deployment was not told the id of a canister on its "
+                 "mail domain");
+  IC_CallResult<IC_CallReply> reply =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{domain}, "set_website")
+          .with_arg(CandidTypeText{website});
+  if (!reply) IC_API::trap(reply.error().to_string());
+  ic_api.to_wire();
+}
+
 } // namespace
 
 int64_t ingest_mailbox_cap() { return g_mailbox_cap; }
@@ -112,6 +150,8 @@ void admin_set_domain() {
 
 void admin_look() { admin_look_async(); }
 void admin_set_look() { admin_set_look_async(); }
+void admin_website() { admin_website_async(); }
+void admin_set_website() { admin_set_website_async(); }
 
 // Controllers only: the bridge sees all that is sent, from every mailbox
 void admin_set_bridge() {
