@@ -696,9 +696,7 @@ void test_the_other_canisters() {
                     key + "' BEGIN SELECT RAISE(ABORT, 'damaged'); END")
                        .c_str()),
           "no trigger");
-    const std::string reply = report(test, 0);
-    if (key == "cycles_status")
-      expect(test, reply, "could not store the status");
+    expect(test, report(test, 0), "could not store the ");
     expect_sent_on(test, 0);
     check(test, db::exec(db::control(), "DROP TRIGGER no_write"),
           "the trigger stays");

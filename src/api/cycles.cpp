@@ -514,8 +514,10 @@ IC_Async add_cycles_async() {
   std::optional<Penalty> penalty;
   bool first_of_day = false;
   if (excess) {
-    first_of_day = cycles::keep_reading(
+    const std::optional<bool> first = cycles::keep_reading(
         IC_API::time(), reading.used + reading.https, reading.storage);
+    if (!first) reading.problem = "could not store the day's reading";
+    first_of_day = first.value_or(false);
     const Cycles amount = due(*excess);
     // Not while an upgrade that began meanwhile may still be taken back
     if (amount > 0 && !to.empty() && to != self && !hold::active())

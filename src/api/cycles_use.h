@@ -42,8 +42,8 @@ struct Used {
 };
 
 // Stores what the network counted until now, with the work since the last time.
-// Whether it is the first reading of a day, and could be stored.
-bool keep_reading(uint64_t now, Cycles used, Cycles storage);
+// Whether it is the first reading of a day; none when it could not be stored.
+std::optional<bool> keep_reading(uint64_t now, Cycles used, Cycles storage);
 
 // From the stored readings, until the last one. given: what went to other
 // canisters in the last 30 days, which the network does not count as use.
