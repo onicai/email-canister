@@ -101,6 +101,17 @@ def deployment(network: str, identity: str) -> Deployment:
     return made
 
 
+@pytest.fixture
+def counting(deployment: Deployment) -> Deployment:
+    """One that is its own controller, which the network asks for"""
+    icp(
+        *("canister", "settings", "update", CANISTER_NAME),
+        *("--add-controller", deployment.own, "-f"),
+        identity=deployment.identity,
+    )
+    return deployment
+
+
 @pytest.mark.usefixtures("deployment")
 def test__only_the_payer_reports() -> None:
     told = call("add_cycles", "(record { total = 0; top_up_url = null })")
@@ -112,12 +123,8 @@ def test__it_says_that_it_cannot_count(deployment: Deployment) -> None:
     assert told.excess == -1 and "controller" in told.problem, told
 
 
-def test__ninety_percent_of_a_direct_top_up_goes(deployment: Deployment) -> None:
-    icp(
-        *("canister", "settings", "update", CANISTER_NAME),
-        *("--add-controller", deployment.own, "-f"),
-        identity=deployment.identity,
-    )
+def test__ninety_percent_of_a_direct_top_up_goes(counting: Deployment) -> None:
+    deployment = counting
     assert deployment.report() == Paid(0, 0, "")
     before = deployment.cycles(deployment.receiver)
 
@@ -153,19 +160,30 @@ def test__ninety_percent_of_a_direct_top_up_goes(deployment: Deployment) -> None
     assert deployment.cycles(deployment.receiver) - before <= got
 
 
-@pytest.mark.usefixtures("deployment")
-def test__what_the_cycles_went_to() -> None:
-    told = call("admin_cycles")
-    used = told[told.index("used = ") :]
-    total, receiving = number(used, "total"), number(used, "receiving")
-    assert number(used, "received") == 3, told
+def test__what_the_cycles_went_to(counting: Deployment) -> None:
+    def used(name: str) -> int:
+        assert not counting.report(3 * T).problem
+        told = call("admin_cycles")
+        assert "days_left = null" in told, told  # nothing to go by yet
+        return number(told[told.index("used = ") :], name)
+
+    # The first of a new count is the day's reading, and all counts from there
+    call("set_payer", "(record { payer = null; excess_to = null })")
+    named = f'payer = opt principal "{counting.payer}"; excess_to = null'
+    call("set_payer", f"(record {{ {named} }})")
+    assert used("received") == 0
+    add_mailbox("bob", principal_of(USER_A))
+    for i in range(3):
+        deliver(f"wren {i}", f"<w{i}@s.example>", to="bob", body=b"x" * 300_000)
+    wait_until_drained()
+    assert used("received") == 3
     # Some of it for each mail, and never more than the network counted
-    assert T // 10_000 < receiving < total, told
-    assert number(used, "storage") > 0, told
-    assert "days_left = null" in told, told  # nothing to go by yet
+    assert T // 10_000 < used("receiving") < used("total")
+    assert used("storage") > 0
 
 
-def test__a_webmail_that_runs_low_gets_cycles(deployment: Deployment) -> None:
+def test__a_webmail_that_runs_low_gets_cycles(counting: Deployment) -> None:
+    deployment = counting
     controller = principal_of(deployment.identity)
     told = stub("stub_create", f'(principal "{controller}", "poor")')
     found = re.search(r'"([\w-]+-cai)"', told)
@@ -216,8 +234,10 @@ def test__another_payer(deployment: Deployment) -> None:
 
 
 def test__one_that_was_its_owners_again_starts_a_new_count(
-    deployment: Deployment,
+    counting: Deployment,
 ) -> None:
+    deployment = counting
+
     def become(changed: str) -> None:
         argument = f"(record {{ hold_seconds = 0 : nat64; {changed} }})"
         assert not upgrade(deployment.identity, args=argument, args_format="candid")

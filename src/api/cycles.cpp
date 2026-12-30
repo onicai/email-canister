@@ -318,8 +318,10 @@ std::optional<Penalty> begin_taking(Count count, Cycles amount, Cycles balance,
   return penalty;
 }
 
-// The network sent the cycles back, as the receiver is gone
+// The network sent the cycles back, as the receiver is gone. They wait for two
+// reports again, as there may be a new receiver by now, which has seen neither.
 void undo(const Penalty &penalty) {
+  g_seen = {};
   Count count = read_count();
   if (!count.start) return;
   *count.start -= penalty.stays();
@@ -327,8 +329,7 @@ void undo(const Penalty &penalty) {
   std::erase_if(all,
                 [&](const Penalty &p) { return p.at_ns == penalty.at_ns; });
   db::Transaction write(db::control());
-  if (write && keep_count(count) && keep_penalties(all) && write.commit())
-    g_seen.excess += penalty.came_in;
+  if (write && keep_count(count) && keep_penalties(all)) write.commit();
 }
 
 // How many days the balance lasts, on the careful side: a fifth less than the
