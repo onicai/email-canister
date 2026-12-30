@@ -359,6 +359,16 @@ void set_lifetimes() {
   ic_api.to_wire();
 }
 
+// Ends every agent's access, to see what the apps then do
+void end_all() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  if (!ic_api.is_controller(ic_api.get_caller()))
+    IC_API::trap("controllers only");
+  g_grants.clear();
+  g_codes.clear();
+  ic_api.to_wire();
+}
+
 void agents() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   const std::string caller = ic_api.get_caller().get_text();

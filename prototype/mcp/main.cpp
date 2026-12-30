@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <set>
 
 #include "certified_assets.h"
 #include "ic_async.h"
@@ -23,6 +24,8 @@ uint64_t g_updates = 0, g_instructions = 0;
 // Set in a canister that only passes requests on, as the canister of a website
 // would to the one that has the mail and the agents' rights
 std::string g_backend;
+// Which apps call, and how: no address, token or content
+std::set<std::string> g_seen;
 
 using certified_assets::Headers;
 
@@ -152,6 +155,12 @@ IC_Async update_async() {
   ++g_updates;
   const std::string path = path_of(request.url);
   const std::string body = text(request.body);
+  if (g_seen.size() < 60)
+    g_seen.insert(
+        request.method + " " + path + " | " +
+        header(request.headers, "user-agent").substr(0, 80) + " | " +
+        header(request.headers, "mcp-protocol-version").substr(0, 20) +
+        " | origin " + header(request.headers, "origin").substr(0, 60));
   IC_HttpResponse response;
   if (request.method == "OPTIONS") {
     response.status_code = 204;
@@ -171,7 +180,10 @@ IC_Async update_async() {
            "Bearer error=\"invalid_token\", resource_metadata=\"" +
                oauth::g_origin +
                "/.well-known/oauth-protected-resource/mcp\""});
-    } else response = json_response(400, {{"error", "invalid_request"}});
+    } else
+      response = json_response(
+          400, {{"error", path == "/oauth/token" ? "invalid_grant"
+                                                 : "invalid_request"}});
   } else if (!g_backend.empty()) {
     auto answer =
         decoded(co_await IC_Call::bounded_wait(CandidTypePrincipal{g_backend},
@@ -268,6 +280,14 @@ void set_backend() {
   ic_api.from_wire(CandidTypePrincipal{&g_backend});
   certify(ic_api);
   ic_api.to_wire();
+}
+
+void seen() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  if (!ic_api.is_controller(ic_api.get_caller()))
+    IC_API::trap("controllers only");
+  ic_api.to_wire(CandidTypeVecText{
+      std::vector<std::string>(g_seen.begin(), g_seen.end())});
 }
 
 void stats() {

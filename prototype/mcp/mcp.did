@@ -23,6 +23,8 @@ service : () -> {
     "set_origin" : (text) -> ();
     "set_backend" : (principal) -> (); // passes every request on to it
     "set_lifetimes" : (code : nat64, access : nat64, grant : nat64) -> ();
+    "end_all" : () -> ();
+    "seen" : () -> (vec text) query;
     "stats" : () -> (Stats) query;
 
     // For the person who is signed in. allow gives the code for the AI app.

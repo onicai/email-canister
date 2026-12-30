@@ -63,6 +63,17 @@ test('refresh tokens: rotated, and a reused one ends the access', async () => {
   assert.equal((await list(second.access_token)).status, 200)
   assert.equal((await refresh(first.refresh_token)).status, 400)
   assert.equal((await list(second.access_token)).status, 401)
+  // The word that tells an app to ask the person again
+  const dead = await refresh(second.refresh_token)
+  assert.deepEqual([dead.status, (await dead.json()).error], [400, 'invalid_grant'])
+})
+
+test('all access can be ended at once', async () => {
+  const tokens = await (await (await byHand(await person())).redeem()).json()
+  assert.equal((await list(tokens.access_token)).status, 200)
+  admin('end_all', '()')
+  assert.equal((await list(tokens.access_token)).status, 401)
+  assert.match(admin('seen', '()'), /POST \/mcp/)
 })
 
 test('an expired code and an expired token are refused', async (t) => {
