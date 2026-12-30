@@ -28,6 +28,7 @@ const uint64_t k_hour_ns = 3'600'000'000'000;
 
 MockIC *g_ic = nullptr;
 Cycles g_used = 0;
+Cycles g_outcalls = 0;
 Cycles g_idle = 0; // what a day costs without any use
 
 std::string hex(const CandidTypeRecord &r) {
@@ -46,8 +47,9 @@ void tell() {
                            "canister_creation", "burned_cycles"})
     consumed.append(kind, nat(0));
   consumed.append("instructions", nat(g_used));
-  // More than was charged: it must not count
-  consumed.append("http_outcalls", nat(1000 * k_t));
+  // It grows by more than was charged, and must not count
+  g_outcalls += 1000 * k_t;
+  consumed.append("http_outcalls", nat(g_outcalls));
   CandidTypeRecord metrics;
   metrics.append("cycles_consumed", consumed);
   g_ic->expect_call(k_management, "canister_metrics",
@@ -272,6 +274,27 @@ void test_the_penalty() {
     begin(test, "");
     deposit(5 * k_t);
     expect_stays(test, 0, 5 * k_t);
+  }
+  {
+    // Whatever was seen before it was named, or while there was none
+    const std::string test = "a new receiver waits for two reports";
+    begin(test);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    set_payer_to(test, PAYER, "");
+    later();
+    expect_excess(test, report(test, 5 * k_t), 0);
+    deposit(5 * k_t);
+    later();
+    expect_excess(test, report(test, 5 * k_t), 5 * k_t);
+    set_payer_to(test, PAYER, RECEIVER);
+    later();
+    expect_excess(test, report(test, 5 * k_t), 5 * k_t);
+    expect_sent_on(test, 0);
+    later();
+    expect_excess(test, report(test, 5 * k_t), 0);
+    expect_sent_on(test, k_t * 45 / 10);
   }
   {
     const std::string test = "a receiver that is gone";

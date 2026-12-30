@@ -197,9 +197,8 @@ Cycles due(Cycles excess) {
 
 // Writes down that it goes, before it does: a failure on the way then never
 // takes it twice. None when nothing is due.
-std::optional<Penalty> begin_taking(Count count, Cycles excess, Cycles balance,
+std::optional<Penalty> begin_taking(Count count, Cycles amount, Cycles balance,
                                     Cycles reserve) {
-  Cycles amount = due(excess);
   // The call itself is paid from what stays
   const Cycles keep = reserve + k_least;
   if (balance <= keep) return std::nullopt;
@@ -291,8 +290,9 @@ IC_Async add_cycles_async() {
     const std::string to = db::setting(k_excess_to);
     // Not while an upgrade that began meanwhile may still be taken back
     std::optional<Penalty> penalty;
-    if (excess && !to.empty() && to != self && !hold::active())
-      penalty = begin_taking(count, *excess, balance, reading.reserve);
+    const Cycles amount = excess ? due(*excess) : 0;
+    if (amount > 0 && !to.empty() && to != self && !hold::active())
+      penalty = begin_taking(count, amount, balance, reading.reserve);
     if (penalty) {
       IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
           CandidTypePrincipal{to}, penalty->taken);
@@ -347,6 +347,7 @@ void set_payer() {
   ic_api.from_wire(in);
   if (payer && !setup::managed())
     IC_API::trap("only a managed deployment has a payer");
+  g_seen = {}; // a new receiver, too, waits for two reports
   if ((!payer && !cycles::end()) ||
       !cycles::keep(payer.value_or(""), excess_to.value_or("")))
     IC_API::trap("could not store the settings");

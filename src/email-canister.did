@@ -409,8 +409,9 @@ service : () -> {
     // to be a controller of itself, or problem says that it is not.
     "add_cycles" : (CyclesReport) -> (CyclesStatus);
     // For controllers, and only for a managed deployment: both in place of the
-    // ones before. Without a payer the count ends; with a new start, what the
-    // deployment holds then is official.
+    // ones before. Another payer goes on from the total of the one before, or
+    // is named after a call without one. Without a payer the count ends; with a
+    // new start, what the deployment holds then is official.
     "set_payer" : (record { payer : opt principal; excess_to : opt principal }) -> ();
 
     "smtp_request_validate" : (SmtpRequest) -> (SmtpResponse) query;
