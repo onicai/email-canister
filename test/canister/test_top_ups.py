@@ -81,8 +81,7 @@ def deployment(network: str, identity: str) -> Deployment:
     icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
     icp("canister", "top-up", STUB, "--amount", "20t", identity=identity)
     payer = canister_id(STUB, identity)
-    controller = icp("identity", "principal", identity=identity).strip()
-    told = stub("stub_create", f'(principal "{controller}", "")')
+    told = stub("stub_create", f'(principal "{principal_of(identity)}", "")')
     found = re.search(r'"([\w-]+-cai)"', told)
     assert found, told
     reinstall(
