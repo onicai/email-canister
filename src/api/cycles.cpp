@@ -1,7 +1,6 @@
 #include "cycles.h"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <sstream>
 #include <utility>
@@ -42,33 +41,37 @@ const char *const k_count = "cycles_count";
 const char *const k_penalties = "cycles_penalties";
 const char *const k_url = "top_up_url";
 
+// The numbers in a line of a setting; none when one of them is not valid
+std::vector<__int128_t> numbers(const std::string &line) {
+  std::istringstream text(line);
+  std::vector<__int128_t> out;
+  for (std::string word; text >> word;) {
+    const auto n = IC_API::string_to_int128_t(word);
+    if (!n) return {};
+    out.push_back(*n);
+  }
+  return out;
+}
+
 // What the excess is worked out from. Stored as one text, so that a part of it
 // can never be missing.
 struct Count {
-  std::optional<__int128_t> start; // none until the first reading
-  Cycles total = 0;                // what the payer says it sent, in all
-  Cycles given = 0;                // that this canister sent on to others
-  Cycles dealt_with = 0; // of the excess: what was taken, and what may stay
+  Cycles total = 0; // what the payer says it sent, in all
+  // What there was without it at the first reading, none until then. What stays
+  // of an excess is added.
+  std::optional<__int128_t> start;
 };
 
 Count read_count() {
-  std::istringstream text(db::setting(k_count));
-  std::array<std::string, 4> parts;
-  for (std::string &part : parts)
-    text >> part;
-  const auto total = IC_API::string_to_uint128_t(parts[0]);
-  const auto given = IC_API::string_to_uint128_t(parts[1]);
-  const auto dealt_with = IC_API::string_to_uint128_t(parts[2]);
-  if (!total || !given || !dealt_with) return {};
-  std::optional<__int128_t> start;
-  if (!parts[3].empty()) start = IC_API::string_to_int128_t(parts[3]);
-  return {start, *total, *given, *dealt_with};
+  const auto n = numbers(db::setting(k_count));
+  Count out;
+  if (!n.empty()) out.total = static_cast<Cycles>(n[0]);
+  if (n.size() > 1) out.start = n[1];
+  return out;
 }
 
 bool keep_count(const Count &c) {
-  std::string text = IC_API::to_string_128(c.total) + " " +
-                     IC_API::to_string_128(c.given) + " " +
-                     IC_API::to_string_128(c.dealt_with);
+  std::string text = IC_API::to_string_128(c.total);
   if (c.start) text += " " + IC_API::to_string_128(*c.start);
   return db::set_setting(k_count, text);
 }
@@ -77,20 +80,18 @@ struct Penalty {
   uint64_t at_ns = 0;
   Cycles came_in = 0;
   Cycles taken = 0;
+
+  __int128_t stays() const { return static_cast<__int128_t>(came_in - taken); }
 };
 
 // The oldest first
 std::vector<Penalty> read_penalties() {
   std::vector<Penalty> out;
   for (const std::string &line : split_lines(db::setting(k_penalties))) {
-    std::istringstream text(line);
-    std::string at, came_in, taken;
-    text >> at >> came_in >> taken;
-    const auto at_ns = IC_API::string_to_uint128_t(at);
-    const auto in = IC_API::string_to_uint128_t(came_in);
-    const auto out_again = IC_API::string_to_uint128_t(taken);
-    if (at_ns && in && out_again)
-      out.push_back({static_cast<uint64_t>(*at_ns), *in, *out_again});
+    const auto n = numbers(line);
+    if (n.size() == 3)
+      out.push_back({static_cast<uint64_t>(n[0]), static_cast<Cycles>(n[1]),
+                     static_cast<Cycles>(n[2])});
   }
   return out;
 }
@@ -98,12 +99,12 @@ std::vector<Penalty> read_penalties() {
 bool keep_penalties(std::vector<Penalty> all) {
   if (all.size() > k_kept_penalties)
     all.erase(all.begin(), all.end() - k_kept_penalties);
-  std::string text;
+  std::vector<std::string> lines;
   for (const Penalty &p : all)
-    text += (text.empty() ? "" : "\n") + std::to_string(p.at_ns) + " " +
-            IC_API::to_string_128(p.came_in) + " " +
-            IC_API::to_string_128(p.taken);
-  return db::set_setting(k_penalties, text);
+    lines.push_back(std::to_string(p.at_ns) + " " +
+                    IC_API::to_string_128(p.came_in) + " " +
+                    IC_API::to_string_128(p.taken));
+  return db::set_setting(k_penalties, join_lines(lines));
 }
 
 // What the last report found, for the next one. On the heap: after an upgrade
@@ -166,12 +167,11 @@ IC_Task<Reading> read_network(std::string self) {
 
 // What came in another way and was not dealt with yet; none when the start of
 // the count could not be stored. The first reading is the start.
-std::optional<Cycles> excess_of(const Reading &reading, Cycles balance) {
-  Count count = read_count();
-  const auto now = static_cast<__int128_t>(balance + reading.reserved +
-                                           reading.used + count.given) -
-                   static_cast<__int128_t>(count.total) -
-                   static_cast<__int128_t>(count.dealt_with);
+std::optional<Cycles> excess_of(Count &count, const Reading &reading,
+                                Cycles balance) {
+  const auto now =
+      static_cast<__int128_t>(balance + reading.reserved + reading.used) -
+      static_cast<__int128_t>(count.total);
   if (!count.start) {
     // Calls that are open at this moment hold cycles, which come back when
     // they end and would look like an excess for good. So as much as several
@@ -197,49 +197,38 @@ Cycles due(Cycles excess) {
   return before.at_ns == 0 ? 0 : std::min(before.excess, excess);
 }
 
-struct Taking {
-  std::string to;
-  Penalty penalty;
-  uint64_t epoch = 0;
-};
-
 // Writes down that it goes, before it does: a failure on the way then never
 // takes it twice. None when nothing is due.
-std::optional<Taking> begin_taking(const std::string &self, Cycles excess,
-                                   Cycles balance, Cycles reserve) {
+std::optional<Penalty> begin_taking(Count count, Cycles excess, Cycles balance,
+                                    Cycles reserve) {
   Cycles amount = due(excess);
-  const std::string to = db::setting(k_excess_to);
   // The call itself is paid from what stays
   const Cycles keep = reserve + k_least;
-  if (to.empty() || to == self || amount < k_least || balance <= keep)
-    return std::nullopt;
+  if (balance <= keep) return std::nullopt;
   amount = std::min(amount, (balance - keep) / 9 * 10);
   if (amount < k_least) return std::nullopt;
-  const Taking taking{to, {IC_API::time(), amount, amount / 10 * 9}, g_epoch};
-  Count count = read_count();
-  count.dealt_with += taking.penalty.came_in;
-  count.given += taking.penalty.taken;
+  const Penalty penalty{IC_API::time(), amount, amount / 10 * 9};
+  *count.start += penalty.stays();
   std::vector<Penalty> all = read_penalties();
-  all.push_back(taking.penalty);
+  all.push_back(penalty);
   db::Transaction write(db::control());
   if (!write || !keep_count(count) || !keep_penalties(all) || !write.commit())
     return std::nullopt;
   g_seen.excess -= amount;
-  return taking;
+  return penalty;
 }
 
 // The network sent the cycles back, as the receiver is gone
-void undo(const Taking &taking) {
-  if (taking.epoch != g_epoch) return;
+void undo(const Penalty &penalty) {
   Count count = read_count();
-  count.dealt_with -= taking.penalty.came_in;
-  count.given -= taking.penalty.taken;
+  if (!count.start) return;
+  *count.start -= penalty.stays();
   std::vector<Penalty> all = read_penalties();
-  std::erase_if(
-      all, [&](const Penalty &p) { return p.at_ns == taking.penalty.at_ns; });
+  std::erase_if(all,
+                [&](const Penalty &p) { return p.at_ns == penalty.at_ns; });
   db::Transaction write(db::control());
   if (write && keep_count(count) && keep_penalties(all) && write.commit())
-    g_seen.excess += taking.penalty.came_in;
+    g_seen.excess += penalty.came_in;
 }
 
 // A link that a page can show: https, printable and without quotes or spaces
@@ -298,19 +287,22 @@ IC_Async add_cycles_async() {
     reading.problem = "the deployment has another payer since";
   } else if (reading.problem.empty()) {
     const Cycles balance = ic_api.get_canister_self_cycle_balance();
-    excess = excess_of(reading, balance);
+    count = read_count(); // again: another report may have come meanwhile
+    excess = excess_of(count, reading, balance);
     if (!excess) reading.problem = "could not store the count";
+    const std::string to = db::setting(k_excess_to);
     // Not while an upgrade that began meanwhile may still be taken back
-    std::optional<Taking> taking;
-    if (excess && !hold::active())
-      taking = begin_taking(self, *excess, balance, reading.reserve);
-    if (taking) {
+    std::optional<Penalty> penalty;
+    if (excess && !to.empty() && to != self && !hold::active())
+      penalty = begin_taking(count, *excess, balance, reading.reserve);
+    if (penalty) {
       IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
-          CandidTypePrincipal{taking->to}, taking->penalty.taken);
+          CandidTypePrincipal{to}, penalty->taken);
       if (sent) {
-        *excess -= taking->penalty.came_in;
+        *excess -= penalty->came_in;
       } else {
-        undo(*taking);
+        // Unless the count was given up meanwhile
+        if (epoch == g_epoch) undo(*penalty);
         reading.problem = clip(sent.error().to_string(), k_max_problem);
       }
     }
@@ -355,8 +347,7 @@ void set_payer() {
   ic_api.from_wire(in);
   if (payer && !setup::managed())
     IC_API::trap("only a managed deployment has a payer");
-  if (!db::set_setting(k_payer, payer.value_or("")) ||
-      !db::set_setting(k_excess_to, excess_to.value_or("")) ||
+  if (!cycles::keep(payer.value_or(""), excess_to.value_or("")) ||
       (!payer && !forget()))
     IC_API::trap("could not store the settings");
   ic_api.to_wire();

@@ -92,9 +92,10 @@ def deployment(network: str, identity: str) -> Deployment:
             f'excess_to = opt principal "{found[1]}"'
         ),
     )
-    icp("canister", "top-up", CANISTER_NAME, "--amount", "20t", identity=identity)
+    made = Deployment(canister_id(CANISTER_NAME, identity), payer, found[1], identity)
+    made.top_up("20t")
     call("dev_cycles_apart", "(0 : nat64)")
-    return Deployment(canister_id(CANISTER_NAME, identity), payer, found[1], identity)
+    return made
 
 
 @pytest.mark.usefixtures("deployment")

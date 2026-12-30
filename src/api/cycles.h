@@ -11,11 +11,10 @@
 // The network counts what a canister has used, exactly, but tells only its
 // controllers: so the deployment has to be a controller of itself. From that:
 //
-//   came in = balance + reserved + used + given on
-//   excess  = came in - official total - start - dealt with
+//   excess = balance + reserved + used - official total - start
 //
 // where start makes the excess 0 at the first report: whatever a deployment
-// holds then is official.
+// holds then is official. What stays of an excess is added to it.
 
 #pragma once
 

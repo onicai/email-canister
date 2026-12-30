@@ -117,6 +117,15 @@ void expect_sent_on(const std::string &test, Cycles wanted) {
             IC_API::to_string_128(wanted));
 }
 
+// Three more reports see this excess, and nothing goes
+void expect_stays(const std::string &test, Cycles total, Cycles excess) {
+  for (int i = 0; i < 3; ++i) {
+    later();
+    expect_excess(test, report(test, total), excess);
+    expect_sent_on(test, 0);
+  }
+}
+
 void receiver_takes() {
   g_ic->expect_call(k_management, "deposit_cycles",
                     MockIC::MockResponse::reply("4449444c0000", 1000 * k_t));
@@ -133,6 +142,11 @@ void set_payer_to(const std::string &test, const std::string &payer,
        CONTROLLER);
 }
 
+void restart(const std::string &test, const std::string &excess_to = RECEIVER) {
+  set_payer_to(test, "", "");
+  set_payer_to(test, PAYER, excess_to);
+}
+
 // A count that begins now, with 20T that are official. The official total is
 // 0, and what is let through once is used up.
 void begin(const std::string &test, const std::string &excess_to = RECEIVER) {
@@ -141,8 +155,7 @@ void begin(const std::string &test, const std::string &excess_to = RECEIVER) {
   deposit(20 * k_t);
   tell();
   receiver_takes();
-  set_payer_to(test, "", "");
-  set_payer_to(test, PAYER, excess_to);
+  restart(test, excess_to);
   expect_excess(test, report(test, 0), 0);
   deposit(k_free);
   later();
@@ -193,11 +206,7 @@ void test_the_penalty() {
     expect_equal(test, field(reply, "balance"),
                  IC_API::to_string_128(k_t * 1875 / 100));
     // The 10% that stayed is official: nothing more goes
-    for (int i = 0; i < 3; ++i) {
-      later();
-      expect_excess(test, report(test, 0), 0);
-      expect_sent_on(test, 0);
-    }
+    expect_stays(test, 0, 0);
   }
   {
     const std::string test = "only what both reports saw goes";
@@ -233,11 +242,7 @@ void test_the_penalty() {
     const std::string test = "less than 0.1T waits";
     begin(test);
     deposit(k_t / 10 - 1);
-    for (int i = 0; i < 3; ++i) {
-      later();
-      expect_excess(test, report(test, 0), k_t / 10 - 1);
-      expect_sent_on(test, 0);
-    }
+    expect_stays(test, 0, k_t / 10 - 1);
   }
   {
     const std::string test = "the reserve of 90 days stays";
@@ -266,11 +271,7 @@ void test_the_penalty() {
     const std::string test = "without a receiver the excess only shows";
     begin(test, "");
     deposit(5 * k_t);
-    for (int i = 0; i < 3; ++i) {
-      later();
-      expect_excess(test, report(test, 0), 5 * k_t);
-      expect_sent_on(test, 0);
-    }
+    expect_stays(test, 0, 5 * k_t);
   }
   {
     const std::string test = "a receiver that is gone";
@@ -378,20 +379,14 @@ void test_official() {
     const std::string test = "what a deployment has when it joins is official";
     begin(test);
     deposit(5 * k_t);
-    set_payer_to(test, "", "");
-    set_payer_to(test, PAYER, RECEIVER);
-    for (int i = 0; i < 3; ++i) {
-      later();
-      expect_excess(test, report(test, 7 * k_t), 0);
-      expect_sent_on(test, 0);
-    }
+    restart(test);
+    expect_stays(test, 7 * k_t, 0);
   }
   {
     // Else the excess would never go away again
     const std::string test = "a call that was open at the first report";
     begin(test);
-    set_payer_to(test, "", "");
-    set_payer_to(test, PAYER, RECEIVER);
+    restart(test);
     g_ic->sub_cycles_balance(k_t / 5);
     report(test, 0);
     deposit(k_t / 5);
