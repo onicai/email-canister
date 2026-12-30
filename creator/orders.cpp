@@ -21,7 +21,7 @@ const size_t k_max_operators = 20;
 const uint64_t k_max_per_day = 100;
 const uint64_t k_max_deployments = 100'000; // of one person
 const size_t k_max_key = 100;
-const int64_t k_max_links = 20; // of one order a day
+const int64_t k_max_links = 50; // calls for one order a day
 
 const char *const k_columns =
     "id, person, key, mail_domain, attempt, taken, backend, webmail, domain, "

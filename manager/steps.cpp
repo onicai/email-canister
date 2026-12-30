@@ -1475,8 +1475,9 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
   if (gone(run)) co_return false;
   answered(job, error_of(installed));
   if (installed) co_return true;
-  // The program itself refused what it was given, and would again
-  if (installed.error().kind == IC_CallError::Kind::CallRejected &&
+  // The program itself refused what it was given, and would again. Not so an
+  // upgrade, which it also refuses while one of its own calls is open.
+  if (first && installed.error().kind == IC_CallError::Kind::CallRejected &&
       installed.error().reject_code == IC_RejectCode::CanisterError)
     co_return given_up(job, job.note);
   if (lost(installed.error())) { // the next look at the facts tells

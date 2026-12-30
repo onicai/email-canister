@@ -529,7 +529,9 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
     for reached in (1, 2):
         assert group.group_reached() == reached
         group.confirm(THIRD, reached)
-    # What an earlier attempt installed is upgraded
+    # What an earlier attempt installed is upgraded, also when it refuses that
+    # at first, as while one of its own calls is open
+    group.fail("found", "crash", grace=5)
     assert asked(group, number_of, stuck, attempt=2) == "queued"
     assert ended(group, stuck[0]) == "done", job_of(group, stuck[0])
     passed(group, stuck[0], real("backend", THIRD))

@@ -200,7 +200,7 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     called(group, backend, "claim_admin", f'("{code}")', USER_A)
     again = called(group, CREATOR, "new_link", link(key, "another"), USER_A)
     assert "false" in again, "it has an admin"
-    for _ in range(20):
+    for _ in range(50):
         again = group.call(CREATOR, "new_link", link(key, "another"), USER_A)
         if "too many links" in again:
             break
