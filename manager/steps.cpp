@@ -266,14 +266,14 @@ std::vector<IC_Blob> piece_hashes(int64_t release, int64_t part) {
   return hashes;
 }
 
-// The post_upgrade argument: the deployment refuses mail for a while, and from
-// then on leaves its releases to the manager. It also learns the ids of its
+// The post_upgrade argument: the deployment refuses mail for so long, if at all,
+// and from then on leaves its releases to the manager. It also learns the ids of its
 // other canisters.
-IC_Blob hold_argument(const Job &job) {
+IC_Blob upgrade_argument(const Job &job, uint64_t hold_seconds) {
   // The webmail refuses nothing, and keeps its settings
   if (job.part != jobs::k_backend) return k_no_argument;
   CandidTypeRecord hold;
-  hold.append("hold_seconds", CandidTypeNat64{rules::present().hold_seconds});
+  hold.append("hold_seconds", CandidTypeNat64{hold_seconds});
   hold.append("managed", CandidTypeOptBool{std::optional<bool>{true}});
   // None leaves the backend the bridge it has
   hold.append("bridge", CandidTypeOptPrincipal{rules::present().sender});
@@ -929,7 +929,8 @@ IC_Task<bool> install(Job job, IC_CanisterStatus status, uint64_t run) {
   auto installed = co_await made(
       job.step, IC_Management::install_chunked_code(
                     CandidTypePrincipal{job.on}, upgrade_mode(), pieces,
-                    from_hex(job.wanted()), hold_argument(job)));
+                    from_hex(job.wanted()),
+                    upgrade_argument(job, rules::present().hold_seconds)));
   if (gone(run)) co_return false;
   answered(job, error_of(installed));
   co_return true;
@@ -1461,15 +1462,16 @@ IC_Task<bool> first_install(Job job, IC_CanisterStatus status, uint64_t run) {
     co_return given_up(job, why);
   const std::vector<IC_Blob> pieces = piece_hashes(job.proposal, job.part);
   asking(job, status);
-  // An upgrade keeps the settings of the first installation, and holds nothing:
-  // nobody uses it yet
+  // An upgrade keeps the settings of the first installation, but for a new
+  // sending canister, and holds nothing: nobody uses it yet
   const bool first = !status.module_hash;
-  auto installed = co_await made(
-      job.step,
-      IC_Management::install_chunked_code(
-          CandidTypePrincipal{job.on}, first ? first_mode() : upgrade_mode(),
-          pieces, from_hex(job.wanted()),
-          first ? setups::argument(setup, job.part) : k_no_argument));
+  auto installed =
+      co_await made(job.step, IC_Management::install_chunked_code(
+                                  CandidTypePrincipal{job.on},
+                                  first ? first_mode() : upgrade_mode(), pieces,
+                                  from_hex(job.wanted()),
+                                  first ? setups::argument(setup, job.part)
+                                        : upgrade_argument(job, 0)));
   if (gone(run)) co_return false;
   answered(job, error_of(installed));
   if (installed) co_return true;

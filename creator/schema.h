@@ -35,9 +35,10 @@ CREATE TABLE orders( -- see orders.h
   tries INTEGER NOT NULL DEFAULT 0,
   created_ns INTEGER NOT NULL,
   ended_ns INTEGER NOT NULL DEFAULT 0,
+  links INTEGER NOT NULL DEFAULT 0, -- that were asked for in the day
+  links_ns INTEGER NOT NULL DEFAULT 0, -- that began then
   UNIQUE(person, key)
 );
 CREATE INDEX orders_open ON orders(next_ns) WHERE ended_ns = 0;
-CREATE INDEX orders_person ON orders(person);
 CREATE INDEX orders_created ON orders(created_ns);
 )sql";

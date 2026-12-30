@@ -84,7 +84,7 @@ def ended(group: Group, backend_id: str) -> str:
 def creator(group: Group) -> str:
     """The creator, with a release on its way that no group has yet"""
     group.run("canister", "create", CREATOR, "--subnet", group.apps[1])
-    group.run("canister", "top-up", "--amount", "1000t", CREATOR)
+    group.run("canister", "top-up", "--amount", "700t", CREATOR)
     told = group.run("canister", "status", CREATOR, "--id-only")
     group.ids[CREATOR] = told.strip().splitlines()[-1]
     stub = (ROOT / "test/relay_stub/build/relay_stub.wasm").read_bytes()
@@ -515,6 +515,9 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
     group.fail("found", "ok crash", grace=5)
     assert asked(group, number_of, stuck) == "queued"
     assert ended(group, stuck[0]) == "failed"
+    # The next attempt also brings the sending canister of its own time
+    other = fake_principal(258)
+    group.change(sender=f'opt principal "{other}"')
     group.approve(real("backend", THIRD), THIRD, real("webmail", THIRD))
     for reached in (1, 2):
         assert group.group_reached() == reached
@@ -523,6 +526,10 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
     assert asked(group, number_of, stuck, attempt=2) == "queued"
     assert ended(group, stuck[0]) == "done", job_of(group, stuck[0])
     passed(group, stuck[0], real("backend", THIRD))
+    assert linked(group, number_of) == "true"
+    given_to_me(group, stuck[0])
+    assert other in called(group, stuck[0], "admin_settings")
+    group.change(sender=f'opt principal "{SENDER}"')
     # But never to an older one
     newer, number_of = fresh(group), next(NUMBERS)
     group.fail("found", "ok crash", grace=5)

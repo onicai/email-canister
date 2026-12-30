@@ -229,6 +229,7 @@ IC_Async new_link_async() {
   if (!order) IC_API::trap("you have no order with this key");
   if (order->step != "done")
     IC_API::trap("the deployment is not set up: " + order->step);
+  orders::count_link(order->id);
   CandidArgs wanted;
   wanted.append(CandidTypeNat64{static_cast<uint64_t>(order->id)});
   wanted.append(CandidTypeVecNat8{claim_hash});

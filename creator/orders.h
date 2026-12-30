@@ -62,6 +62,9 @@ Order place(const std::string &person, const std::string &key,
             const std::string &mail_domain);
 // The person's own order of this key
 std::optional<Order> find(const std::string &person, const std::string &key);
+// Counts another first link for the order, or traps when it had too many today:
+// each costs three canisters cycles, and stays in the manager's log
+void count_link(int64_t id);
 // The first step that is left to do
 std::string next_step(const Order &order);
 // A failed order goes on where it stopped

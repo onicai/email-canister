@@ -21,6 +21,7 @@ const size_t k_max_operators = 20;
 const uint64_t k_max_per_day = 100;
 const uint64_t k_max_deployments = 100'000; // of one person
 const size_t k_max_key = 100;
+const int64_t k_max_links = 20; // of one order a day
 
 const char *const k_columns =
     "id, person, key, mail_domain, attempt, taken, backend, webmail, domain, "
@@ -182,6 +183,15 @@ Order place(const std::string &person, const std::string &key,
 
 std::optional<Order> find(const std::string &person, const std::string &key) {
   return one("WHERE person = ? AND key = ?", person, key);
+}
+
+void count_link(int64_t id) {
+  const int64_t day_ago = now() - 86'400 * k_second_ns;
+  run("UPDATE orders SET links = iif(links_ns > ?1, links + 1, 1), "
+      "links_ns = iif(links_ns > ?1, links_ns, ?2) WHERE id = ?3",
+      day_ago, now(), id);
+  require(number("SELECT links FROM orders WHERE id = ?", id) <= k_max_links,
+          "too many links for this order today: try tomorrow");
 }
 
 std::string next_step(const Order &order) {

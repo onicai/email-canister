@@ -758,7 +758,8 @@ def test__the_first_releases_manager_can_be_upgraded(
     icp("deploy", MANAGER, "--mode", "upgrade", "--yes", identity=identity)
     icp("canister", "start", MANAGER, identity=identity)
     assert "sender = null" in ask("status") and state(added) == "open"
-    # And the new setting can be stored
+    # And the new setting can be stored. New deployments need a new manager: a
+    # setup has other columns since.
     sender = fake_principal(257)
     ready = settings(list(four.values()), sender=f'opt principal "{sender}"')
     wanted = propose(f"settings = {ready}")

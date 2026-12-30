@@ -93,7 +93,8 @@ service : (record { manager : principal; settings : Settings }) -> {
     // with #claim=<code> after its address, within an hour, is its first admin.
     // Each takes the place of the one before. Replies false, and changes
     // nothing, once the deployment has had an admin or has a mailbox. Refused
-    // while it is being upgraded: try again after some minutes.
+    // while it is being upgraded: try again after some minutes. At most 20 a day
+    // for one order.
     "new_link" : (text, blob) -> (bool);
 
     // For everyone

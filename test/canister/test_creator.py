@@ -200,6 +200,11 @@ def test__from_the_order_to_the_first_mail(group: Group, creator: str) -> None:
     called(group, backend, "claim_admin", f'("{code}")', USER_A)
     again = called(group, CREATOR, "new_link", link(key, "another"), USER_A)
     assert "false" in again, "it has an admin"
+    for _ in range(20):
+        again = group.call(CREATOR, "new_link", link(key, "another"), USER_A)
+        if "too many links" in again:
+            break
+    assert "too many links" in again
     refused = group.call(backend, "claim_admin", f'("{code}")', USER_B)
     assert "this link does not work" in refused
     reader = f'opt principal "{principal_of(USER_A)}"'
