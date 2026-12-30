@@ -18,8 +18,6 @@
 namespace {
 
 using cycles::Cycles;
-using cycles::line_of;
-using cycles::numbers;
 using cycles::Used;
 
 const Cycles k_trillion = 1'000'000'000'000;
@@ -44,7 +42,6 @@ const char *const k_count = "cycles_count";
 const char *const k_penalties = "cycles_penalties";
 const char *const k_url = "top_up_url";
 const char *const k_given = "cycles_given";
-const char *const k_given_total = "cycles_given_total";
 const char *const k_status = "cycles_status";
 const char *const k_problem = "cycles_problem";
 
@@ -56,7 +53,7 @@ const Cycles k_full = k_trillion * 3 / 2;
 // The most for each of them in k_given_ns, so that a fault there cannot drain
 // this canister
 const Cycles k_most_given = k_trillion;
-const uint64_t k_given_ns = 30 * uint64_t{86'400'000'000'000};
+const uint64_t k_given_ns = cycles::k_month_ns;
 
 // What the excess is worked out from. Stored as one text, so that a part of it
 // can never be missing.
@@ -65,20 +62,21 @@ struct Count {
   // What there was without it at the first reading, none until then. What stays
   // of an excess is added.
   std::optional<__int128_t> start;
+  Cycles given = 0; // to the webmail and the domain canister since: use, too
 };
 
 Count read_count() {
-  const auto n = numbers(db::setting(k_count));
+  const auto n = numbers_of(db::setting(k_count));
   Count out;
   if (!n.empty()) out.total = static_cast<Cycles>(n[0]);
   if (n.size() > 1) out.start = n[1];
+  if (n.size() > 2) out.given = static_cast<Cycles>(n[2]);
   return out;
 }
 
 bool keep_count(const Count &c) {
-  std::vector<__int128_t> n{static_cast<__int128_t>(c.total)};
-  if (c.start) n.push_back(*c.start);
-  return db::set_setting(k_count, line_of(n));
+  return db::set_setting(k_count, c.start ? line_of(c.total, *c.start, c.given)
+                                          : line_of(c.total));
 }
 
 struct Penalty {
@@ -93,7 +91,7 @@ struct Penalty {
 std::vector<Penalty> read_penalties() {
   std::vector<Penalty> out;
   for (const std::string &line : split_lines(db::setting(k_penalties))) {
-    const auto n = numbers(line);
+    const auto n = numbers_of(line);
     if (n.size() == 3)
       out.push_back({static_cast<uint64_t>(n[0]), static_cast<Cycles>(n[1]),
                      static_cast<Cycles>(n[2])});
@@ -106,9 +104,7 @@ bool keep_penalties(std::vector<Penalty> all) {
     all.erase(all.begin(), all.end() - k_kept_penalties);
   std::vector<std::string> lines;
   for (const Penalty &p : all)
-    lines.push_back(line_of({static_cast<__int128_t>(p.at_ns),
-                             static_cast<__int128_t>(p.came_in),
-                             static_cast<__int128_t>(p.taken)}));
+    lines.push_back(line_of(p.at_ns, p.came_in, p.taken));
   return db::set_setting(k_penalties, join_lines(lines));
 }
 
@@ -126,7 +122,7 @@ std::vector<Given> read_given() {
   for (const std::string &line : split_lines(db::setting(k_given))) {
     const size_t space = line.find(' ');
     if (space == std::string::npos) continue;
-    const auto n = numbers(line.substr(space));
+    const auto n = numbers_of(line.substr(space));
     if (n.size() == 2 && now - static_cast<uint64_t>(n[0]) < k_given_ns)
       out.push_back({static_cast<uint64_t>(n[0]), static_cast<Cycles>(n[1]),
                      line.substr(0, space)});
@@ -134,29 +130,16 @@ std::vector<Given> read_given() {
   return out;
 }
 
-Cycles given_total() {
-  const auto n = numbers(db::setting(k_given_total));
-  return n.empty() ? 0 : static_cast<Cycles>(n[0]);
-}
-
-// Stores the list, and that the balance has changed by it: none of that is an
-// excess, or a lack of one
-bool keep_given(const std::vector<Given> &all, __int128_t more) {
+// total: of all that was given
+bool keep_given(const std::vector<Given> &all, Cycles total) {
   Count count = read_count();
-  if (!count.start) return false;
-  *count.start -= more;
+  count.given = total;
   std::vector<std::string> lines;
   for (const Given &g : all)
-    lines.push_back(g.canister + " " +
-                    line_of({static_cast<__int128_t>(g.at_ns),
-                             static_cast<__int128_t>(g.amount)}));
+    lines.push_back(g.canister + " " + line_of(g.at_ns, g.amount));
   db::Transaction write(db::control());
   return write && keep_count(count) &&
-         db::set_setting(k_given, join_lines(lines)) &&
-         db::set_setting(
-             k_given_total,
-             line_of({static_cast<__int128_t>(given_total()) + more})) &&
-         write.commit();
+         db::set_setting(k_given, join_lines(lines)) && write.commit();
 }
 
 // What the last report that could count found, for the page of the admins
@@ -165,32 +148,24 @@ struct Status {
   std::optional<Cycles> excess;
   Cycles reserve = 0;
   std::optional<uint64_t> days_left;
-  Used used;
 };
 
 bool keep_status(const Status &s) {
-  const Used &u = s.used;
-  const auto n = [](auto value) { return static_cast<__int128_t>(value); };
   return db::set_setting(
       k_status,
-      line_of({n(s.at_ns), s.excess ? n(*s.excess) : -1, n(s.reserve),
-               s.days_left ? n(*s.days_left) : -1, n(u.since_ns), n(u.total),
-               n(u.storage), n(u.receiving), n(u.sending), n(u.received),
-               n(u.sent), n(u.received_day), n(u.per_day)}));
+      line_of(s.at_ns, s.excess ? static_cast<__int128_t>(*s.excess) : -1,
+              s.reserve,
+              s.days_left ? static_cast<__int128_t>(*s.days_left) : -1));
 }
 
 Status read_status() {
-  const auto n = numbers(db::setting(k_status));
+  const auto n = numbers_of(db::setting(k_status));
   Status s;
-  if (n.size() != 13) return s;
-  const auto cycles = [&](size_t i) { return static_cast<Cycles>(n[i]); };
-  const auto small = [&](size_t i) { return static_cast<uint64_t>(n[i]); };
-  s.at_ns = small(0);
-  if (n[1] >= 0) s.excess = cycles(1);
-  s.reserve = cycles(2);
-  if (n[3] >= 0) s.days_left = small(3);
-  s.used = {small(4), cycles(5), cycles(6),  cycles(7), cycles(8),
-            small(9), small(10), cycles(11), cycles(12)};
+  if (n.size() != 4) return s;
+  s.at_ns = static_cast<uint64_t>(n[0]);
+  if (n[1] >= 0) s.excess = static_cast<Cycles>(n[1]);
+  s.reserve = static_cast<Cycles>(n[2]);
+  if (n[3] >= 0) s.days_left = static_cast<uint64_t>(n[3]);
   return s;
 }
 
@@ -207,8 +182,8 @@ uint64_t g_epoch = 0;
 bool forget() {
   ++g_epoch;
   g_seen = {};
-  for (const char *key : {k_count, k_penalties, k_url, k_given, k_given_total,
-                          k_status, k_problem})
+  for (const char *key :
+       {k_count, k_penalties, k_url, k_given, k_status, k_problem})
     if (!db::set_setting(key, "")) return false;
   return cycles::forget_use();
 }
@@ -269,7 +244,8 @@ __int128_t own_balance(IC_API &ic_api, const Count &count) {
 // now: own_balance before the reading and after it.
 std::optional<Cycles> excess_of(Count &count, const Reading &reading,
                                 __int128_t before, __int128_t now) {
-  const auto used = static_cast<__int128_t>(reading.reserved + reading.used);
+  const auto used =
+      static_cast<__int128_t>(reading.reserved + reading.used + count.given);
   if (!count.start) {
     // What was used while the network was read is in neither number, and would
     // look like an excess for good. So the start takes the higher balance.
@@ -332,21 +308,6 @@ void undo(const Penalty &penalty) {
   if (write && keep_count(count) && keep_penalties(all)) write.commit();
 }
 
-// How many days the balance lasts, on the careful side: a fifth less than the
-// average use says, and at least a week less. None in the first day.
-std::optional<uint64_t> days_left(const Reading &reading, const Used &used,
-                                  Cycles excess, Cycles balance) {
-  if (used.per_day == 0) return std::nullopt;
-  const Cycles gone = excess + reading.reserve;
-  if (balance <= gone) return 0;
-  const Cycles days =
-      (balance - gone) / std::max(used.per_day, reading.idle_day);
-  if (days <= 7) return 0;
-  // More than that is no forecast
-  return static_cast<uint64_t>(
-      std::min<Cycles>({days * 4 / 5, days - 7, 36'500}));
-}
-
 // Brings the webmail or the domain canister up to what it needs. It is only
 // asked how much it has: one that does not answer, as a webmail of an earlier
 // release, is left alone.
@@ -379,7 +340,7 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, Cycles kept,
     co_return;
   const Given given{IC_API::time(), amount, canister};
   all.push_back(given);
-  if (!keep_given(all, static_cast<__int128_t>(amount))) co_return;
+  if (!keep_given(all, read_count().given + amount)) co_return;
   IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
       CandidTypePrincipal{canister}, amount);
   if (sent || epoch != g_epoch) co_return;
@@ -388,7 +349,7 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, Cycles kept,
   std::erase_if(all, [&](const Given &g) {
     return g.at_ns == given.at_ns && g.canister == canister;
   });
-  keep_given(all, -static_cast<__int128_t>(amount));
+  keep_given(all, read_count().given - amount);
 }
 
 // A link that a page can show: https, printable and without quotes or spaces
@@ -457,7 +418,7 @@ CandidTypeRecord status_now(IC_API &ic_api) {
   r.append("excess", CandidTypeOptNat{s.excess});
   r.append("days_left", CandidTypeOptNat64{s.days_left});
   r.append("problem", CandidTypeText{db::setting(k_problem)});
-  r.append("used", record(s.used));
+  r.append("used", record(cycles::use()));
   r.append("penalties", CandidTypeVecOf(record(Penalty{}), penalties));
   r.append("given", CandidTypeVecOf(record(Given{0, 0, "aaaaa-aa"}), given));
   r.append("top_up_url", CandidTypeText{db::setting(k_url)});
@@ -498,39 +459,42 @@ IC_Async add_cycles_async() {
   if (reading.problem.empty()) {
     const Cycles balance = ic_api.get_canister_self_cycle_balance();
     count = read_count(); // again: another report may have come meanwhile
-    std::optional<Cycles> excess =
+    const std::optional<Cycles> found =
         excess_of(count, reading, before, own_balance(ic_api, count));
-    if (!excess) IC_API::trap("could not store the count");
-    bool day = false;
-    const Used used = cycles::use_until(
-        IC_API::time(), reading.used + reading.https + given_total(),
-        reading.storage, day);
+    if (!found) IC_API::trap("could not store the count");
+    Cycles excess = *found;
+    const bool first_of_day = cycles::keep_reading(
+        IC_API::time(), reading.used + reading.https + count.given,
+        reading.storage);
     const std::string to = db::setting(k_excess_to);
     // Not while an upgrade that began meanwhile may still be taken back
     std::optional<Penalty> penalty;
-    const Cycles amount = due(*excess);
+    const Cycles amount = due(excess);
     if (amount > 0 && !to.empty() && to != self && !hold::active())
       penalty = begin_taking(count, amount, balance, reading.reserve);
     if (penalty) {
       IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
           CandidTypePrincipal{to}, penalty->taken);
       if (sent) {
-        *excess -= penalty->came_in;
+        excess -= penalty->came_in;
       } else {
         // Unless the count was given up meanwhile
         if (epoch == g_epoch) undo(*penalty);
         reading.problem = clip(sent.error().to_string(), k_max_problem);
       }
     }
-    for (const char *key : {"webmail", "domain_canister"}) {
-      const std::string canister = db::setting(key);
-      if (day && !canister.empty() && canister != self && epoch == g_epoch)
-        co_await top_up(ic_api, canister, reading.reserve + *excess, epoch);
+    const Cycles kept = reading.reserve + excess;
+    if (first_of_day) {
+      for (const char *key : {"webmail", "domain_canister"}) {
+        const std::string canister = db::setting(key);
+        if (!canister.empty() && canister != self && epoch == g_epoch)
+          co_await top_up(ic_api, canister, kept, epoch);
+      }
     }
+    const Cycles left = ic_api.get_canister_self_cycle_balance();
     status = {IC_API::time(), excess, reading.reserve,
-              days_left(reading, used, *excess,
-                        ic_api.get_canister_self_cycle_balance()),
-              used};
+              cycles::days_left(left > kept ? left - kept : 0,
+                                cycles::use().per_day, reading.idle_day)};
   }
   // Nothing of it for a deployment that has no payer any more
   if (epoch == g_epoch &&

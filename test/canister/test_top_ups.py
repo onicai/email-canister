@@ -79,23 +79,28 @@ class Deployment(NamedTuple):
         )
 
 
+def created(identity: str, how: str = "") -> str:
+    told = stub("stub_create", f'(principal "{principal_of(identity)}", "{how}")')
+    found = re.search(r'"([\w-]+-cai)"', told)
+    assert found, told
+    return found[1]
+
+
 @pytest.fixture(scope="module")
 def deployment(network: str, identity: str) -> Deployment:
     assert network == "local"
     icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
     icp("canister", "top-up", STUB, "--amount", "20t", identity=identity)
     payer = canister_id(STUB, identity)
-    told = stub("stub_create", f'(principal "{principal_of(identity)}", "")')
-    found = re.search(r'"([\w-]+-cai)"', told)
-    assert found, told
+    receiver = created(identity)
     reinstall(
         identity,
         settings_argument(
             more=f'managed = opt true; payer = opt principal "{payer}"; '
-            f'excess_to = opt principal "{found[1]}"'
+            f'excess_to = opt principal "{receiver}"'
         ),
     )
-    made = Deployment(canister_id(CANISTER_NAME, identity), payer, found[1], identity)
+    made = Deployment(canister_id(CANISTER_NAME, identity), payer, receiver, identity)
     made.top_up("20t")
     call("dev_cycles_apart", "(0 : nat64)")
     return made
@@ -184,11 +189,7 @@ def test__what_the_cycles_went_to(counting: Deployment) -> None:
 
 def test__a_webmail_that_runs_low_gets_cycles(counting: Deployment) -> None:
     deployment = counting
-    controller = principal_of(deployment.identity)
-    told = stub("stub_create", f'(principal "{controller}", "poor")')
-    found = re.search(r'"([\w-]+-cai)"', told)
-    assert found, told
-    webmail = found[1]
+    webmail = created(deployment.identity, "poor")
     icp(
         *("canister", "install", webmail, "--mode", "install", "--yes"),
         *("--wasm", str(ROOT / "build" / "webmail.wasm")),

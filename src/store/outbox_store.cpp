@@ -106,18 +106,6 @@ std::string base64(const void *data, size_t size) {
   return out;
 }
 
-int64_t payload_bytes(const store::NewOutbox &m) {
-  size_t bytes = m.subject.size() + m.html_body.size() + m.client_id.size();
-  for (const auto *list : {&m.to, &m.cc, &m.bcc}) {
-    for (const std::string &address : *list)
-      bytes += address.size();
-  }
-  for (const store::OutboxAttachment &a : m.attachments) {
-    bytes += a.filename.size() + a.content.size();
-  }
-  return static_cast<int64_t>(bytes);
-}
-
 bool forget_failures(sqlite3 *file_db, int64_t id) {
   db::Stmt failures(file_db, "DELETE FROM outbox_failures WHERE outbox_id = ?");
   return failures && failures.integer(1, id).done();
@@ -248,6 +236,18 @@ const std::string k_waited_too_long = "it had to wait too long: ";
 } // namespace
 
 namespace store {
+
+int64_t payload_bytes(const NewOutbox &m) {
+  size_t bytes = m.subject.size() + m.html_body.size() + m.client_id.size();
+  for (const auto *list : {&m.to, &m.cc, &m.bcc}) {
+    for (const std::string &address : *list)
+      bytes += address.size();
+  }
+  for (const OutboxAttachment &a : m.attachments) {
+    bytes += a.filename.size() + a.content.size();
+  }
+  return static_cast<int64_t>(bytes);
+}
 
 std::string bridge() { return db::setting("bridge"); }
 

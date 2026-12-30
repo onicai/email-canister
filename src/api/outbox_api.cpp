@@ -155,6 +155,7 @@ int64_t queue_message(const store::Mailbox &box,
   case store::Enqueue::Failed:
     IC_API::trap("the message could not be stored");
   }
+  cycles::count_queued(static_cast<size_t>(store::payload_bytes(message)));
   return id;
 }
 
@@ -183,12 +184,7 @@ void mail_send() {
                 [&]() { message.attachments.push_back(attachment); }));
   const store::Mailbox box = require_writable_file(read_mailbox(ic_api, {in}));
   message.sent_by = ic_api.get_caller().get_text();
-  size_t bytes = message.html_body.size();
-  for (const store::OutboxAttachment &a : message.attachments)
-    bytes += a.content.size();
-  const auto id = queue_message(box, message);
-  cycles::count_queued(bytes);
-  ic_api.to_wire(nat64(id));
+  ic_api.to_wire(nat64(queue_message(box, message)));
   dev_record_cost(__func__);
 }
 
