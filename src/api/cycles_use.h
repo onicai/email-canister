@@ -36,8 +36,8 @@ struct Used {
   uint64_t received = 0; // mails
   uint64_t sent = 0;
   Cycles received_day = 0; // receiving, since the reading a day before
-  // The higher average of the last 7 and the last 30 days. 0: less than a day
-  // was measured.
+  // The higher average of the last 7 and the last 30 days, and what was given.
+  // 0: less than a day was measured.
   Cycles per_day = 0;
 };
 
@@ -45,8 +45,9 @@ struct Used {
 // Whether it is the first reading of a day.
 bool keep_reading(uint64_t now, Cycles used, Cycles storage);
 
-// From the stored readings, until the last one
-Used use();
+// From the stored readings, until the last one. given: what went to other
+// canisters in the last 30 days, which the network does not count as use.
+Used use(Cycles given);
 
 // How many days the cycles last that can be used, on the careful side: a fifth
 // less than the average use says, and at least a week less. None in the first

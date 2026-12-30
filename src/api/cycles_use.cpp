@@ -90,13 +90,15 @@ void add_counted(Day &day) {
   day.sent += c.sent;
 }
 
-// The first reading of a time that ends now
-const Day &first_of(const std::vector<Day> &days, uint64_t now,
+// The reading from which on a time is measured that ends now: the newest that is
+// old enough, or the oldest there is
+const Day &start_of(const std::vector<Day> &days, uint64_t now,
                     uint64_t time_ns) {
-  // The last one is of now, so there always is one
-  return *std::find_if(days.begin(), days.end(), [&](const Day &d) {
-    return now - d.at_ns <= time_ns + k_hour_ns;
-  });
+  const auto start =
+      std::find_if(days.rbegin(), days.rend(), [&](const Day &d) {
+        return now - d.at_ns >= time_ns - k_hour_ns;
+      });
+  return start == days.rend() ? days.front() : *start;
 }
 
 } // namespace
@@ -136,36 +138,39 @@ bool keep_reading(uint64_t now, Cycles used, Cycles storage) {
   if (n > 1 && days[n - 1].at_ns - days[n - 2].at_ns < k_reading_ns)
     days.pop_back();
   const bool first = days.empty() || now - days.back().at_ns >= k_reading_ns;
-  std::erase_if(days, [&](const Day &d) {
-    return now - d.at_ns > k_month_ns + k_hour_ns;
-  });
   days.push_back(last);
+  // What a month is measured from stays
+  while (now - days.front().at_ns > k_month_ns &&
+         now - days[1].at_ns >= k_month_ns - k_hour_ns)
+    days.erase(days.begin());
   if (keep_days(days)) g_counted = {};
   return first;
 }
 
-Used use() {
+Used use(Cycles given) {
   const std::vector<Day> days = read_days();
   Used out;
   if (days.empty()) return out;
   const Day &last = days.back();
-  const Day &first = first_of(days, last.at_ns, k_month_ns);
+  const Day &first = start_of(days, last.at_ns, k_month_ns);
   out.since_ns = first.at_ns;
-  out.total = last.used - first.used;
+  out.total = last.used - first.used + given;
   out.storage = last.storage - first.storage;
   out.receiving = last.receiving - first.receiving;
   out.sending = last.sending - first.sending;
   out.received = last.received - first.received;
   out.sent = last.sent - first.sent;
   out.received_day =
-      last.receiving - first_of(days, last.at_ns, k_day_ns).receiving;
+      last.receiving - start_of(days, last.at_ns, k_day_ns).receiving;
   for (const uint64_t time_ns : {k_week_ns, k_month_ns}) {
-    const Day &from = first_of(days, last.at_ns, time_ns);
+    const Day &from = start_of(days, last.at_ns, time_ns);
     const uint64_t time = last.at_ns - from.at_ns;
     if (time >= k_reading_ns)
       out.per_day =
           std::max(out.per_day, (last.used - from.used) * k_day_ns / time);
   }
+  // Averaged over the time of its limit, as it comes in a few large amounts
+  if (out.per_day > 0) out.per_day += given * k_day_ns / k_month_ns;
   return out;
 }
 

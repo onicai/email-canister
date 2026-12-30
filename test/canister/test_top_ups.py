@@ -187,13 +187,26 @@ def test__what_the_cycles_went_to(counting: Deployment) -> None:
     assert used("storage") > 0
 
 
-def test__a_webmail_that_runs_low_gets_cycles(counting: Deployment) -> None:
+@pytest.mark.parametrize("frozen", [T, 4 * T], ids=["low", "out"])
+def test__a_webmail_that_runs_low_gets_cycles(
+    frozen: int, counting: Deployment
+) -> None:
+    """Of its 2.5T it cannot use as much, or nothing at all"""
     deployment = counting
-    webmail = created(deployment.identity, "poor")
+    webmail = created(deployment.identity)
     icp(
         *("canister", "install", webmail, "--mode", "install", "--yes"),
         *("--wasm", str(ROOT / "build" / "webmail.wasm")),
         *("--args", settings(backend=f'principal "{deployment.own}"')),
+        identity=deployment.identity,
+    )
+    status = icp("canister", "status", webmail, identity=deployment.identity)
+    found = re.search(r"Idle cycles burned per day: ([\d_,]+)", status)
+    assert found, status
+    threshold = frozen * 86_400 // int(re.sub(r"\D", "", found[1]))
+    icp(
+        *("canister", "settings", "update", webmail, "-f"),
+        *("--freezing-threshold", str(threshold)),
         identity=deployment.identity,
     )
     before = deployment.cycles(webmail)
@@ -212,10 +225,12 @@ def test__a_webmail_that_runs_low_gets_cycles(counting: Deployment) -> None:
     assert deployment.report(3 * T) == Paid(0, 0, "")
     assert deployment.cycles(webmail) - before <= got
     # Nobody else is told what it has
-    assert "the backend only" in icp_any(
+    told = icp_any(
         *("canister", "call", webmail, "cycles", "()", "--query"),
         identity=deployment.identity,
     )
+    assert "balance" not in told
+    assert frozen > T or "the backend only" in told, told
 
 
 def test__a_report_waits_while_an_upgrade_is_checked(deployment: Deployment) -> None:

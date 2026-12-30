@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "api.h"
+#include "candid_decoder.h"
+#include "candid_type_graph.h"
+#include "candid_value.h"
 #include "cycles_use.h"
 #include "db.h"
 #include "hold.h"
@@ -127,6 +130,40 @@ std::vector<Given> read_given() {
       out.push_back({static_cast<uint64_t>(n[0]), static_cast<Cycles>(n[1]),
                      line.substr(0, space)});
   }
+  return out;
+}
+
+// The sum of the last k_given_ns
+Cycles given_lately() {
+  Cycles sum = 0;
+  for (const Given &g : read_given())
+    sum += g.amount;
+  return sum;
+}
+
+// What the webmail or the domain canister says it has
+struct Has {
+  Cycles balance = 0;
+  Cycles liquid = 0; // what it can use, down to its freezing threshold
+};
+
+// None when it cannot be read: a wrong answer must not stop the report
+std::optional<Has> read_has(const VecBytes &reply) {
+  const auto id = CandidTypeGraph::idl_hash;
+  const int nat = CandidTypeGraph::prim(CandidKind::Nat);
+  CandidTypeGraph graph;
+  const std::vector<int> args{
+      graph.record({{id("balance"), nat}, {id("liquid"), nat}})};
+  std::vector<CandidValue> values;
+  std::string error;
+  const std::vector<uint8_t> &bytes = reply.vec_uint8_t();
+  Has out;
+  if (!CandidDecoder::decode(bytes.data(), bytes.size(), graph, args, values,
+                             error) ||
+      !values[0].field(id("balance"))->n.to_u128(out.balance) ||
+      !values[0].field(id("liquid"))->n.to_u128(out.liquid) ||
+      out.balance > k_most || out.liquid > out.balance)
+    return std::nullopt;
   return out;
 }
 
@@ -310,30 +347,27 @@ void undo(const Penalty &penalty) {
 
 // Brings the webmail or the domain canister up to what it needs. It is only
 // asked how much it has: one that does not answer, as a webmail of an earlier
-// release, is left alone.
+// release, is left alone. But one that has no cycles left to answer with gets
+// what it may.
 IC_Task<void> top_up(IC_API &ic_api, std::string canister, Cycles kept,
                      uint64_t epoch) {
   IC_CallResult<IC_CallReply> reply =
       co_await IC_Call::bounded_wait(CandidTypePrincipal{canister}, "cycles");
-  if (!reply) co_return;
-  Cycles balance = 0;
-  Cycles liquid = 0;
-  CandidTypeRecord r;
-  r.append("balance", CandidTypeNat{&balance});
-  r.append("liquid", CandidTypeNat{&liquid});
-  reply->decode(r);
-  if (epoch != g_epoch || hold::active() || balance > k_most ||
-      liquid > balance)
-    co_return;
-  const Cycles frozen = balance - liquid;
-  if (balance >= 2 * frozen + k_low) co_return;
+  if (epoch != g_epoch || hold::active()) co_return;
   std::vector<Given> all = read_given();
   Cycles before = 0;
   for (const Given &g : all)
     if (g.canister == canister) before += g.amount;
-  if (before >= k_most_given) co_return;
-  const Cycles amount =
-      std::min(3 * frozen + k_full - balance, k_most_given - before);
+  Cycles amount = before < k_most_given ? k_most_given - before : 0;
+  if (reply) {
+    const std::optional<Has> has = read_has(reply->bytes);
+    if (!has) co_return;
+    const Cycles frozen = has->balance - has->liquid;
+    if (has->balance >= 2 * frozen + k_low) co_return;
+    amount = std::min(amount, 3 * frozen + k_full - has->balance);
+  } else if (reply.error().reject_code != IC_RejectCode::SysTransient) {
+    co_return;
+  }
   // This canister goes first: it keeps twice the amount above its own reserve
   if (amount < k_least ||
       ic_api.get_canister_self_cycle_balance() < kept + 3 * amount)
@@ -402,7 +436,7 @@ CandidTypeRecord record(const Used &u) {
 }
 
 // Everything the last reports found, and the balance now
-CandidTypeRecord status_now(IC_API &ic_api) {
+CandidTypeRecord status_now(IC_API &ic_api, const std::string &problem) {
   std::vector<CandidType> penalties;
   for (const Penalty &p : read_penalties())
     penalties.push_back(record(p));
@@ -417,8 +451,8 @@ CandidTypeRecord status_now(IC_API &ic_api) {
   r.append("reserve", CandidTypeNat{s.reserve});
   r.append("excess", CandidTypeOptNat{s.excess});
   r.append("days_left", CandidTypeOptNat64{s.days_left});
-  r.append("problem", CandidTypeText{db::setting(k_problem)});
-  r.append("used", record(cycles::use()));
+  r.append("problem", CandidTypeText{problem});
+  r.append("used", record(cycles::use(given_lately())));
   r.append("penalties", CandidTypeVecOf(record(Penalty{}), penalties));
   r.append("given", CandidTypeVecOf(record(Given{0, 0, "aaaaa-aa"}), given));
   r.append("top_up_url", CandidTypeText{db::setting(k_url)});
@@ -452,20 +486,24 @@ IC_Async add_cycles_async() {
   const std::string self = ic_api.get_canister_self().get_text();
   const __int128_t before = own_balance(ic_api, count);
   Reading reading = co_await read_network(self);
-  if (epoch != g_epoch) IC_API::trap("the deployment has another payer since");
+  // From here on nothing traps: the cycles were accepted, and an error would
+  // make the payer send them again
+  if (epoch != g_epoch)
+    reading.problem = "the deployment has another payer since";
   // From here to the next call is one step: nothing comes between
   Status status = read_status();
   status.excess.reset();
+  std::optional<Cycles> found;
   if (reading.problem.empty()) {
-    const Cycles balance = ic_api.get_canister_self_cycle_balance();
     count = read_count(); // again: another report may have come meanwhile
-    const std::optional<Cycles> found =
-        excess_of(count, reading, before, own_balance(ic_api, count));
-    if (!found) IC_API::trap("could not store the count");
+    found = excess_of(count, reading, before, own_balance(ic_api, count));
+    if (!found) reading.problem = "could not store the count";
+  }
+  if (found) {
     Cycles excess = *found;
+    const Cycles balance = ic_api.get_canister_self_cycle_balance();
     const bool first_of_day = cycles::keep_reading(
-        IC_API::time(), reading.used + reading.https + count.given,
-        reading.storage);
+        IC_API::time(), reading.used + reading.https, reading.storage);
     const std::string to = db::setting(k_excess_to);
     // Not while an upgrade that began meanwhile may still be taken back
     std::optional<Penalty> penalty;
@@ -494,13 +532,14 @@ IC_Async add_cycles_async() {
     const Cycles left = ic_api.get_canister_self_cycle_balance();
     status = {IC_API::time(), excess, reading.reserve,
               cycles::days_left(left > kept ? left - kept : 0,
-                                cycles::use().per_day, reading.idle_day)};
+                                cycles::use(given_lately()).per_day,
+                                reading.idle_day)};
   }
   // Nothing of it for a deployment that has no payer any more
   if (epoch == g_epoch &&
       (!keep_status(status) || !db::set_setting(k_problem, reading.problem)))
-    IC_API::trap("could not store the status");
-  ic_api.to_wire(status_now(ic_api));
+    reading.problem = "could not store the status";
+  ic_api.to_wire(status_now(ic_api, reading.problem));
 }
 
 } // namespace
@@ -524,7 +563,7 @@ void add_cycles() { add_cycles_async(); }
 void admin_cycles() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   require_admin(ic_api);
-  const CandidType now = status_now(ic_api);
+  const CandidType now = status_now(ic_api, db::setting(k_problem));
   ic_api.to_wire(db::setting(k_payer).empty() || !setup::managed()
                      ? CandidTypeOptOf(now)
                      : CandidTypeOptOf(now, now));

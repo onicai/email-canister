@@ -29,7 +29,8 @@ const uint64_t k_hour_ns = 3'600'000'000'000;
 MockIC *g_ic = nullptr;
 Cycles g_used = 0;
 Cycles g_outcalls = 0;
-Cycles g_idle = 0; // what a day costs without any use
+Cycles g_more_outcalls = 0; // at each reading
+Cycles g_idle = 0;          // what a day costs without any use
 uint64_t g_freezing_days = 30;
 
 std::string hex(const CandidTypeRecord &r) {
@@ -49,7 +50,7 @@ void tell() {
     consumed.append(kind, nat(0));
   consumed.append("instructions", nat(g_used));
   // It grows by more than was charged, and must not count
-  g_outcalls += 1000 * k_t;
+  g_outcalls += g_more_outcalls;
   consumed.append("http_outcalls", nat(g_outcalls));
   CandidTypeRecord metrics;
   metrics.append("cycles_consumed", consumed);
@@ -96,11 +97,11 @@ std::string report(const std::string &test, Cycles total) {
 }
 
 // One that ends only when the test drains the calls
-void start_report(const std::string &name, Cycles total = 0) {
+MockIC::CallHandle start_report(const std::string &name, Cycles total = 0) {
   CandidTypeRecord in;
   in.append("total", nat(total));
   in.append("top_up_url", CandidTypeOptText{std::optional<std::string>{}});
-  g_ic->start_call(name, add_cycles, hex(in), PAYER);
+  return g_ic->start_call(name, add_cycles, hex(in), PAYER);
 }
 
 // The same with cycles; returns those that went back
@@ -162,6 +163,7 @@ void restart(const std::string &test, const std::string &excess_to = RECEIVER) {
 // 0, and what is let through once is used up.
 void begin(const std::string &test, const std::string &excess_to = RECEIVER) {
   g_idle = k_t / 1000;
+  g_more_outcalls = 1000 * k_t;
   g_ic->sub_cycles_balance(g_ic->get_canister_self_cycle_balance());
   deposit(20 * k_t);
   tell();
@@ -483,6 +485,7 @@ const uint64_t k_day = 24 * k_hour_ns;
 void test_time_left() {
   const std::string test = "how long the cycles last";
   begin(test);
+  g_more_outcalls = 0;
   std::string reply = report(test, 0);
   expect(test, reply, "days_left = null");
   // Ten days of 0.5T: 15.25T are left, less a reserve of 0.09T
@@ -515,6 +518,19 @@ void test_time_left() {
   TRAPS(test, admin_cycles, "()", USER_B, "admins only");
   set_payer_to(test, "", "");
   expect(test, CALL(test, admin_cycles, "()", CONTROLLER), "(null)");
+}
+
+void test_a_change_meanwhile() {
+  const std::string test = "another payer while the network is read";
+  begin(test);
+  g_ic->set_auto_drain(false);
+  const MockIC::CallHandle pending = start_report("pending");
+  restart(test);
+  g_ic->drain();
+  g_ic->set_auto_drain(true);
+  // An error would make the payer send its cycles again
+  check(test, g_ic->call_done(pending) && !g_ic->was_rejected(pending),
+        "the report failed");
 }
 
 void has(const std::string &canister, Cycles balance, Cycles frozen) {
@@ -560,8 +576,40 @@ void test_the_other_canisters() {
     later(27 * k_day);
     expect_excess(test, report(test, 0), 0);
     expect_sent_on(test, k_t * 6 / 10);
-    // It counts as use: 1T in some 30 days
-    check(test, field(reply, "per_day") != "0", reply);
+  }
+  {
+    // A forecast from 1T a day would warn for no reason
+    const std::string test = "what the webmail gets counts over 30 days";
+    begin_with(test);
+    g_more_outcalls = 0;
+    has(webmail, k_t, k_t / 5);
+    use(k_t / 50);
+    later(k_day);
+    const std::string reply = report(test, 0);
+    expect_sent_on(test, k_t);
+    // The first reading is 25 hours old
+    expect_equal(test, field(reply, "per_day"),
+                 IC_API::to_string_128(k_t / 50 * 24 / 25 + k_t / 30));
+    expect_equal(test, field(reply, "days_left"), "291");
+  }
+  {
+    const std::string test = "a webmail that ran out of cycles";
+    begin_with(test);
+    g_ic->expect_call(webmail, "cycles",
+                      MockIC::MockResponse::reject(2, "out of cycles"));
+    later(k_day);
+    expect_excess(test, report(test, 0), 0);
+    expect_sent_on(test, k_t);
+  }
+  {
+    const std::string test = "a webmail that answers nonsense";
+    begin_with(test);
+    g_ic->expect_call(webmail, "cycles",
+                      MockIC::MockResponse::reply("4449444c0000"));
+    later(k_day);
+    expect_excess(test, report(test, 0), 0);
+    expect_sent_on(test, 0);
+    has(webmail, k_t, k_t / 5);
   }
   {
     const std::string test = "the webmail is asked once a day";
@@ -635,6 +683,7 @@ void test_cycles(MockIC &mock_ic) {
   test_what_cannot_be_read();
   test_the_address();
   test_time_left();
+  test_a_change_meanwhile();
   test_the_other_canisters();
   set_payer_to("the payer goes", "", "");
   check("the payer goes", db::set_setting("managed", ""), "not stored");
