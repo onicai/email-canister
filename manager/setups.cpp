@@ -71,6 +71,12 @@ std::string request(const Setup &setup, int64_t attempt,
     if (attempt == before->attempt || before->step == "done")
       return before->step;
     require(before->ended, "the attempt before has not ended yet");
+    // People can have done something else with what was left of it
+    for (const std::string &canister :
+         {setup.backend, setup.webmail, setup.domain})
+      require(!rules::taken(canister, ""),
+              canister +
+                  " is part of another deployment, or is being handed back");
     id = before->id;
   } else {
     require_valid(setup, self);

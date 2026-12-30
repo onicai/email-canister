@@ -56,6 +56,12 @@ struct Deployment {
   std::string domain;
 };
 
+// Whether the canister is part of another deployment than this one. A webmail
+// can go to another backend once its own deployment ended and no job of that
+// can touch it any more, but a backend names its deployment until it is handed
+// back. One that is being handed back by itself is taken too.
+bool taken(const std::string &canister, const std::string &deployment);
+
 // Adds one that the manager installed itself, without a proposal: setups.h.
 // Replies false when it cannot.
 bool enroll(const Deployment &deployment);

@@ -405,6 +405,26 @@ def test__what_is_left_of_a_setup_goes_back_to_people(
     assert not group.paused()
 
 
+def test__what_is_being_handed_back_gets_no_other_attempt(
+    group: Group, creator: str
+) -> None:
+    parts, number_of = fresh(group), next(NUMBERS)
+    group.fail("found", "crash", grace=5)
+    assert asked(group, number_of, parts) == "queued"
+    assert ended(group, parts[0]) == "failed"
+    group.fail("hand_back", "refuse refuse refuse", grace=5)
+    group.settle(hand_back_of(group, parts[1]))
+    assert "is being handed back" in asked(group, number_of, parts, attempt=2)
+
+    def over() -> bool:
+        group.ask("wake")
+        return "ended_ns = opt" in group.job()
+
+    wait_until(over, "the end of the hand-back", 600)
+    assert text(group.job(), "step") == "done", group.job()
+    assert group.ids[MANAGER] not in group.run("canister", "status", parts[1])
+
+
 def test__a_pause_holds_new_deployments_up(group: Group, creator: str) -> None:
     parts = fresh(group)
     group.ask("pause", '("a bad release")')
