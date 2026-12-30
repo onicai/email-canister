@@ -163,14 +163,18 @@ IC_Task<Reading> read_network(std::string self) {
   co_return out;
 }
 
+// The balance without what the payer sent
+__int128_t own_balance(IC_API &ic_api, const Count &count) {
+  return static_cast<__int128_t>(ic_api.get_canister_self_cycle_balance()) -
+         static_cast<__int128_t>(count.total);
+}
+
 // What came in another way and was not dealt with yet; none when the start of
-// the count could not be stored. The first reading is the start. before: the
-// balance before the reading began.
+// the count could not be stored. The first reading is the start. before and
+// now: own_balance before the reading and after it.
 std::optional<Cycles> excess_of(Count &count, const Reading &reading,
-                                Cycles before, Cycles balance) {
-  const auto now =
-      static_cast<__int128_t>(balance + reading.reserved + reading.used) -
-      static_cast<__int128_t>(count.total);
+                                __int128_t before, __int128_t now) {
+  const auto used = static_cast<__int128_t>(reading.reserved + reading.used);
   if (!count.start) {
     // What was used while the network was read is in neither number, and would
     // look like an excess for good. So the start takes the higher balance.
@@ -178,12 +182,12 @@ std::optional<Cycles> excess_of(Count &count, const Reading &reading,
     // they end and would look like an excess too. So as much as several of them
     // can hold, which like all prices goes by the size of the subnet, is let
     // through once.
-    count.start =
-        now + static_cast<__int128_t>(std::max(before, balance) - balance +
-                                      IC_API::cost_create_canister() / 2);
+    count.start = std::max(before, now) + used +
+                  static_cast<__int128_t>(IC_API::cost_create_canister() / 2);
     if (!keep_count(count)) return std::nullopt;
   }
-  return now > *count.start ? static_cast<Cycles>(now - *count.start) : 0;
+  const __int128_t excess = now + used - *count.start;
+  return excess > 0 ? static_cast<Cycles>(excess) : 0;
 }
 
 // How much of the excess to deal with now: what two reports, far enough apart,
@@ -281,7 +285,7 @@ IC_Async add_cycles_async() {
 
   const uint64_t epoch = g_epoch;
   const std::string self = ic_api.get_canister_self().get_text();
-  const Cycles before = ic_api.get_canister_self_cycle_balance();
+  const __int128_t before = own_balance(ic_api, count);
   Reading reading = co_await read_network(self);
   // Everything from here to the next call is one step: nothing comes between
   std::optional<Cycles> excess;
@@ -290,7 +294,7 @@ IC_Async add_cycles_async() {
   } else if (reading.problem.empty()) {
     const Cycles balance = ic_api.get_canister_self_cycle_balance();
     count = read_count(); // again: another report may have come meanwhile
-    excess = excess_of(count, reading, before, balance);
+    excess = excess_of(count, reading, before, own_balance(ic_api, count));
     if (!excess) reading.problem = "could not store the count";
     const std::string to = db::setting(k_excess_to);
     // Not while an upgrade that began meanwhile may still be taken back

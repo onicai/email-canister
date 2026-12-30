@@ -95,9 +95,9 @@ std::string report(const std::string &test, Cycles total) {
 }
 
 // One that ends only when the test drains the calls
-void start_report(const std::string &name) {
+void start_report(const std::string &name, Cycles total = 0) {
   CandidTypeRecord in;
-  in.append("total", nat(0));
+  in.append("total", nat(total));
   in.append("top_up_url", CandidTypeOptText{std::optional<std::string>{}});
   g_ic->start_call(name, add_cycles, hex(in), PAYER);
 }
@@ -418,11 +418,15 @@ void test_official() {
     g_ic->set_auto_drain(false);
     start_report("first");
     g_ic->sub_cycles_balance(3 * k_t);
+    // Which a payment that comes meanwhile must not hide
+    g_ic->set_msg_cycles_available(10 * k_t);
+    start_report("second", 10 * k_t);
+    g_ic->set_msg_cycles_available(0);
     g_ic->drain();
     g_ic->set_auto_drain(true);
     g_used += 3 * k_t;
     tell();
-    expect_stays(test, 0, 0);
+    expect_stays(test, 10 * k_t, 0);
   }
   {
     // Else the excess would never go away again
