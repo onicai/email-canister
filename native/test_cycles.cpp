@@ -571,6 +571,23 @@ void test_a_change_meanwhile() {
         "the report failed");
 }
 
+void test_a_quiet_week() {
+  const std::string test = "a quiet week after a busy day";
+  begin(test);
+  g_more_outcalls = 0;
+  use(10 * k_t);
+  // One hour says nothing about a day
+  std::string reply = report(test, 0);
+  expect(test, reply, "days_left = null");
+  for (int day = 0; day < 9; ++day) {
+    later(k_day);
+    reply = report(test, 0);
+  }
+  // Over the 217 hours since the first report
+  expect_equal(test, field(reply, "per_day"),
+               IC_API::to_string_128(10 * k_t * 24 / 217));
+}
+
 void has(const std::string &canister, Cycles balance, Cycles frozen) {
   CandidTypeRecord r;
   r.append("balance", nat(balance));
@@ -706,6 +723,10 @@ void test_the_other_canisters() {
     later(k_day);
     report(test, 0);
     expect_sent_on(test, k_t);
+    // Which hides nothing that comes in later
+    deposit(5 * k_t);
+    later();
+    expect_excess(test, report(test, 0), 5 * k_t);
   }
   {
     const std::string test = "this canister keeps enough for itself";
@@ -768,6 +789,7 @@ void test_cycles(MockIC &mock_ic) {
   test_what_cannot_be_read();
   test_the_address();
   test_time_left();
+  test_a_quiet_week();
   test_what_it_went_to();
   test_a_change_meanwhile();
   test_the_other_canisters();
