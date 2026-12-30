@@ -14,7 +14,7 @@ state.
 
 import re
 import time
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 import pytest
 
@@ -107,15 +107,20 @@ def deployment(network: str, identity: str) -> Deployment:
     return made
 
 
-@pytest.fixture
-def counting(deployment: Deployment) -> Deployment:
+@pytest.fixture(scope="module")
+def counting(deployment: Deployment) -> Iterator[Deployment]:
     """One that is its own controller, which the network asks for"""
+    controllers = ("canister", "settings", "update", CANISTER_NAME, "-f")
     icp(
-        *("canister", "settings", "update", CANISTER_NAME),
-        *("--add-controller", deployment.own, "-f"),
+        *(*controllers, "--add-controller", deployment.own),
         identity=deployment.identity,
     )
-    return deployment
+    yield deployment
+    # For the next run on this network, as a reinstall keeps the controllers
+    icp(
+        *(*controllers, "--remove-controller", deployment.own),
+        identity=deployment.identity,
+    )
 
 
 @pytest.mark.usefixtures("deployment")

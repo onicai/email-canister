@@ -366,7 +366,8 @@ type CyclesGiven = record { at_ns : nat64; canister : principal; amount : nat };
 // days_left are of now. reserve: what the deployment keeps, for 90 days without
 // any use or for its freezing threshold. excess: what came in another way and
 // is still there; null before the first count. problem: why the last report
-// could not count, or not send the excess on. days_left: how long the balance
+// could not count, or not send the excess on; both can come with an excess, the
+// last one known or the one that stayed. days_left: how long the balance
 // lasts, a fifth and at least a week less than the average use says; null on
 // the first day, and off by what came in another way since at_ns. penalties:
 // the last 20, the oldest first. given: what went to the webmail and the domain

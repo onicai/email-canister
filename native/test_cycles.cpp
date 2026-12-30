@@ -139,6 +139,21 @@ void expect_stays(const std::string &test, Cycles total, Cycles excess) {
   }
 }
 
+void refuse_to_store(const std::string &test, const std::string &key) {
+  check(test,
+        db::exec(db::control(),
+                 ("CREATE TRIGGER no_write BEFORE INSERT ON settings "
+                  "WHEN new.key = '" +
+                  key + "' BEGIN SELECT RAISE(ABORT, 'damaged'); END")
+                     .c_str()),
+        "no trigger");
+}
+
+void store_again(const std::string &test) {
+  check(test, db::exec(db::control(), "DROP TRIGGER no_write"),
+        "the trigger stays");
+}
+
 void receiver_takes() {
   g_ic->expect_call(k_management, "deposit_cycles",
                     MockIC::MockResponse::reply("4449444c0000", 1000 * k_t));
@@ -595,8 +610,21 @@ void has(const std::string &canister, Cycles balance, Cycles frozen) {
   g_ic->expect_call(canister, "cycles", MockIC::MockResponse::reply(hex(r)));
 }
 
+void test_older_numbers_come_last() {
+  const std::string test = "the network's older numbers come last";
+  check(test, cycles::forget_use(), "not stored");
+  const uint64_t now = IC_API::time();
+  check(test, cycles::keep_reading(now, 110, 11).has_value(), "not stored");
+  check(test, cycles::keep_reading(now + 1, 100, 10).has_value(), "not stored");
+  const cycles::Used used = cycles::use(0);
+  expect_equal(test, IC_API::to_string_128(used.total), "0");
+  expect_equal(test, IC_API::to_string_128(used.storage), "0");
+  check(test, cycles::forget_use(), "not stored");
+}
+
 void test_the_other_canisters() {
   const std::string webmail = "rrkah-fqaaa-aaaaa-aaaaq-cai";
+  const std::string domain = "ryjl3-tyaaa-aaaaa-aaaba-cai";
   // Known after the first report, which would ask it already
   const auto begin_with = [&](const std::string &test) {
     check(test, db::set_setting("webmail", ""), "not stored");
@@ -689,17 +717,10 @@ void test_the_other_canisters() {
     begin_with(test);
     has(webmail, k_t, k_t / 5);
     later(k_day);
-    check(test,
-          db::exec(db::control(),
-                   ("CREATE TRIGGER no_write BEFORE INSERT ON settings "
-                    "WHEN new.key = '" +
-                    key + "' BEGIN SELECT RAISE(ABORT, 'damaged'); END")
-                       .c_str()),
-          "no trigger");
+    refuse_to_store(test, key);
     expect(test, report(test, 0), "could not store the ");
     expect_sent_on(test, 0);
-    check(test, db::exec(db::control(), "DROP TRIGGER no_write"),
-          "the trigger stays");
+    store_again(test);
   }
   {
     const std::string test = "cycles that came in while the webmail is asked";
@@ -717,6 +738,164 @@ void test_the_other_canisters() {
     g_ic->drain();
     g_ic->set_auto_drain(true);
     expect_sent_on(test, 0);
+  }
+  {
+    const std::string test = "cycles that came in and are in no report yet";
+    begin_with(test);
+    use(18 * k_t);
+    has(webmail, k_t, k_t / 5);
+    // Asked after the webmail, when they are there
+    check(test, db::set_setting("domain_canister", domain), "not stored");
+    has(domain, k_t, k_t / 5);
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("the only one");
+    for (int i = 0; i < 4; ++i) // two calls and their answers
+      g_ic->drain_one();
+    deposit(5 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    expect_sent_on(test, 0);
+  }
+  check("the domain canister goes", db::set_setting("domain_canister", ""),
+        "not stored");
+  {
+    const std::string test = "cycles that are used while the webmail is asked";
+    begin_with(test);
+    use(15 * k_t);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("the only one");
+    for (int i = 0; i < 4; ++i)
+      g_ic->drain_one();
+    // 5.25T were enough, 2.25T are not
+    use(3 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    expect_sent_on(test, 0);
+  }
+  {
+    // It has enough of its own, whatever a newer report finds beside it
+    const std::string test =
+        "an excess that is found while the webmail is asked";
+    begin_with(test);
+    use(15 * k_t);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("older");
+    start_report("newer");
+    for (int i = 0; i < 7; ++i)
+      g_ic->drain_one();
+    deposit(5 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    expect_sent_on(test, k_t);
+  }
+  {
+    // 3.05T is three times the amount, but not with the 0.09T of the reserve
+    const std::string test = "the reserve comes before the webmail";
+    begin_with(test);
+    use(17 * k_t + k_t / 5);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    report(test, 0);
+    expect_sent_on(test, 0);
+  }
+  {
+    // 3.75T of its own is enough for one of them
+    const std::string test =
+        "the second canister gets what the first one leaves";
+    begin_with(test);
+    use(16 * k_t + k_t / 2);
+    has(webmail, k_t, k_t / 5);
+    check(test, db::set_setting("domain_canister", domain), "not stored");
+    has(domain, k_t, k_t / 5);
+    later(k_day);
+    const std::string reply = report(test, 0);
+    expect(test, reply, webmail);
+    expect_not(test, reply, domain);
+    check(test, db::set_setting("domain_canister", ""), "not stored");
+  }
+  {
+    const std::string test =
+        "the second canister gets what the first one could "
+        "not take";
+    begin_with(test);
+    use(16 * k_t + k_t / 2);
+    has(webmail, k_t, k_t / 5);
+    check(test, db::set_setting("domain_canister", domain), "not stored");
+    has(domain, k_t, k_t / 5);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("one");
+    // Two readings, the webmail's balance and the transfer to it
+    for (int i = 0; i < 7; ++i)
+      g_ic->drain_one();
+    receiver_takes();
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    const std::string reply = CALL(test, admin_cycles, "()", CONTROLLER);
+    expect(test, reply, domain);
+    expect_not(test, reply, webmail);
+    check(test, db::set_setting("domain_canister", ""), "not stored");
+  }
+  {
+    // 2.8T of its own, and the 0.5T that stays of an excess of 5T
+    const std::string test = "what stays of an excess is its own";
+    begin_with(test);
+    use(17 * k_t + k_t / 20 * 9);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    report(test, 0);
+    expect_sent_on(test, k_t);
+    begin_with(test);
+    use(17 * k_t + k_t / 20 * 9);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    has(webmail, k_t, k_t / 5);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("one");
+    // Two readings, and the transfer of the 90%
+    for (int i = 0; i < 5; ++i)
+      g_ic->drain_one();
+    receiver_takes();
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    // But not when it all came back
+    expect(test, CALL(test, admin_cycles, "()", CONTROLLER), "given = vec {}");
+  }
+  {
+    const std::string test = "a transfer that fails after a status that does";
+    begin_with(test);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    later();
+    refuse_to_store(test, "cycles_status");
+    g_ic->set_auto_drain(false);
+    start_report("one");
+    for (int i = 0; i < 4; ++i)
+      g_ic->drain_one();
+    store_again(test);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    receiver_takes();
+    const std::string reply = CALL(test, admin_cycles, "()", CONTROLLER);
+    expect_equal(test, field(reply, "excess"), IC_API::to_string_128(5 * k_t));
+    expect(test, reply, "no such canister");
   }
   {
     const std::string test = "a transfer that fails after a newer report";
@@ -848,6 +1027,7 @@ void test_cycles(MockIC &mock_ic) {
   test_what_it_went_to();
   test_a_change_meanwhile();
   test_the_other_canisters();
+  test_older_numbers_come_last();
   set_payer_to("the payer goes", "", "");
   check("the payer goes", db::set_setting("managed", ""), "not stored");
   mock_ic.sub_cycles_balance(mock_ic.get_canister_self_cycle_balance());

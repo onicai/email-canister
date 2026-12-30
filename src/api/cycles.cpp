@@ -216,6 +216,9 @@ struct Seen {
   Cycles excess = 0;
 };
 Seen g_seen;
+// What the last report found without the excess, less what was given since. What
+// comes in after it is in no report yet, and may be an excess.
+Cycles g_own = 0;
 // Another one when the count was given up, for a call that is still under way
 uint64_t g_epoch = 0;
 
@@ -341,12 +344,15 @@ void undo(const Penalty &penalty, const std::string &problem) {
   Count count = read_count();
   if (!count.start) return;
   *count.start -= penalty.stays();
+  g_own -= std::min<Cycles>(g_own, penalty.stays());
   std::vector<Penalty> all = read_penalties();
   std::erase_if(all,
                 [&](const Penalty &p) { return p.at_ns == penalty.at_ns; });
   db::Transaction write(db::control());
   Status status = read_status();
-  if (status.excess) *status.excess += penalty.came_in;
+  // One from before could not be replaced, and has these cycles still
+  if (status.excess && status.at_ns >= penalty.at_ns)
+    *status.excess += penalty.came_in;
   if (write && keep_count(count) && keep_penalties(all) &&
       keep_status(status, problem))
     write.commit();
@@ -376,19 +382,18 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
     co_return;
   }
   // This canister goes first: it keeps twice the amount above its own reserve,
-  // and what came in another way, also since this report counted
-  const Status status = read_status();
-  const Cycles kept = status.reserve + status.excess.value_or(0);
-  if (amount < k_least ||
-      ic_api.get_canister_self_cycle_balance() < kept + 3 * amount)
-    co_return;
+  // also after what it used since the report
+  const Cycles own = std::min(g_own, ic_api.get_canister_self_cycle_balance());
+  if (amount < k_least || own < read_status().reserve + 3 * amount) co_return;
   const Given given{IC_API::time(), amount, canister};
   all.push_back(given);
   if (!keep_given(all, read_count().given + amount)) co_return;
+  g_own -= amount;
   IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
       CandidTypePrincipal{canister}, amount);
   if (sent || epoch != g_epoch) co_return;
   // The network sent them back
+  g_own += amount;
   all = read_given();
   std::erase_if(all, [&](const Given &g) {
     return g.at_ns == given.at_ns && g.canister == canister;
@@ -525,13 +530,16 @@ IC_Async add_cycles_async() {
         IC_API::time(), reading.used + reading.https, reading.storage);
     if (!first) reading.problem = "could not store the day's reading";
     first_of_day = first.value_or(false);
+    const Cycles balance = ic_api.get_canister_self_cycle_balance();
+    g_own = balance - std::min(balance, *excess);
     const Cycles amount = due(*excess);
     // Not while an upgrade that began meanwhile may still be taken back
     if (amount > 0 && !to.empty() && to != self && !hold::active())
-      penalty =
-          begin_taking(count, amount, ic_api.get_canister_self_cycle_balance(),
-                       reading.reserve);
-    if (penalty) *excess -= penalty->came_in;
+      penalty = begin_taking(count, amount, balance, reading.reserve);
+    if (penalty) {
+      *excess -= penalty->came_in;
+      g_own += penalty->stays();
+    }
   }
   // One that could not count leaves what the last one found
   Status status = read_status();
