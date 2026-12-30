@@ -128,6 +128,7 @@ void test_vfs();
 void test_smtp(MockIC &mock_ic);
 void test_admin(MockIC &mock_ic);
 void test_setup();
+void test_cycles(MockIC &mock_ic);
 void test_mailbox(MockIC &mock_ic);
 void test_outbox(MockIC &mock_ic);
 void test_export(MockIC &mock_ic);

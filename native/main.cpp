@@ -16,6 +16,7 @@ int main() {
   test_vfs();
   test_admin(mock_ic);
   test_setup();
+  test_cycles(mock_ic);
   test_smtp(mock_ic);
   test_mailbox(mock_ic);
   test_outbox(mock_ic);
