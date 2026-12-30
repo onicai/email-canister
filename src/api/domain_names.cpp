@@ -101,10 +101,30 @@ bool leads_to(const Hosts &found, const Hosts &gateway) {
          std::includes(can.begin(), can.end(), has.begin(), has.end());
 }
 
+// Also while the bridge is at something else, such as a pause
+bool sending_wrong(const Sending &s) {
+  return s.state == k_records || s.state == k_website ||
+         (s.state != k_unknown &&
+          std::any_of(
+              s.records.begin(), s.records.end(),
+              [](const SendingRecord &r) { return r.needed && !r.found; }));
+}
+
+bool share_a_host(const Hosts &a, const Hosts &b) {
+  const std::set<std::string> one = without_priority(a);
+  const std::set<std::string> other = without_priority(b);
+  return std::any_of(one.begin(), one.end(), [&](const std::string &host) {
+    return other.contains(host);
+  });
+}
+
 struct Found {
   std::vector<Name> names;
   std::optional<std::vector<std::string>> mx_wanted; // none: no answer
   std::optional<std::vector<std::string>> mx_found;
+  // The gateway's name did not answer, and the domain has some of the hosts it
+  // had before, and others: it may have those by now
+  bool mx_unsure = false;
   std::string problem;            // why the webmail's addresses are not known
   std::optional<Sending> sending; // none: the bridge does not say
   uint64_t checked_ns = 0;
@@ -117,22 +137,22 @@ struct Found {
            std::all_of(names.begin(), names.end(),
                        [](const Name &n) { return n.state == k_ready; });
   }
-  // Something did not answer
-  [[nodiscard]] bool unknown() const {
-    return !problem.empty() || !mx_wanted || !mx_found ||
-           (sending && sending->state == k_unknown) ||
-           std::any_of(names.begin(), names.end(),
-                       [](const Name &n) { return n.state == k_unknown; });
-  }
   // Not the opposite of ready, as something may be under way
   [[nodiscard]] bool wrong() const {
-    const auto bad = [](const std::string &state) {
-      return state == k_records || state == k_website || state == k_failed;
-    };
-    return (mx_wanted && mx_found && !mx_ready()) ||
-           (sending && bad(sending->state)) ||
-           std::any_of(names.begin(), names.end(),
-                       [&](const Name &n) { return bad(n.state); });
+    return (mx_wanted && mx_found && !mx_ready() && !mx_unsure) ||
+           (sending && sending_wrong(*sending)) ||
+           std::any_of(names.begin(), names.end(), [](const Name &n) {
+             return n.state == k_records || n.state == k_website ||
+                    n.state == k_failed;
+           });
+  }
+  // Something did not answer, or is under way: it can still turn out wrong
+  [[nodiscard]] bool undecided() const {
+    return !problem.empty() || !mx_wanted || !mx_found || mx_unsure ||
+           (sending && sending->state == k_unknown) ||
+           std::any_of(names.begin(), names.end(), [](const Name &n) {
+             return n.state == k_unknown || n.state == k_registering;
+           });
   }
 };
 
@@ -153,6 +173,7 @@ std::map<std::string, uint64_t> g_registered_ns;
 // The gateway's mail hosts, and when they were read
 std::vector<std::string> g_gateway;
 uint64_t g_gateway_ns = 0;
+bool g_gateway_silent = false; // it did not answer the last time
 
 std::string webmail() { return db::setting("webmail"); }
 
@@ -271,9 +292,8 @@ gateway_hosts(std::optional<std::vector<std::string>> found) {
     if (now && !now->empty()) {
       g_gateway = *now;
       g_gateway_ns = IC_API::time();
-    } else if (found && !leads_to(*found, g_gateway)) {
-      co_return std::nullopt; // it may have others by now
     }
+    g_gateway_silent = !now || now->empty();
   }
   if (g_gateway.empty()) co_return std::nullopt;
   co_return g_gateway;
@@ -470,7 +490,7 @@ IC_Task<std::optional<Sending>> ask_bridge(std::string domain) {
 // What is wrong stays so until a check that got all its answers finds nothing
 void keep_since_when() {
   const bool wrong = g_found.wrong();
-  if ((!wrong && g_found.unknown()) ||
+  if ((!wrong && g_found.undecided()) ||
       wrong == !db::setting(k_wrong_since).empty())
     return;
   db::set_setting(k_wrong_since,
@@ -498,6 +518,9 @@ IC_Task<void> check() {
   }
   found.mx_found = co_await hosts_of(domain);
   found.mx_wanted = co_await gateway_hosts(found.mx_found);
+  found.mx_unsure = g_gateway_silent && found.mx_wanted && found.mx_found &&
+                    !found.mx_ready() &&
+                    share_a_host(*found.mx_found, *found.mx_wanted);
   if (dns::valid_name(domain)) found.sending = co_await ask_bridge(domain);
   found.checked_ns = IC_API::time();
   // Another began meanwhile, as this one took very long, or the domain changed
@@ -684,7 +707,7 @@ void dev_names_answer() {
   args.append(CandidTypeVecNat8{&answer.body});
   ic_api.from_wire(args);
   g_canned[asked] = std::move(answer);
-  g_gateway.clear(); // read again at the next check
+  g_gateway_ns = 0; // read again at the next check
   ic_api.to_wire();
 }
 
