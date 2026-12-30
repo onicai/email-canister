@@ -612,6 +612,7 @@ void has(const std::string &canister, Cycles balance, Cycles frozen) {
 
 void test_the_other_canisters() {
   const std::string webmail = "rrkah-fqaaa-aaaaa-aaaaq-cai";
+  const std::string domain = "ryjl3-tyaaa-aaaaa-aaaba-cai";
   // Known after the first report, which would ask it already
   const auto begin_with = [&](const std::string &test) {
     check(test, db::set_setting("webmail", ""), "not stored");
@@ -731,6 +732,9 @@ void test_the_other_canisters() {
     begin_with(test);
     use(18 * k_t);
     has(webmail, k_t, k_t / 5);
+    // Asked after the webmail, when they are there
+    check(test, db::set_setting("domain_canister", domain), "not stored");
+    has(domain, k_t, k_t / 5);
     later(k_day);
     g_ic->set_auto_drain(false);
     start_report("the only one");
@@ -740,6 +744,51 @@ void test_the_other_canisters() {
     g_ic->drain();
     g_ic->set_auto_drain(true);
     expect_sent_on(test, 0);
+  }
+  check("the domain canister goes", db::set_setting("domain_canister", ""),
+        "not stored");
+  {
+    // It has enough of its own, whatever a newer report finds beside it
+    const std::string test =
+        "an excess that is found while the webmail is asked";
+    begin_with(test);
+    use(15 * k_t);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("older");
+    start_report("newer");
+    for (int i = 0; i < 7; ++i)
+      g_ic->drain_one();
+    deposit(5 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    expect_sent_on(test, k_t);
+  }
+  {
+    // 3.05T is three times the amount, but not with the 0.09T of the reserve
+    const std::string test = "the reserve comes before the webmail";
+    begin_with(test);
+    use(17 * k_t + k_t / 5);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    report(test, 0);
+    expect_sent_on(test, 0);
+  }
+  {
+    // 4T of its own is enough for one of them
+    const std::string test =
+        "the second canister gets what the first one leaves";
+    begin_with(test);
+    use(16 * k_t);
+    has(webmail, k_t, k_t / 5);
+    check(test, db::set_setting("domain_canister", domain), "not stored");
+    has(domain, k_t, k_t / 5);
+    later(k_day);
+    const std::string reply = report(test, 0);
+    expect(test, reply, webmail);
+    expect_not(test, reply, domain);
+    check(test, db::set_setting("domain_canister", ""), "not stored");
   }
   {
     const std::string test = "a transfer that fails after a status that does";

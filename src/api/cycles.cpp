@@ -214,6 +214,9 @@ struct Seen {
   Cycles excess = 0;
 };
 Seen g_seen;
+// What the last report found without the excess, less what was given since. What
+// comes in after it is in no report yet, and may be an excess.
+Cycles g_own = 0;
 // Another one when the count was given up, for a call that is still under way
 uint64_t g_epoch = 0;
 
@@ -356,8 +359,7 @@ void undo(const Penalty &penalty, const std::string &problem) {
 // asked how much it has: one that does not answer, as a webmail of an earlier
 // release, is left alone. But one that has no cycles left to answer with gets
 // what it may.
-IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
-  const Cycles had = ic_api.get_canister_self_cycle_balance();
+IC_Task<void> top_up(std::string canister, uint64_t epoch) {
   IC_CallResult<IC_CallReply> reply =
       co_await IC_Call::bounded_wait(CandidTypePrincipal{canister}, "cycles");
   if (epoch != g_epoch || hold::active()) co_return;
@@ -376,18 +378,12 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
              std::string::npos) {
     co_return;
   }
-  // This canister goes first: it keeps twice the amount above its own reserve,
-  // and what came in another way, also since this report counted. What came in
-  // while it waited is in no report yet.
-  const Status status = read_status();
-  const Cycles kept = status.reserve + status.excess.value_or(0);
-  if (amount < k_least ||
-      std::min(had, ic_api.get_canister_self_cycle_balance()) <
-          kept + 3 * amount)
-    co_return;
+  // This canister goes first: it keeps twice the amount above its own reserve
+  if (amount < k_least || g_own < read_status().reserve + 3 * amount) co_return;
   const Given given{IC_API::time(), amount, canister};
   all.push_back(given);
   if (!keep_given(all, read_count().given + amount)) co_return;
+  g_own -= amount;
   IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
       CandidTypePrincipal{canister}, amount);
   if (sent || epoch != g_epoch) co_return;
@@ -523,12 +519,12 @@ IC_Async add_cycles_async() {
         IC_API::time(), reading.used + reading.https, reading.storage);
     if (!first) reading.problem = "could not store the day's reading";
     first_of_day = first.value_or(false);
+    const Cycles balance = ic_api.get_canister_self_cycle_balance();
+    g_own = balance - std::min(balance, *excess);
     const Cycles amount = due(*excess);
     // Not while an upgrade that began meanwhile may still be taken back
     if (amount > 0 && !to.empty() && to != self && !hold::active())
-      penalty =
-          begin_taking(count, amount, ic_api.get_canister_self_cycle_balance(),
-                       reading.reserve);
+      penalty = begin_taking(count, amount, balance, reading.reserve);
     if (penalty) *excess -= penalty->came_in;
   }
   // One that could not count leaves what the last one found
@@ -554,7 +550,7 @@ IC_Async add_cycles_async() {
     for (const char *key : {"webmail", "domain_canister"}) {
       const std::string canister = db::setting(key);
       if (!canister.empty() && canister != self && epoch == g_epoch)
-        co_await top_up(ic_api, canister, epoch);
+        co_await top_up(canister, epoch);
     }
   }
   ic_api.to_wire(status_now(ic_api, reading.problem));
