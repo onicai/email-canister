@@ -282,7 +282,7 @@ def test__a_step_that_fails_is_done_again(
     parts = fresh(group)
     call, failure = how.split(maxsplit=1)
     # The history is asked for each part, and again before each installation
-    skips = "ok ok " if step == "found" and call == "history" else ""
+    skips = "ok ok ok " if step == "found" and call == "history" else ""
     group.fail(call, skips + failure, grace=5)
     assert asked(group, next(NUMBERS), parts) == "queued"
     assert ended(group, parts[0]) == "done", job_of(group, parts[0])

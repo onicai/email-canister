@@ -167,7 +167,7 @@ Order place(const std::string &person, const std::string &key,
     return *before;
   }
   require(!key.empty() && key.size() <= k_max_key,
-          "give the order a key of 1 to 100 characters");
+          "give the order a key of 1 to 100 bytes");
   const std::string wrong = texts::wrong_with(mail_domain);
   require(wrong.empty(), wrong);
   require(ordered(person) < allowed(person),

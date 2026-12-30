@@ -165,7 +165,7 @@ Everything is in one SQLite file in stable memory, which survives the manager's 
 
 - Its installation names the manager, for good. It has to be on the subnet where the new deployments go. `change_settings`, for its controllers, sets the operators and how many new orders it takes in 24 hours, 0 for none.
 - A controller or an operator lets a person order with `allow`, and says how many deployments in all. Orders that failed or were given up count too: allow one more to replace one. Allowing 0, like a day's limit of 0, stops new orders only: `new_link` still works for those that are there. While the creator is stopped, those that the manager has not accepted yet wait until it is started again. Those that it has accepted go on without the creator. A pause of the manager holds up only those whose setup has not begun, or waits after a call that failed.
-- **An order** is a mail domain and a key of 1 to 100 characters, which the person chooses. The same key again is the same order, so a call without an answer can be made again. The person can be a canister, which orders for others. `my_order` shows the order of a key, and `my_orders` the newest ones:
+- **An order** is a mail domain and a key of 1 to 100 bytes, which the person chooses. The same key again is the same order, so a call without an answer can be made again. The person can be a canister, which orders for others. `my_order` shows the order of a key, and `my_orders` the newest ones:
 
   | `step`                         | What it means                                                                  | What comes next                      |
   |--------------------------------|--------------------------------------------------------------------------------|--------------------------------------|

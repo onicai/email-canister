@@ -10,7 +10,7 @@ type Settings = record {
 };
 
 type NewOrder = record {
-  // The caller's own name for the order, 1 to 100 characters: the same one
+  // The caller's own name for the order, 1 to 100 bytes: the same one
   // again is the same order
   key : text;
   // example.com. The webmail answers at mail.example.com, and at its canister's
