@@ -27,6 +27,11 @@ member set and the mail a member keeps for ever, which the first cleanup after
 the upgrade leaves in the Inbox while it moves the rest of the old Inbox mail
 to Trash.
 
+From v1.2.4 also as a canister that upgrades others does it: with a snapshot, a
+hold and the deployment's settings in the upgrade's argument. During the hold
+the mail can be read, and the snapshot brings v1.2.4 back with its mail, which
+goes on by itself and can be upgraded again.
+
 An invitation that an aligned DKIM signature keys by its From domain stores
 that domain where an envelope's goes. Such an invitation is not made or
 checked here, as the release's wasm has no hook to give it a key and a local
@@ -61,6 +66,7 @@ from .support import (
     call,
     clean_due,
     deliver,
+    fake_principal,
     icp,
     mail,
     number,
@@ -540,3 +546,65 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
     assert "control.db is from a newer release" in refused.stdout + refused.stderr
     assert "Kept razorbill" in page(USER_A)
     assert "is_admin = true" in call("mail_me")
+
+
+def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
+    identity: str, tmp_path: Path
+) -> None:
+    def health() -> str:
+        return " ".join(call("upgrade_health").split())
+
+    def birds() -> int:
+        return len(uids(found(USER_A, "lapwing")))
+
+    def brought(number_of: str) -> None:
+        mail_in = deliver(f"{number_of} lapwing", f"<{number_of}@sender.example>")
+        assert re.search(OK, mail_in)
+        # By the canister's own timers
+        wait_until_drained()
+
+    bridge, payer = fake_principal(257), fake_principal(513)
+    argument = (
+        "(record { hold_seconds = 1800 : nat64; managed = opt true; "
+        f'bridge = opt principal "{bridge}"; payer = opt principal "{payer}" }})'
+    )
+
+    def upgraded(mails: int) -> None:
+        """Held, with the settings, and all mail is there"""
+        assert upgrade(identity, args=argument, args_format="candid") == ""
+        wait_until(lambda: "waiting = 0 :" in health(), "the files' upgrade")
+        assert "held_until_ns = opt" in health() and "problems = vec {}" in health()
+        settings = call("admin_settings")
+        assert bridge in settings and "managed = true" in settings
+        assert birds() == mails
+        assert "code = 451" in deliver("Held lapwing", "<held@sender.example>")
+
+    reinstall(identity, download(tmp_path, LAST_RELEASE))
+    brought("First")
+    assert birds() == 1
+    icp("canister", "stop", CANISTER_NAME, identity=identity)
+    snapshot = icp(
+        "canister", "snapshot", "create", CANISTER_NAME, "--quiet", identity=identity
+    ).strip()
+    icp("canister", "start", CANISTER_NAME, identity=identity)
+    upgraded(1)
+
+    # Back to the release and the mail from before, without anything else
+    icp("canister", "stop", CANISTER_NAME, identity=identity)
+    icp("canister", "snapshot", "restore", CANISTER_NAME, snapshot, identity=identity)
+    icp("canister", "start", CANISTER_NAME, identity=identity)
+    status = icp("canister", "status", CANISTER_NAME, identity=identity)
+    assert LAST_RELEASE[1] in status
+    assert bridge not in call("admin_settings")
+    assert birds() == 1
+    # What the sender's server tries again comes in, and new mail
+    brought("Held")
+    brought("Second")
+    icp("canister", "snapshot", "delete", CANISTER_NAME, snapshot, identity=identity)
+
+    upgraded(3)
+    assert call("upgrade_finish") == "()"
+    assert "held_until_ns = null" in health()
+    brought("Third")
+    assert birds() == 4
+    assert payer in call("admin_cycles")

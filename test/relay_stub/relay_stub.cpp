@@ -292,22 +292,6 @@ void stub_finish() {
 }
 
 namespace {
-IC_Async stub_forward_async() {
-  IC_API ic_api(CanisterUpdate{"stub_forward"}, false);
-  std::string canister, method;
-  CandidArgs args;
-  args.append(CandidTypePrincipal{&canister});
-  args.append(CandidTypeText{&method});
-  ic_api.from_wire(args);
-  IC_CallResult<IC_CallReply> result =
-      co_await IC_Call::bounded_wait(CandidTypePrincipal{canister}, method);
-  ic_api.to_wire(CandidTypeText{result ? "" : result.error().to_string()});
-}
-} // namespace
-
-void stub_forward() { stub_forward_async(); }
-
-namespace {
 IC_Async stub_pay_async() {
   IC_API ic_api(CanisterUpdate{"stub_pay"}, false);
   std::string canister;
@@ -345,116 +329,23 @@ IC_Async stub_pay_async() {
 void stub_pay() { stub_pay_async(); }
 
 namespace {
-std::string g_manager;
-
 IC_Async stub_create_async() {
   IC_API ic_api(CanisterUpdate{"stub_create"}, false);
-  std::string controller, wrong;
-  CandidArgs args;
-  args.append(CandidTypePrincipal{&controller});
-  args.append(CandidTypeText{&wrong});
-  ic_api.from_wire(args);
-  const std::string self = ic_api.get_canister_self().get_text();
-  IC_Visibility open;
-  open.kind = IC_Visibility::Kind::Public;
+  std::string controller;
+  ic_api.from_wire(CandidTypePrincipal{&controller});
   IC_CanisterSettings settings;
   settings.controllers = std::vector<std::string>{controller};
-  if (wrong == "shared" || wrong == "touched")
-    settings.controllers->push_back(self);
-  settings.freezing_threshold = (wrong == "30_days"     ? 30
-                                 : wrong == "3000_days" ? 3000
-                                                        : 90) *
-                                86'400;
-  if (wrong == "public_status") settings.status_visibility = open;
-  if (wrong == "public_snapshots") settings.snapshot_visibility = open;
-  if (wrong == "public_log") settings.log_visibility = open;
-  if (wrong == "small") settings.wasm_memory_limit = 64 << 20;
-  if (wrong == "costly_calls")
-    settings.minimum_incoming_canister_call_cycles = 1'000'000'000;
-  if (wrong == "variable")
-    settings.environment_variables =
-        std::vector<IC_EnvironmentVariable>{{"name", "value"}};
-  const __uint128_t cycles = wrong == "poor"        ? 400'000'000'000
-                             : wrong == "3000_days" ? 3'000'000'000'000
-                                                    : 2'000'000'000'000;
-  auto created = co_await IC_Management::create_canister(settings, cycles);
+  auto created =
+      co_await IC_Management::create_canister(settings, 2'000'000'000'000);
   if (!created) {
     ic_api.to_wire(CandidTypeText{"error: " + created.error().to_string()});
     co_return;
   }
-  const std::string id = created->get_text();
-  if (wrong == "touched") {
-    IC_CanisterSettings only;
-    only.controllers = std::vector<std::string>{controller};
-    auto updated =
-        co_await IC_Management::update_settings(CandidTypePrincipal{id}, only);
-    if (!updated) {
-      ic_api.to_wire(CandidTypeText{"error: " + updated.error().to_string()});
-      co_return;
-    }
-  }
-  ic_api.to_wire(CandidTypeText{id});
-}
-
-IC_Async stub_set_up_async() {
-  IC_API ic_api(CanisterUpdate{"stub_set_up"}, false);
-  IC_CallResult<IC_CallReply> result =
-      co_await IC_Call::bounded_wait(CandidTypePrincipal{g_manager}, "set_up")
-          .with_raw_args(ic_api.get_B_in().vec_uint8_t());
-  std::string answer;
-  if (result) result->decode(CandidTypeText{&answer});
-  else answer = "error: " + result.error().to_string();
-  ic_api.to_wire(CandidTypeText{answer});
-}
-
-IC_Async stub_new_link_async() {
-  IC_API ic_api(CanisterUpdate{"stub_new_link"}, false);
-  IC_CallResult<IC_CallReply> result =
-      co_await IC_Call::bounded_wait(CandidTypePrincipal{g_manager}, "new_link")
-          .with_raw_args(ic_api.get_B_in().vec_uint8_t());
-  std::string answer;
-  if (result) {
-    bool opened = false;
-    result->decode(CandidTypeBool{&opened});
-    answer = opened ? "true" : "false";
-  } else {
-    answer = "error: " + result.error().to_string();
-  }
-  ic_api.to_wire(CandidTypeText{answer});
+  ic_api.to_wire(CandidTypeText{created->get_text()});
 }
 } // namespace
 
-void stub_new_link() { stub_new_link_async(); }
 void stub_create() { stub_create_async(); }
-void stub_set_up() { stub_set_up_async(); }
-
-void stub_set_manager() {
-  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  ic_api.from_wire(CandidTypePrincipal{&g_manager});
-  ic_api.to_wire();
-}
-
-namespace {
-bool g_wake = false;
-
-IC_Async stub_sleep_async() {
-  IC_API ic_api(CanisterUpdate{"stub_sleep"}, false);
-  ic_api.from_wire();
-  while (!g_wake) {
-    if (!co_await ic_api.yield_fresh_budget()) break;
-  }
-  ic_api.to_wire();
-}
-} // namespace
-
-void stub_sleep() { stub_sleep_async(); }
-
-void stub_wake() {
-  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  ic_api.from_wire();
-  g_wake = true;
-  ic_api.to_wire();
-}
 
 void stub_reset() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);

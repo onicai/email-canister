@@ -1,15 +1,15 @@
 # Builds and tests. The toolchain is icpp-pro (see requirements.txt); its
 # commands appear only here and in the build files.
 #
-# First time:     make build-all build-managers build-managers-test build-webmail build-relay-stub
-# Day to day:     make build build-test build-managers build-managers-test build-webmail
+# First time:     make build-all build-webmail build-relay-stub
+# Day to day:     make build build-test build-webmail
 # After changing vendor/, shims/ or src/store/sqlite_vfs.c: make build-all
 
 SHELL := /bin/bash
 TEST_IDENTITY ?= email-canister-test
 LIBRARIES := sqlite3 libetpan charsets
 
-.PHONY: build-all build-test-all build build-test build-manager build-manager-test build-creator build-creator-test build-managers build-managers-test build-webmail build-relay-stub library-stamps \
+.PHONY: build-all build-test-all build build-test build-webmail build-relay-stub library-stamps \
 	test test-python test-native test-domain test-canister test-e2e test-bridge check-neutral webmail
 
 # The libraries are built again only when the toolchain or their inputs
@@ -40,31 +40,6 @@ build:
 # also when its build failed or was interrupted.
 build_beside = rm -f build/*.o; trap 'rm -f build/*.o' EXIT INT TERM; \
 	icpp build-wasm --to-compile mine-no-lib --generate-bindings no --config $(1)
-
-# The manager (manager/), with the libraries built above
-build-manager:
-	$(call build_beside,icpp-manager.toml)
-
-# Adds the hook that makes a step fail; never deploy it
-build-manager-test:
-	$(call build_beside,icpp-manager-test.toml)
-
-# The creator (creator/), which makes the canisters of new deployments, and its
-# test build
-build-creator:
-	$(call build_beside,icpp-creator.toml)
-
-build-creator-test:
-	$(call build_beside,icpp-creator-test.toml)
-
-# One after the other, also with make -j: they share build/
-build-managers:
-	$(MAKE) build-manager
-	$(MAKE) build-creator
-
-build-managers-test:
-	$(MAKE) build-manager-test
-	$(MAKE) build-creator-test
 
 # The webmail as one wasm (webmail-canister/), with the normal webmail build
 # inside, or the one in WEBMAIL_DIST. It needs npm ci in webmail/ first. Not
@@ -117,7 +92,7 @@ test-native:
 	$(call with_libraries,build-library-native,$(NATIVE_LIBRARY_INPUTS),icpp build-native --config icpp-test.toml,$(NATIVE_COMPILER))
 	./build-native/mockic.exe
 
-# Needs no replica, only the builds: make build-all build-managers build-webmail build-relay-stub
+# Needs no replica, only the builds: make build-all build-webmail build-relay-stub
 test-wasm-exports:
 	pytest test/test_wasm_exports.py
 
@@ -155,7 +130,7 @@ ifndef CLANG_FORMAT
 CLANG_FORMAT := $(shell python -c "from icpp import config_default as c; print(c.WASI_SDK_COMPILER_ROOT / 'bin/clang-format')")
 endif
 CPP_FILES := $(filter-out shims/charset_tables.% shims/mailmime_helpers.c, \
-	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h manager/*.cpp manager/*.h creator/*.cpp creator/*.h webmail-canister/*.cpp webmail-canister/*.h \
+	$(wildcard src/*/*.cpp src/*/*.h src/*/*.c native/*.cpp native/*.h webmail-canister/*.cpp webmail-canister/*.h \
 	  test/relay_stub/*.cpp shims/*.c shims/*.h))
 PYTHON_DIRS := test tools
 # test/ is not a package, so pylint gets its files
