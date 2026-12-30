@@ -685,6 +685,22 @@ void test_the_other_canisters() {
                  IC_API::to_string_128(5 * k_t));
   }
   {
+    const std::string test = "a status that cannot be stored";
+    begin_with(test);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    check(test,
+          db::exec(db::control(),
+                   "CREATE TRIGGER no_status BEFORE INSERT ON settings "
+                   "WHEN new.key = 'cycles_status' "
+                   "BEGIN SELECT RAISE(ABORT, 'damaged'); END"),
+          "no trigger");
+    expect(test, report(test, 0), "could not store the status");
+    expect_sent_on(test, 0);
+    check(test, db::exec(db::control(), "DROP TRIGGER no_status"),
+          "the trigger stays");
+  }
+  {
     const std::string test = "cycles that came in while the webmail is asked";
     begin_with(test);
     use(18 * k_t);

@@ -529,8 +529,10 @@ IC_Async add_cycles_async() {
   if (excess)
     status = {IC_API::time(), excess, reading.reserve, reading.idle_day};
   // Before it waits for others, as a newer report may end first
-  if (epoch == g_epoch && !keep_status(status, reading.problem))
+  if (epoch == g_epoch && !keep_status(status, reading.problem)) {
     reading.problem = "could not store the status";
+    first_of_day = false; // a top-up goes by what is stored
+  }
   if (penalty) {
     IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
         CandidTypePrincipal{to}, penalty->taken);
