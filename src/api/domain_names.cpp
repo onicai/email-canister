@@ -65,6 +65,7 @@ struct Name {
   std::string canister; // that answers on it; empty for a website elsewhere
   std::string state = k_unknown;
   std::string problem;
+  bool unsure = false; // it works, but no answer about its records
 };
 
 // A DNS record that the bridge needs, or advises, on the mail domain
@@ -129,7 +130,7 @@ struct Found {
                        [](const Name &n) { return n.state == k_ready; });
   }
   // What a record or the website can repair. Not the opposite of ready, as
-  // something may be under way, or the service itself may fail.
+  // something may be under way, or the service may fail with right records.
   [[nodiscard]] bool wrong() const {
     return (mx_wanted && mx_found && !mx_ready()) ||
            (sending && sending_wrong(*sending)) ||
@@ -144,7 +145,7 @@ struct Found {
             (sending->state == k_unknown || sending->state == k_preparing)) ||
            std::any_of(names.begin(), names.end(), [](const Name &n) {
              return n.state == k_unknown || n.state == k_registering ||
-                    n.state == k_failed;
+                    n.unsure;
            });
   }
 };
@@ -398,8 +399,9 @@ IC_Task<Name> look(std::string host, std::string canister) {
     out.state = k_records;
     out.problem = "The TXT record _canister-id." + host +
                   " names another canister: " + valid.canister;
-  } else if (valid.status == 200 && works) {
+  } else if (works) {
     out.state = k_ready;
+    out.unsure = valid.status != 200;
   } else if (valid.status == 200) {
     out.state = k_registering;
     const auto last = g_registered_ns.find(host);

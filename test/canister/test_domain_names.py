@@ -391,6 +391,9 @@ def test__what_is_repaired_is_not_wrong_any_more(
     told = built.check()
     assert "wrong_since_ns = null" in told and " ready = true" not in told
     # The service itself can fail, with records that are right
+    says("paused", CNAME % "false")
+    assert "wrong_since_ns = opt" in built.check()
+    says("paused", CNAME % "true")
     built.registered(MAIL, built.webmail, "An unexpected error occurred")
     told = built.check()
     assert state_of(told, MAIL).startswith("failed: ")
@@ -405,7 +408,8 @@ def test__what_is_repaired_is_not_wrong_any_more(
     assert since
     # and no answer about its records does not repair them
     built.answer(f"GET {SERVICE}{MAIL}/validate", 500, b"")
-    assert since[0] in built.check()
+    told = built.check()
+    assert since[0] in told and state_of(told, MAIL) == "ready: "
 
 
 def test__another_domain_is_checked_anew(deployment: Deployment) -> None:
