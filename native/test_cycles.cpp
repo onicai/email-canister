@@ -725,7 +725,7 @@ void test_the_other_canisters() {
   {
     const std::string test = "cycles that came in while the webmail is asked";
     begin_with(test);
-    use(18 * k_t);
+    use(19 * k_t);
     has(webmail, k_t, k_t / 5);
     later(k_day);
     g_ic->set_auto_drain(false);
@@ -742,7 +742,7 @@ void test_the_other_canisters() {
   {
     const std::string test = "cycles that came in and are in no report yet";
     begin_with(test);
-    use(18 * k_t);
+    use(19 * k_t);
     has(webmail, k_t, k_t / 5);
     // Asked after the webmail, when they are there
     check(test, db::set_setting("domain_canister", domain), "not stored");
@@ -769,8 +769,8 @@ void test_the_other_canisters() {
     start_report("the only one");
     for (int i = 0; i < 4; ++i)
       g_ic->drain_one();
-    // 5.25T were enough, 2.25T are not
-    use(3 * k_t);
+    // 5.25T were enough, 1.25T are not
+    use(4 * k_t);
     g_ic->drain();
     g_ic->set_auto_drain(true);
     expect_sent_on(test, 0);
@@ -794,28 +794,53 @@ void test_the_other_canisters() {
     expect_sent_on(test, k_t);
   }
   {
-    // 3.05T is three times the amount, but not with the 0.09T of the reserve
+    // A third of the 3.05T that are left, without the 0.09T of the reserve
     const std::string test = "the reserve comes before the webmail";
     begin_with(test);
     use(17 * k_t + k_t / 5);
     has(webmail, k_t, k_t / 5);
     later(k_day);
     report(test, 0);
-    expect_sent_on(test, 0);
+    expect_sent_on(test, k_t * 296 / 300);
   }
   {
-    // 3.75T of its own is enough for one of them
+    // Two thirds of the reserve and 1.25T: 1.31T of the 1.6T that are left
+    const std::string test = "this canister can still be upgraded itself";
+    begin_with(test);
+    use(18 * k_t + k_t * 65 / 100);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    report(test, 0);
+    expect_sent_on(test, k_t * 29 / 100);
+  }
+  {
+    // A reserve of 4.5T, and 10.25T of its own
+    const std::string test = "a deployment with much mail gives cycles too";
+    begin_with(test);
+    const Cycles idle = g_idle;
+    g_idle = k_t / 20;
+    use(10 * k_t);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    report(test, 0);
+    expect_sent_on(test, k_t);
+    g_idle = idle;
+    tell();
+  }
+  // 1T of the 3.75T, and then a third of what is above the reserve. The same
+  // with an excess in the balance.
+  for (const Cycles excess : {Cycles{0}, 5 * k_t}) {
     const std::string test =
         "the second canister gets what the first one leaves";
     begin_with(test);
     use(16 * k_t + k_t / 2);
+    deposit(excess);
     has(webmail, k_t, k_t / 5);
     check(test, db::set_setting("domain_canister", domain), "not stored");
     has(domain, k_t, k_t / 5);
     later(k_day);
-    const std::string reply = report(test, 0);
-    expect(test, reply, webmail);
-    expect_not(test, reply, domain);
+    expect_excess(test, report(test, 0), excess);
+    expect_sent_on(test, k_t * 266 / 300);
     check(test, db::set_setting("domain_canister", ""), "not stored");
   }
   {
@@ -841,6 +866,7 @@ void test_the_other_canisters() {
     const std::string reply = CALL(test, admin_cycles, "()", CONTROLLER);
     expect(test, reply, domain);
     expect_not(test, reply, webmail);
+    expect_equal(test, field(reply, "amount"), IC_API::to_string_128(k_t));
     check(test, db::set_setting("domain_canister", ""), "not stored");
   }
   {
@@ -873,7 +899,9 @@ void test_the_other_canisters() {
     g_ic->drain();
     g_ic->set_auto_drain(true);
     // But not when it all came back
-    expect(test, CALL(test, admin_cycles, "()", CONTROLLER), "given = vec {}");
+    expect_equal(test,
+                 field(CALL(test, admin_cycles, "()", CONTROLLER), "amount"),
+                 IC_API::to_string_128(k_t * 271 / 300));
   }
   {
     const std::string test = "a transfer that fails after a status that does";
@@ -944,7 +972,7 @@ void test_the_other_canisters() {
   {
     const std::string test = "this canister keeps enough for itself";
     begin_with(test);
-    use(k_t * 1725 / 100); // 3T are left
+    use(k_t * 1885 / 100); // 1.4T are left, of which it keeps 1.31T
     later(k_day);
     report(test, 0);
     expect_sent_on(test, 0);
