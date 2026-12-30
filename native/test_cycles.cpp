@@ -139,6 +139,21 @@ void expect_stays(const std::string &test, Cycles total, Cycles excess) {
   }
 }
 
+void refuse_to_store(const std::string &test, const std::string &key) {
+  check(test,
+        db::exec(db::control(),
+                 ("CREATE TRIGGER no_write BEFORE INSERT ON settings "
+                  "WHEN new.key = '" +
+                  key + "' BEGIN SELECT RAISE(ABORT, 'damaged'); END")
+                     .c_str()),
+        "no trigger");
+}
+
+void store_again(const std::string &test) {
+  check(test, db::exec(db::control(), "DROP TRIGGER no_write"),
+        "the trigger stays");
+}
+
 void receiver_takes() {
   g_ic->expect_call(k_management, "deposit_cycles",
                     MockIC::MockResponse::reply("4449444c0000", 1000 * k_t));
@@ -689,17 +704,10 @@ void test_the_other_canisters() {
     begin_with(test);
     has(webmail, k_t, k_t / 5);
     later(k_day);
-    check(test,
-          db::exec(db::control(),
-                   ("CREATE TRIGGER no_write BEFORE INSERT ON settings "
-                    "WHEN new.key = '" +
-                    key + "' BEGIN SELECT RAISE(ABORT, 'damaged'); END")
-                       .c_str()),
-          "no trigger");
+    refuse_to_store(test, key);
     expect(test, report(test, 0), "could not store the ");
     expect_sent_on(test, 0);
-    check(test, db::exec(db::control(), "DROP TRIGGER no_write"),
-          "the trigger stays");
+    store_again(test);
   }
   {
     const std::string test = "cycles that came in while the webmail is asked";
@@ -717,6 +725,43 @@ void test_the_other_canisters() {
     g_ic->drain();
     g_ic->set_auto_drain(true);
     expect_sent_on(test, 0);
+  }
+  {
+    const std::string test = "cycles that came in and are in no report yet";
+    begin_with(test);
+    use(18 * k_t);
+    has(webmail, k_t, k_t / 5);
+    later(k_day);
+    g_ic->set_auto_drain(false);
+    start_report("the only one");
+    for (int i = 0; i < 4; ++i) // two calls and their answers
+      g_ic->drain_one();
+    deposit(5 * k_t);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    expect_sent_on(test, 0);
+  }
+  {
+    const std::string test = "a transfer that fails after a status that does";
+    begin_with(test);
+    deposit(5 * k_t);
+    later();
+    report(test, 0);
+    g_ic->expect_call(k_management, "deposit_cycles",
+                      MockIC::MockResponse::reject(3, "no such canister"));
+    later();
+    refuse_to_store(test, "cycles_status");
+    g_ic->set_auto_drain(false);
+    start_report("one");
+    for (int i = 0; i < 4; ++i)
+      g_ic->drain_one();
+    store_again(test);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    receiver_takes();
+    const std::string reply = CALL(test, admin_cycles, "()", CONTROLLER);
+    expect_equal(test, field(reply, "excess"), IC_API::to_string_128(5 * k_t));
+    expect(test, reply, "no such canister");
   }
   {
     const std::string test = "a transfer that fails after a newer report";

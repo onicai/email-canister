@@ -344,7 +344,9 @@ void undo(const Penalty &penalty, const std::string &problem) {
                 [&](const Penalty &p) { return p.at_ns == penalty.at_ns; });
   db::Transaction write(db::control());
   Status status = read_status();
-  if (status.excess) *status.excess += penalty.came_in;
+  // One from before could not be replaced, and has these cycles still
+  if (status.excess && status.at_ns >= penalty.at_ns)
+    *status.excess += penalty.came_in;
   if (write && keep_count(count) && keep_penalties(all) &&
       keep_status(status, problem))
     write.commit();
@@ -355,6 +357,7 @@ void undo(const Penalty &penalty, const std::string &problem) {
 // release, is left alone. But one that has no cycles left to answer with gets
 // what it may.
 IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
+  const Cycles had = ic_api.get_canister_self_cycle_balance();
   IC_CallResult<IC_CallReply> reply =
       co_await IC_Call::bounded_wait(CandidTypePrincipal{canister}, "cycles");
   if (epoch != g_epoch || hold::active()) co_return;
@@ -374,11 +377,13 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
     co_return;
   }
   // This canister goes first: it keeps twice the amount above its own reserve,
-  // and what came in another way, also since this report counted
+  // and what came in another way, also since this report counted. What came in
+  // while it waited is in no report yet.
   const Status status = read_status();
   const Cycles kept = status.reserve + status.excess.value_or(0);
   if (amount < k_least ||
-      ic_api.get_canister_self_cycle_balance() < kept + 3 * amount)
+      std::min(had, ic_api.get_canister_self_cycle_balance()) <
+          kept + 3 * amount)
     co_return;
   const Given given{IC_API::time(), amount, canister};
   all.push_back(given);
