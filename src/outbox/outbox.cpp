@@ -9,6 +9,7 @@
 #include "candid_decoder.h"
 #include "candid_type_graph.h"
 #include "candid_value.h"
+#include "cycles_use.h"
 #include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
@@ -117,6 +118,13 @@ CandidType attachment_value(const std::string &filename,
   return r;
 }
 
+size_t size_of(const store::OutboxRequest &request) {
+  size_t bytes = request.subject.size() + request.html_body.size();
+  for (const auto &[filename, content] : request.attachments)
+    bytes += filename.size() + content.size();
+  return bytes;
+}
+
 CandidType request_value(const store::OutboxRequest &request) {
   std::vector<CandidType> attachments;
   for (const auto &[filename, content] : request.attachments) {
@@ -222,6 +230,7 @@ IC_Async outbox_pump_async() {
        .later_first_ns = static_cast<int64_t>(later_first_ns),
        .later_most_ns = static_cast<int64_t>(g_later_most_ns),
        .later_give_up_ns = static_cast<int64_t>(g_later_give_up_ns)});
+  if (!request.bridge.empty()) cycles::count_relayed(size_of(request));
   outbox::arm();
   ic_api.to_wire();
 }

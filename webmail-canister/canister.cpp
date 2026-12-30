@@ -83,6 +83,18 @@ void set_website() {
   ic_api.to_wire();
 }
 
+// How many cycles it has, and how many of them it can use: the backend tops it
+// up when they run low
+void cycles() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  if (ic_api.get_caller().get_text() != g_settings.backend)
+    settings::fail("the backend only");
+  CandidTypeRecord r;
+  r.append("balance", CandidTypeNat{ic_api.get_canister_self_cycle_balance()});
+  r.append("liquid", CandidTypeNat{ic_api.get_canister_liquid_cycle_balance()});
+  ic_api.to_wire(r);
+}
+
 // The look in force, for whoever changes a part of it
 void look() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);

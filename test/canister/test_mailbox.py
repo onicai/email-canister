@@ -60,6 +60,7 @@ ADMIN_CALLS = {
     "admin_look": "()",
     "admin_set_look": '(blob "x")',
     "admin_names": "()",
+    "admin_cycles": "()",
     "admin_names_check": "()",
     "admin_create_mailbox": (
         '(record { local = "x"; quota_bytes = null; first_member = null })'

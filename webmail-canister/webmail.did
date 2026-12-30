@@ -79,6 +79,9 @@ service : (Settings) -> {
     // The same, on a bare domain; "" for none
     "set_website" : (text) -> ();
 
+    // For the backend, which tops it up when the cycles it can use run low
+    "cycles" : () -> (record { balance : nat; liquid : nat }) query;
+
     // For everyone
     "look" : () -> (Look) query; // with every role and family; none on a bare domain
     "info" : () -> (Info) query;

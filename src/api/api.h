@@ -82,6 +82,7 @@ void admin_meeting_room_delete()
     WASM_SYMBOL_EXPORTED("canister_update admin_meeting_room_delete");
 
 void add_cycles() WASM_SYMBOL_EXPORTED("canister_update add_cycles");
+void admin_cycles() WASM_SYMBOL_EXPORTED("canister_query admin_cycles");
 void set_payer() WASM_SYMBOL_EXPORTED("canister_update set_payer");
 
 void mail_me() WASM_SYMBOL_EXPORTED("canister_query mail_me");
