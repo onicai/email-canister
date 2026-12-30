@@ -211,14 +211,29 @@ def test__a_new_deployment_from_the_request_to_its_admin(
     assert "known to the manager" in asked(group, 2, parts)
 
 
+def report(group: Group, backend_id: str) -> str:
+    """The payer's, which tops up nothing"""
+    argument = f'(principal "{backend_id}", 0, 0)'
+    return said(group.call(CREATOR, "stub_pay", argument))
+
+
+def gives_excess_away(group: Group, backend_id: str) -> None:
+    """One that was handed back: it still knows who gets the excess"""
+    group.run(
+        *("canister", "settings", "update", backend_id),
+        *("--add-controller", backend_id, "-f"),
+    )
+    called(group, backend_id, "dev_cycles_apart", "(0 : nat64)")
+    report(group, backend_id)
+    group.run("canister", "top-up", backend_id, "--amount", "2t")
+    report(group, backend_id)
+    report(group, backend_id)
+    assert "taken = " in called(group, backend_id, "admin_cycles")
+
+
 def test__a_new_deployment_counts_its_cycles(group: Group, creator: str) -> None:
     parts, number_of = fresh(group), next(NUMBERS)
     manager = group.ids[MANAGER]
-
-    def report() -> str:
-        argument = f'(principal "{parts[0]}", 0, 0)'
-        return said(group.call(CREATOR, "stub_pay", argument))
-
     # A second attempt in canisters that the first one installed
     group.fail("found", "ok crash", grace=5)
     assert asked(group, number_of, parts) == "queued"
@@ -231,23 +246,15 @@ def test__a_new_deployment_counts_its_cycles(group: Group, creator: str) -> None
     passed(group, parts[0], real("backend", FIRST))
     assert controllers(group, parts[0]) == {manager, parts[0]}
     assert controllers(group, parts[1]) == controllers(group, parts[2]) == {manager}
-    assert "excess: 0; problem: " in report() and "controller" not in report()
+    told = report(group, parts[0])
+    assert "excess: 0; problem: " in told and "controller" not in told
 
     # Handed back, it has only the controllers that people named
     given_to_me(group, parts[0])
     assert controllers(group, parts[0]) == {group.me}
-    assert "controller" in report()
-    # They can go on with the payer, and the manager named who gets the excess
-    group.run(
-        *("canister", "settings", "update", parts[0]),
-        *("--add-controller", parts[0], "-f"),
-    )
-    called(group, parts[0], "dev_cycles_apart", "(0 : nat64)")
-    report()
-    group.run("canister", "top-up", parts[0], "--amount", "2t")
-    report()
-    report()
-    assert "taken = " in called(group, parts[0], "admin_cycles")
+    assert "controller" in report(group, parts[0])
+    # They can go on with the payer
+    gives_excess_away(group, parts[0])
 
 
 def test__one_that_cannot_be_its_own_controller_passes(
@@ -626,13 +633,15 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
     group: Group, creator: str
 ) -> None:
     group.groups()
+    group.change(excess_to="null")
     stuck, number_of = fresh(group), next(NUMBERS)
     group.fail("found", "ok crash", grace=5)
     assert asked(group, number_of, stuck) == "queued"
     assert ended(group, stuck[0]) == "failed"
-    # The next attempt also brings the sending canister of its own time
+    # The next attempt also brings the sending canister of its own time, and who
+    # gets the excess
     other = fake_principal(513)
-    group.change(sender=f'opt principal "{other}"')
+    group.change(sender=f'opt principal "{other}"', excess_to=group.present["payer"])
     group.approve(real("backend", THIRD), THIRD, real("webmail", THIRD))
     for reached in (1, 2):
         assert group.group_reached() == reached
@@ -646,6 +655,7 @@ def test__a_waiting_setup_takes_the_release_there_is_by_then(
     assert linked(group, number_of) == "true"
     given_to_me(group, stuck[0])
     assert other in called(group, stuck[0], "admin_settings")
+    gives_excess_away(group, stuck[0])
     group.change(sender=f'opt principal "{SENDER}"')
     # But never to an older one
     newer, number_of = fresh(group), next(NUMBERS)
