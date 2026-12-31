@@ -29,6 +29,7 @@ int main() {
   test_meetings(mock_ic);
   test_agents(mock_ic);
   test_drafts(mock_ic);
+  test_readable(mock_ic);
   test_calendar(mock_ic);
   test_check(mock_ic); // last: it leaves every mailbox held
 

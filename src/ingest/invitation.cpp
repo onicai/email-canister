@@ -869,6 +869,19 @@ std::string upper_ascii(std::string s) {
   return s;
 }
 
+std::string plain_text(std::string_view s) {
+  std::string out;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '\\' && i + 1 < s.size()) {
+      const char next = s[++i];
+      out.push_back(next == 'n' || next == 'N' ? ' ' : next);
+    } else {
+      out.push_back(s[i] == '\t' ? ' ' : s[i]);
+    }
+  }
+  return out;
+}
+
 std::string lower_ascii(std::string s) {
   for (char &c : s) {
     if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');

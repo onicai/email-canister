@@ -29,6 +29,30 @@ typedef struct MimeSummary {
 // Returns 0, or non-zero when the message cannot be parsed at all
 int mime_extract(const char *data, size_t length, MimeSummary *out);
 
+enum MimeField { MimeTo, MimeCc, MimeReplyTo };
+
+// What is told of a message besides its summary, in the order of its parts. All
+// text is valid UTF-8, and lives for the call only.
+typedef struct MimeReader {
+  void *context;
+  // One text part, whole. Parts of one multipart/alternative have the same
+  // `group`, and any other a group of its own.
+  void (*text)(void *context, int group, int html, const char *data,
+               size_t length);
+  // A part that is not text to read, attached messages among them. `name` is
+  // NULL when it has none.
+  void (*attachment)(void *context, const char *name, const char *type,
+                     const char *subtype, size_t size);
+  // "Name <address>", as MimeSummary's sender. NULL for each address after the
+  // 50th of a field.
+  void (*address)(void *context, enum MimeField field, const char *text);
+} MimeReader;
+
+// The same, with the parts and addresses for `reader`; the summary has no
+// `text` then. What was told counts only when this returns 0.
+int mime_read(const char *data, size_t length, MimeSummary *out,
+              const MimeReader *reader);
+
 // The days from 1970-01-01 to a date of the Gregorian calendar
 int64_t days_from_civil(int64_t y, int m, int d);
 void mime_summary_free(MimeSummary *summary);

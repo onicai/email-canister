@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ingest {
@@ -100,6 +101,9 @@ std::string upper_ascii(std::string s);
 
 // With A to Z in lower case
 std::string lower_ascii(std::string s);
+
+// A TEXT value unescaped (RFC 5545 3.3.11), on one line
+std::string plain_text(std::string_view s);
 
 // mailto:Someone@example.org as someone@example.org
 std::string address_of(const std::string &value);

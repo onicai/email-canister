@@ -75,6 +75,88 @@ def read(uid: int) -> int:
     return cost("dev_cost_mail_get")
 
 
+def newsletter(size: int) -> bytes:
+    """HTML as a large newsletter has it: a style sheet, and rows of nested
+    tables with inline styles and links"""
+    css = "".join(
+        f".c{n}{{color:#333;font-size:{12 + n % 9}px;display:block}}"
+        f"@media (max-width:600px){{.c{n}{{display:none!important}}}}"
+        for n in range(200)
+    )
+    row = (
+        '<table width="100%" style="border:0"><tr><td class="c{n}" style="padding:'
+        '10px;background-color:#ffffff"><p style="margin:0;color:#222222;font-size:'
+        '14px">Offer {n} of today</p><a href="https://shop.example/{n}?a=1&amp;b=2" '
+        'style="color:#0066cc"><span>See it</span></a></td></tr></table>'
+    )
+    html = f"<html><head><style>{css}</style></head><body><div>"
+    n = 0
+    while len(html) < size:
+        html += row.replace("{n}", str(n % 200))
+        n += 1
+    return (html + "</div></body></html>").encode()
+
+
+def hostile(size: int) -> bytes:
+    """HTML that takes the reader the most work: every element is deep, and each
+    is held against thousands of rules"""
+    css = "".join(f"i div div .c{{color:#{n:06x}}}" for n in range(4900))
+    html = f"<style>{css}</style>" + "<div>" * 480
+    return (html + "<p class=c>x</p>" * ((size - len(html)) // 16)).encode()
+
+
+def read_as_agent(access: str, html: bytes, subject: str) -> Tuple[int, str]:
+    """Delivers the HTML mail to alice, and returns what reading it as the agent
+    costs and gives"""
+    output = deliver(
+        subject,
+        f"<{subject}@sender.example>",
+        to="alice",
+        body=html,
+        extra_headers='record { name = "Content-Type"; '
+        'value = " text/html; charset=utf-8\\r\\n" }; ',
+    )
+    assert re.search(OK, output), output
+    wait_until_drained()
+    uid = search(subject)[0][1]
+    output = call(
+        "dev_agent_read",
+        f'("{access}", "alice", {uid} : nat64, 1 : nat64)',
+        "anonymous",
+    )
+    return cost("dev_agent_read"), output
+
+
+def test__what_an_agent_reads_costs(capsys: object) -> None:
+    assert call("admin_set_agents", "(true)") == "()"
+    connected = call(
+        "dev_agent_connect", '("Helper", vec { "alice" }, 1 : nat64)', USER_A
+    )
+    token = re.search(r'"(eca_[0-9a-f]{64})"', connected)
+    assert token, connected
+    rows = []
+    for label, html, subject, cut in (
+        ("a newsletter of 100 KB", newsletter(100 * KB), "newsletter100", False),
+        ("a newsletter of 500 KB", newsletter(500 * KB), "newsletter500", False),
+        ("a hostile mail of 1.9 MB", hostile(1_900 * KB), "hostile1900", True),
+    ):
+        spent, output = read_as_agent(token.group(1), html, subject)
+        assert ("cut = true" in output) == cut, output[-500:]
+        if not cut:
+            assert "Offer 1 of today" in output, output[:500]
+        rows.append((label, spent))
+    with capsys.disabled():  # type: ignore[attr-defined]
+        for label, spent in rows:
+            print(f"\nAn agent reads {label}: {spent:,} instructions")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as out:
+            for label, spent in rows:
+                out.write(f"\nAn agent reads {label}: {spent:,} instructions\n")
+    # An update may use 40B
+    assert max(spent for _, spent in rows) < 15_000_000_000, rows
+
+
 def test__the_costs_of_the_largest_calls(capsys: object) -> None:
     rows: List[Tuple[str, int]] = []
 

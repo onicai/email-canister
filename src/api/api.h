@@ -187,6 +187,7 @@ void http_request_update()
 void dev_agent_connect()
     WASM_SYMBOL_EXPORTED("canister_update dev_agent_connect");
 void dev_agent_draft() WASM_SYMBOL_EXPORTED("canister_update dev_agent_draft");
+void dev_agent_read() WASM_SYMBOL_EXPORTED("canister_update dev_agent_read");
 void dev_agent_asks() WASM_SYMBOL_EXPORTED("canister_query dev_agent_asks");
 void dev_hold() WASM_SYMBOL_EXPORTED("canister_update dev_hold");
 void dev_names_answer()

@@ -247,20 +247,6 @@ bool answerable(const std::string &organizer, const std::string &source) {
          !has_control_character(source);
 }
 
-// A TEXT value unescaped (RFC 5545 3.3.11), on one line
-std::string plain_text(std::string_view s) {
-  std::string out;
-  for (size_t i = 0; i < s.size(); ++i) {
-    if (s[i] == '\\' && i + 1 < s.size()) {
-      const char next = s[++i];
-      out.push_back(next == 'n' || next == 'N' ? ' ' : next);
-    } else {
-      out.push_back(s[i] == '\t' ? ' ' : s[i]);
-    }
-  }
-  return out;
-}
-
 // A content line's name, in upper case, its parameters as written, quotes
 // and all, and its value, or nullopt when it has no value (RFC 5545 3.1, 3.2)
 struct Parts {
@@ -866,7 +852,7 @@ std::optional<std::string> answer_of(const Mailbox &box, const std::string &uid,
       invitation_zones(select_zones, out.event);
   if (!zones) return std::nullopt;
 
-  out.title = plain_text(summary);
+  out.title = ingest::plain_text(summary);
   out.ics = calendar_head("REPLY");
   for (const TimeZone &zone : *zones)
     out.ics += zone.block + "\r\n";
@@ -959,7 +945,7 @@ std::optional<std::string> invite_of(const Mailbox &box, const std::string &uid,
     out.ics += refolded(select_zones.column_text(0)) + "\r\n";
   if (select_zones.failed()) return std::nullopt;
 
-  out.title = plain_text(summary);
+  out.title = ingest::plain_text(summary);
   if (cancel) {
     // A later version than any the guests had
     std::vector<std::string> cancelled = {
