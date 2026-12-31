@@ -27,6 +27,13 @@ inline const char *const k_controllers_only = "controllers only";
 inline const char *const k_admins_only = "admins only";
 inline const char *const k_no_mailbox = "no such mailbox for this principal";
 
+inline int64_t now_ns() { return static_cast<int64_t>(IC_API::time()); }
+
+// Traps with why something was refused, unless that is empty
+inline void trap_if(const std::string &refused) {
+  if (!refused.empty()) IC_API::trap(refused);
+}
+
 // DFINITY's SMTP gateways, which deliver the mail
 inline const char *const k_gateway =
     "ttvgm-eefjs-h2pqz-huxqk-ld2c3-rcwbm-a2tik-35hex-pm2jn-l6glo-oae";
@@ -144,23 +151,34 @@ inline store::Entry read_mailbox(IC_API &ic_api,
   return require_mailbox(ic_api, local);
 }
 
-inline store::Mailbox require_file(const store::Entry &entry) {
-  const std::string why = store::unusable(entry);
-  if (!why.empty()) IC_API::trap(why);
-  const store::Mailbox box{entry.id, db::mailbox(entry.id)};
-  if (box.file == nullptr)
-    IC_API::trap("busy: the mailbox cannot be opened, try again");
-  return box;
+// Opens the file, or returns why it cannot be used now
+inline std::string open_file(const store::Entry &entry, store::Mailbox &box) {
+  if (std::string why = store::unusable(entry); !why.empty()) return why;
+  box = {entry.id, db::mailbox(entry.id)};
+  return box.file == nullptr ? "busy: the mailbox cannot be opened, try again"
+                             : "";
 }
 
 // For a write: refused while a download holds the file. Unlike busy, it can
 // last minutes, so the webmail does not retry it.
+inline std::string open_writable_file(const store::Entry &entry,
+                                      store::Mailbox &box) {
+  if (store::frozen(entry.export_until_ns))
+    return "downloading: the mailbox is being downloaded, try again once that "
+           "ends";
+  return open_file(entry, box);
+}
+
+inline store::Mailbox require_file(const store::Entry &entry) {
+  store::Mailbox box{};
+  trap_if(open_file(entry, box));
+  return box;
+}
+
 inline store::Mailbox require_writable_file(const store::Entry &entry) {
-  if (store::frozen(entry.export_until_ns)) {
-    IC_API::trap(
-        "downloading: the mailbox is being downloaded, try again once that ends");
-  }
-  return require_file(entry);
+  store::Mailbox box{};
+  trap_if(open_writable_file(entry, box));
+  return box;
 }
 
 const size_t k_max_batch = 200; // messages deleted, moved or flagged at once
@@ -169,9 +187,16 @@ inline void require_batch(const std::vector<uint64_t> &ids) {
   if (ids.size() > k_max_batch) IC_API::trap("too many messages at once");
 }
 
+// The id of the message that the member sent as this client_id before, deleted
+// since or not: a retry is answered with it. Traps when it went from another
+// mailbox of theirs: the first try may have gone out, and a message cannot be
+// recalled. Defined in outbox_api.cpp.
+std::optional<int64_t> already_sent(const store::Mailbox &box,
+                                    const store::NewOutbox &message);
+
 // Queues the message from the mailbox, as the member `message.sent_by`, and
-// replies its id; a client_id the member used within the dedupe window
-// replies that message's id instead. Traps when it cannot be queued.
+// replies its id; a client_id the member used before replies that
+// message's id instead. Traps when it cannot be queued.
 // Defined in outbox_api.cpp.
 int64_t queue_message(const store::Mailbox &box,
                       const store::NewOutbox &message);

@@ -10,7 +10,6 @@
 #include "api.h"
 #include "dev_hooks.h"
 #include "ic_api.h"
-#include "ingest_limits.h"
 #include "outbox_store.h"
 #include "owner.h"
 
@@ -18,13 +17,10 @@ namespace {
 
 // So that a list of all drafts fits in a reply
 const size_t k_listed_recipients = 3;
-const size_t k_preview_bytes = 200;
 
 std::optional<std::string> optional_text(const std::string &text) {
   return text.empty() ? std::nullopt : std::optional<std::string>{text};
 }
-
-int64_t now_ns() { return static_cast<int64_t>(IC_API::time()); }
 
 // What a list and a single draft both tell
 CandidTypeRecord common(const store::Draft &d) {
@@ -35,10 +31,7 @@ CandidTypeRecord common(const store::Draft &d) {
   r.append("agent", CandidTypeOptText{optional_text(d.agent)});
   r.append("written_by", CandidTypePrincipal{d.written_by});
   r.append("written_by_name", CandidTypeOptText{store::name_of(d.written_by)});
-  r.append("changed_by_name",
-           CandidTypeOptText{d.changed_by.empty()
-                                 ? std::nullopt
-                                 : store::name_of(d.changed_by)});
+  r.append("changed_by_name", CandidTypeOptText{store::name_of(d.changed_by)});
   r.append("changed_by", CandidTypeOptPrincipal{optional_text(d.changed_by)});
   r.append("created_ns", nat64(d.created_ns));
   r.append("changed_ns", nat64(d.changed_ns));
@@ -56,12 +49,8 @@ CandidType listed_value(const store::Draft &d) {
   r.append("recipients", nat64(static_cast<int64_t>(d.to.size() + d.cc.size() +
                                                     d.bcc.size())));
   r.append("first_recipients", CandidTypeVecText{first});
-  r.append("preview", CandidTypeText{clip(d.body, k_preview_bytes)});
+  r.append("preview", CandidTypeText{clip(d.body, store::k_preview)});
   return r;
-}
-
-void trap_if(const std::string &refused) {
-  if (!refused.empty()) IC_API::trap(refused);
 }
 
 } // namespace
@@ -87,7 +76,7 @@ void mail_draft_get() {
   case store::Lookup::Found:
     break;
   case store::Lookup::Missing:
-    IC_API::trap("no such draft: it was sent or deleted");
+    IC_API::trap(store::k_no_draft);
   case store::Lookup::Failed:
     IC_API::trap("the draft could not be read");
   }
@@ -156,27 +145,22 @@ void mail_draft_send() {
       read_mailbox(ic_api, {CandidTypeNat64{&id}, CandidTypeNat64{&revision},
                             send_request(message, attachment)}));
   message.sent_by = ic_api.get_caller().get_text();
-  int64_t sent_in = 0;
-  int64_t sent_id = 0;
-  std::string sent_local;
-  const store::Lookup sent = store::sent_from(
-      message.sent_by, message.client_id, now_ns() - dedupe_window_ns(),
-      sent_in, sent_local, sent_id);
+  const std::optional<int64_t> sent = already_sent(box, message);
   store::Draft d;
-  const store::Lookup draft = store::draft(box, static_cast<int64_t>(id), d);
-  if (sent == store::Lookup::Failed || draft == store::Lookup::Failed)
-    IC_API::trap("the draft could not be read");
-  if (draft == store::Lookup::Missing) {
-    if (sent == store::Lookup::Missing)
-      IC_API::trap("no such draft: it was sent or deleted");
-    ic_api.to_wire(nat64(queue_message(box, message))); // the repeat
+  switch (store::draft(box, static_cast<int64_t>(id), d)) {
+  case store::Lookup::Found:
+    break;
+  case store::Lookup::Missing:
+    if (!sent) IC_API::trap(store::k_no_draft);
+    ic_api.to_wire(nat64(*sent)); // the repeat
     return;
+  case store::Lookup::Failed:
+    IC_API::trap("the draft could not be read");
   }
   // The draft would go, and its text with it
-  if (sent == store::Lookup::Found)
-    IC_API::trap("another message was sent with this client_id");
+  if (sent) IC_API::trap("another message was sent with this client_id");
   if (d.revision != static_cast<int64_t>(revision))
-    IC_API::trap("the draft was changed meanwhile: read it again");
+    IC_API::trap(store::k_draft_changed);
   const int64_t queued = queue_message(box, message);
   trap_if(store::delete_draft(box, d.id));
   ic_api.to_wire(nat64(queued));
@@ -190,12 +174,9 @@ std::string draft_of_agent(const store::AgentCaller &agent,
   store::Entry entry;
   if (!store::agent_mailbox(agent, lower(local), entry))
     return "no such mailbox for this agent";
-  if (std::string why = store::unusable(entry); !why.empty()) return why;
-  if (store::frozen(entry.export_until_ns))
-    return "the mailbox is being downloaded, try again once that ends";
-  const store::Mailbox box{entry.id, db::mailbox(entry.id)};
-  if (box.file == nullptr)
-    return "busy: the mailbox cannot be opened, try again";
+  store::Mailbox box{};
+  if (std::string why = open_writable_file(entry, box); !why.empty())
+    return why;
   draft.written_by = agent.person;
   draft.agent = agent.name;
   return store::add_draft(box, draft, now_ns());

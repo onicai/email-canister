@@ -329,19 +329,35 @@ bool record_send(const std::string &principal, const std::string &client_id,
              .done();
 }
 
+Lookup outbox_find(const Mailbox &box, const std::string &principal,
+                   const std::string &client_id, int64_t &id) {
+  db::Stmt seen(box.file,
+                "SELECT id FROM outbox WHERE sent_by = ? AND client_id = ?");
+  if (!seen) return Lookup::Failed;
+  if (!seen.text(1, principal).text(2, client_id).row())
+    return seen.failed() ? Lookup::Failed : Lookup::Missing;
+  id = seen.column_integer(0);
+  return Lookup::Found;
+}
+
+std::string refuse_envelope(const std::vector<std::string> &to,
+                            const std::vector<std::string> &cc,
+                            const std::vector<std::string> &bcc,
+                            const std::string &subject) {
+  if (to.size() + cc.size() + bcc.size() > k_max_recipients)
+    return "too many recipients";
+  for (const auto *list : {&to, &cc, &bcc}) {
+    for (const std::string &address : *list) {
+      if (!valid_address(address)) return "invalid address: " + address;
+    }
+  }
+  if (subject.size() > k_max_subject || has_control_character(subject))
+    return "invalid subject";
+  return "";
+}
+
 Enqueue outbox_enqueue(const Mailbox &box, const NewOutbox &m, int64_t now_ns,
                        int64_t &id) {
-  {
-    // After the registry's window, the file still knows its own messages
-    db::Stmt seen(box.file,
-                  "SELECT id FROM outbox WHERE sent_by = ? AND client_id = ?");
-    if (!seen) return Enqueue::Failed;
-    if (seen.text(1, m.sent_by).text(2, m.client_id).row()) {
-      id = seen.column_integer(0);
-      return Enqueue::Duplicate;
-    }
-    if (seen.failed()) return Enqueue::Failed;
-  }
   MailboxWrite write(box);
   if (!write) return Enqueue::Failed;
 

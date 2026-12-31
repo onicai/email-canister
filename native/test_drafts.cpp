@@ -221,6 +221,13 @@ void test_sending() {
     const std::string other = put(test);
     TRAPS(test, mail_draft_send, sending(other, "1", send), USER_C,
           "another message was sent with this client_id");
+    // Nor long after, when only the mailbox's file still knows the message
+    check(test,
+          db::exec(db::control(), "DELETE FROM sends WHERE client_id = "
+                                  "'draft-1'"),
+          "cannot forget it");
+    TRAPS(test, mail_draft_send, sending(other, "1", send), USER_C,
+          "another message was sent with this client_id");
     get(test, other);
     remove(test, other);
   }

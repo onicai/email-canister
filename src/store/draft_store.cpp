@@ -8,11 +8,10 @@ namespace store {
 namespace {
 
 const char *const k_not_stored = "the draft could not be stored";
-const char *const k_no_draft = "no such draft: it was sent or deleted";
 
-#define DRAFT_COLUMNS                                                          \
-  "id, revision, recipients_to, recipients_cc, recipients_bcc, subject, "      \
-  "body, written_by, agent, changed_by, created_ns, changed_ns"
+#define DRAFT_COLUMNS(body)                                                    \
+  "id, revision, recipients_to, recipients_cc, recipients_bcc, subject, " body \
+  ", written_by, agent, changed_by, created_ns, changed_ns"
 
 Draft draft_of(db::Stmt &row) {
   Draft d;
@@ -33,15 +32,9 @@ Draft draft_of(db::Stmt &row) {
 
 // The same rules as for sending, but a draft needs no recipient yet
 std::string refuse_draft(const Draft &d) {
-  if (d.to.size() + d.cc.size() + d.bcc.size() > k_max_recipients)
-    return "too many recipients";
-  for (const auto *list : {&d.to, &d.cc, &d.bcc}) {
-    for (const std::string &address : *list) {
-      if (!valid_address(address)) return "invalid address: " + address;
-    }
-  }
-  if (d.subject.size() > k_max_subject || has_control_character(d.subject))
-    return "invalid subject";
+  if (std::string refused = refuse_envelope(d.to, d.cc, d.bcc, d.subject);
+      !refused.empty())
+    return refused;
   if (d.body.size() > k_max_draft_body)
     return "a draft has at most 100,000 bytes of text";
   return "";
@@ -72,9 +65,12 @@ std::string reserve(int64_t mailbox, int64_t more) {
 
 } // namespace
 
+static_assert(k_preview == 200, "as in the select below");
 std::optional<std::vector<Draft>> drafts(const Mailbox &box) {
-  db::Stmt select(box.file, "SELECT " DRAFT_COLUMNS " FROM drafts ORDER BY "
-                            "changed_ns DESC, id DESC");
+  db::Stmt select(box.file,
+                  "SELECT " DRAFT_COLUMNS(
+                      "substr(body, 1, 200)") " FROM drafts ORDER BY "
+                                              "changed_ns DESC, id DESC");
   if (!select) return std::nullopt;
   std::vector<Draft> found;
   while (select.row())
@@ -85,7 +81,7 @@ std::optional<std::vector<Draft>> drafts(const Mailbox &box) {
 
 Lookup draft(const Mailbox &box, int64_t id, Draft &found) {
   db::Stmt select(box.file,
-                  "SELECT " DRAFT_COLUMNS " FROM drafts WHERE id = ?");
+                  "SELECT " DRAFT_COLUMNS("body") " FROM drafts WHERE id = ?");
   if (!select) return Lookup::Failed;
   if (!select.integer(1, id).row())
     return select.failed() ? Lookup::Failed : Lookup::Missing;
@@ -146,8 +142,7 @@ std::string change_draft(const Mailbox &box, Draft &d, int64_t now_ns) {
     if (!select) return k_not_stored;
     if (!select.integer(1, d.id).row())
       return select.failed() ? k_not_stored : k_no_draft;
-    if (select.column_integer(0) != d.revision)
-      return "the draft was changed meanwhile: read it again";
+    if (select.column_integer(0) != d.revision) return k_draft_changed;
     before = select.column_integer(1);
   }
   const Texts texts(d);

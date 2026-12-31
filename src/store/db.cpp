@@ -364,13 +364,13 @@ CREATE TABLE drafts(
   recipients_cc TEXT NOT NULL,
   recipients_bcc TEXT NOT NULL,
   subject TEXT NOT NULL,
-  body TEXT NOT NULL, -- plain text
-  bytes INTEGER NOT NULL, -- of the texts above, as counted in the quota
+  bytes INTEGER NOT NULL, -- of the texts, as counted in the quota
   written_by TEXT NOT NULL, -- the member, or the one whose agent wrote it
   agent TEXT NOT NULL, -- the agent's name then, or empty
   changed_by TEXT NOT NULL DEFAULT '', -- the member who changed it last
   created_ns INTEGER NOT NULL,
-  changed_ns INTEGER NOT NULL
+  changed_ns INTEGER NOT NULL,
+  body TEXT NOT NULL -- plain text; last, so that the rest is read without it
 );
 )sql",
 };

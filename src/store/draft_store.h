@@ -22,6 +22,11 @@ namespace store {
 // the room of the members
 const int64_t k_max_drafts_each = 100;
 const size_t k_max_draft_body = 100'000;
+const size_t k_preview = 200;
+
+inline const char *const k_no_draft = "no such draft: it was sent or deleted";
+inline const char *const k_draft_changed =
+    "the draft was changed meanwhile: read it again";
 
 struct Draft {
   int64_t id{0};
@@ -38,7 +43,8 @@ struct Draft {
   int64_t changed_ns{0};
 };
 
-// Newest change first, or nullopt when they cannot be read
+// Newest change first, each with no more of its body than its first k_preview
+// characters, or nullopt when they cannot be read
 std::optional<std::vector<Draft>> drafts(const Mailbox &box);
 Lookup draft(const Mailbox &box, int64_t id, Draft &found);
 

@@ -15,8 +15,6 @@
 
 namespace {
 
-int64_t now_ns() { return static_cast<int64_t>(IC_API::time()); }
-
 // An agent's id as stored: an id past INT64_MAX names none
 int64_t agent_id(uint64_t id) {
   if (id > static_cast<uint64_t>(INT64_MAX)) IC_API::trap("no such agent");
@@ -46,10 +44,6 @@ CandidTypeRecord agents_value(const std::optional<std::string> &person) {
   r.append("on", CandidTypeBool{store::agents_on()});
   r.append("agents", CandidTypeVecOf(agent_value(store::Agent{}), items));
   return r;
-}
-
-void trap_if(const std::string &refused) {
-  if (!refused.empty()) IC_API::trap(refused);
 }
 
 // Reads the arguments of a method that changes one of the caller's agents,
