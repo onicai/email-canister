@@ -358,7 +358,7 @@ CREATE TABLE outbox_failures(
     // Version 13: drafts, of members and of their AI agents (draft_store.h)
     R"sql(
 CREATE TABLE drafts(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, -- never reused: a page may still show one that is gone
+  id INTEGER PRIMARY KEY, -- control.db's next_draft_id: never reused, as a page may still show one that is gone
   revision INTEGER NOT NULL DEFAULT 1,
   recipients_to TEXT NOT NULL,
   recipients_cc TEXT NOT NULL,
@@ -477,6 +477,10 @@ CREATE TABLE agent_mailboxes(
   mailbox_id INTEGER NOT NULL,
   PRIMARY KEY(agent_id, mailbox_id)
 ) WITHOUT ROWID;
+)sql",
+    // Version 11: the id of each mailbox's next draft, which outlives its file
+    R"sql(
+ALTER TABLE mailboxes ADD COLUMN next_draft_id INTEGER NOT NULL DEFAULT 1;
 )sql",
 };
 

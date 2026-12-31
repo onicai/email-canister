@@ -199,11 +199,6 @@ void test_sending() {
     send.subject = "as shown";
     TRAPS(test, mail_draft_send, sending(id, "2", send), USER_C,
           "was changed meanwhile");
-    // What the request has is checked like any message
-    Send wrong = send;
-    wrong.to = "";
-    TRAPS(test, mail_draft_send, sending(id, "1", wrong), USER_C,
-          "no recipients");
     get(test, id);
     const std::string sent =
         CALL(test, mail_draft_send, sending(id, "1", send), USER_C);
@@ -236,6 +231,34 @@ void test_sending() {
           "another message was sent with this client_id");
     get(test, other);
     remove(test, other);
+  }
+  {
+    // On the network the trap also brings the draft back: test_agents.py
+    const std::string test = "a draft is checked like any message";
+    Send send;
+    send.client_id = "draft-2";
+    send.to = "";
+    TRAPS(test, mail_draft_send, sending(put(test), "1", send), USER_C,
+          "no recipients");
+  }
+  {
+    const std::string test = "a full mailbox sends its draft";
+    Put p;
+    p.body = std::string(200, 'b');
+    const std::string id = put(test, p);
+    const auto quota = [&](const std::string &bytes) {
+      const std::string sql = "UPDATE mailboxes SET quota_bytes = " + bytes +
+                              " WHERE local = 'dunlin'";
+      check(test, db::exec(db::control(), sql.c_str()), "no other quota");
+    };
+    const int64_t before =
+        control_integer("SELECT quota_bytes FROM mailboxes WHERE local = "
+                        "'dunlin'");
+    quota("used_bytes");
+    Send send;
+    send.client_id = "draft-4";
+    CALL(test, mail_draft_send, sending(id, "1", send), USER_C);
+    quota(std::to_string(before));
   }
 }
 
@@ -336,6 +359,18 @@ void test_drafts(MockIC &mock_ic) {
   for (const std::string local : {"dunlin", "sanderling"}) {
     CALL(test, admin_set_disabled, "(\"" + local + "\", true)", CONTROLLER);
     expect(test, CALL(test, admin_purge, "(\"" + local + "\")", CONTROLLER),
+           "remaining = 0");
+  }
+  {
+    // A page may show the old mailbox's drafts still
+    const std::string test = "a mailbox made again reuses no draft's id";
+    const int64_t next = control_integer(
+        "SELECT next_draft_id FROM mailboxes WHERE local = 'dunlin'");
+    check(test, next > 200, "it started again");
+    add_mailbox(test, USER_C, "dunlin");
+    expect_equal(test, put(test), std::to_string(next));
+    CALL(test, admin_set_disabled, "(\"dunlin\", true)", CONTROLLER);
+    expect(test, CALL(test, admin_purge, "(\"dunlin\")", CONTROLLER),
            "remaining = 0");
   }
 }

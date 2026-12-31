@@ -132,8 +132,8 @@ void mail_draft_delete() {
   ic_api.to_wire();
 }
 
-// Queues the message and deletes the draft it was made from, both or neither:
-// a trap undoes the first. The message is the one the member sees, with what
+// Deletes the draft and queues the message made from it, both or neither: a
+// trap undoes the first. The message is the one the member sees, with what
 // the page adds, and not read from the draft; `revision` is the one the page
 // shows, so nobody sends a text that somebody changed meanwhile. A repeat with
 // the same client_id replies the message's id again.
@@ -163,9 +163,9 @@ void mail_draft_send() {
   if (sent) IC_API::trap("another message was sent with this client_id");
   if (d.revision != static_cast<int64_t>(revision))
     IC_API::trap(store::k_draft_changed);
-  const int64_t queued = queue_message(box, message);
+  // First, so that a full mailbox has its room for the message
   trap_if(store::delete_draft(box, d.id, d.revision));
-  ic_api.to_wire(nat64(queued));
+  ic_api.to_wire(nat64(queue_message(box, message)));
   dev_record_cost(__func__);
 }
 

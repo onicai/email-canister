@@ -526,6 +526,15 @@ void test_ends() {
     check(test, rename(USER_C, LONER), "the fault failed");
     check(test, !opens(access, "crake", at), "without its person");
     check(test, rename(LONER, USER_C), "the repair failed");
+    const auto disable = [&](const std::string &disabled) {
+      return db::exec(db::control(), ("UPDATE mailboxes SET disabled = " +
+                                      disabled + " WHERE local = 'crake'")
+                                         .c_str());
+    };
+    check(test, disable("1"), "the fault failed");
+    check(test, !opens(access, "crake", at), "in a disabled mailbox");
+    check(test, disable("0"), "the repair failed");
+    check(test, opens(access, "crake", at), "not crake again");
     CALL(test, mail_agent_remove, "(" + newest() + ")", USER_C);
   }
   {

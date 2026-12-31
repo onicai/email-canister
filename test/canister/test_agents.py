@@ -83,10 +83,13 @@ def test__a_draft_is_sent_and_deleted_or_neither() -> None:
         'bcc = vec {}; subject = "Whole"; html_body = "b"; attachments = vec {} })'
     )
     outbox = "(record { cursor = null; limit = 10 : nat64 })"
-    # The message is queued first: the failed delete has to undo that
-    call("dev_fail_statements", '("DELETE FROM drafts")')
+    # The draft is deleted first: a message that is refused or cannot be stored
+    # has to undo that
+    nobody = send.replace('to = vec { "a@b.example" }', "to = vec {}")
+    assert "no recipients" in mail("mail_draft_send", "bob", nobody, USER_B)
+    call("dev_fail_statements", '("INSERT INTO outbox(")')
     try:
-        assert "the delete failed" in mail("mail_draft_send", "bob", send, USER_B)
+        assert "could not be stored" in mail("mail_draft_send", "bob", send, USER_B)
     finally:
         call("dev_fail_statements", '("")')
     assert "Whole" not in mail("mail_outbox_list", "bob", outbox, USER_B)

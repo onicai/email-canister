@@ -121,11 +121,19 @@ std::string add_draft(const Mailbox &box, Draft &d, int64_t now_ns) {
   if (std::string refused = reserve(box.id, texts.bytes); !refused.empty())
     return refused;
   {
+    db::Stmt next(db::control(),
+                  "UPDATE mailboxes SET next_draft_id = next_draft_id + 1 "
+                  "WHERE id = ? RETURNING next_draft_id - 1");
+    if (!next || !next.integer(1, box.id).row()) return k_not_stored;
+    d.id = next.column_integer(0);
+    if (!next.done()) return k_not_stored;
+  }
+  {
     db::Stmt insert(box.file,
                     "INSERT INTO drafts(recipients_to, recipients_cc, "
                     "recipients_bcc, subject, body, bytes, written_by, agent, "
-                    "created_ns, changed_ns) VALUES(?, ?, ?, ?, ?, ?, ?, ?, "
-                    "?9, ?9)");
+                    "created_ns, changed_ns, id) VALUES(?, ?, ?, ?, ?, ?, ?, "
+                    "?, ?9, ?9, ?10)");
     if (!insert || !insert.text(1, texts.to)
                         .text(2, texts.cc)
                         .text(3, texts.bcc)
@@ -135,10 +143,10 @@ std::string add_draft(const Mailbox &box, Draft &d, int64_t now_ns) {
                         .text(7, d.written_by)
                         .text(8, d.agent)
                         .integer(9, now_ns)
+                        .integer(10, d.id)
                         .done())
       return k_not_stored;
   }
-  d.id = db::last_insert_id(box.file);
   d.revision = 1;
   return write.commit() ? "" : k_not_stored;
 }

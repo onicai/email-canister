@@ -12,8 +12,8 @@ From v1.0.0, for as long as 1.x lasts, and from the last final release with a
 backend of its own, v1.2.4: an upgrade within 1.x keeps all mail, also when it
 skips releases, and its Candid interface breaks no caller, as icp checks. The
 mailbox files go from schema 11 or 12 to 13, which adds the drafts. control.db
-goes to version 10, which adds the members' AI agents: there are none, and AI
-access is off until an admin turns it on. v1.2.4's comes from version 9: whoever
+goes to version 11: 10 adds the members' AI agents, of which there are none, and
+AI access is off until an admin turns it on; 11 numbers the drafts. v1.2.4's comes from version 9: whoever
 was given the admin role there keeps it. v1.0.0's comes from version 8, and 9
 adds that role: the controllers are admins as before, nobody else is, and it can
 be given. v1.0.0 cannot take that control.db back: its upgrade is refused, and
@@ -571,7 +571,7 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
     if has_role:
         return
 
-    # Back to v1.0.0: refused, as it does not know control.db's version 10, and
+    # Back to v1.0.0: refused, as it does not know control.db's version 11, and
     # this build goes on with the mail
     icp("canister", "stop", CANISTER_NAME, identity=identity)
     refused = run_icp(
