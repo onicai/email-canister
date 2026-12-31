@@ -11,11 +11,13 @@ actions and meeting rooms.
 From v1.0.0, for as long as 1.x lasts, and from the last final release with a
 backend of its own, v1.2.4: an upgrade within 1.x keeps all mail, also when it
 skips releases, and its Candid interface breaks no caller, as icp checks. The
-mailbox files go from schema 11 to 12. v1.2.4's control.db is at this build's
-version, 9, already: whoever was given the admin role there keeps it.
-v1.0.0's goes from version 8 to 9, which adds that role: the controllers are
-admins as before, nobody else is, and it can be given. v1.0.0 cannot take that
-control.db back: its upgrade is refused, and this build goes on with the mail.
+mailbox files go from schema 11 to 12. control.db goes to version 10, which adds
+the members' AI agents: there are none, and AI access is off until an admin
+turns it on. v1.2.4's comes from version 9: whoever was given the admin role
+there keeps it. v1.0.0's comes from version 8, and 9 adds that role: the
+controllers are admins as before, nobody else is, and it can be given. v1.0.0
+cannot take that control.db back: its upgrade is refused, and this build goes on
+with the mail.
 The mail, the calendar and its secret address stay, and
 so do an accepted invitation and the organizer an answer goes to, which its
 sender's update still finds, a cancelled invitation's event, which stays
@@ -171,6 +173,20 @@ def check_admins(given: bool = False) -> None:
     assert "admins only" in call("admin_people", "()", USER_A)
 
 
+def check_agents() -> None:
+    """control.db's version 10: AI access is off after the upgrade, and an agent
+    can be connected once an admin turned it on"""
+    connect = '("Helper", vec { "alice" }, 7 : nat64)'
+    assert "on = false" in call("mail_agents", "()", USER_A)
+    assert "turned off" in call("dev_agent_connect", connect, USER_A)
+    assert call("admin_set_agents", "(true)") == "()"
+    assert '"eca_' in call("dev_agent_connect", connect, USER_A)
+    agents = call("mail_agents", "()", USER_A)
+    assert 'name = "Helper"' in agents and '"alice"' in agents
+    assert call("admin_set_agents", "(false)") == "()"
+    assert "agents = vec {}" in call("mail_agents", "()", USER_A)
+
+
 def download(
     folder: Path, release: Tuple[str, str], name: str = "email-canister.wasm"
 ) -> Path:
@@ -324,6 +340,7 @@ def test__an_upgrade_from_the_schema_release_keeps_the_mail(
     assert (number(swipes, "left"), number(swipes, "right")) == (2, 4)
     check_meeting_rooms()
     check_admins()
+    check_agents()
 
     # control.db's version 2: new mail finds the mail past its 30 days in
     # Trash, and has the pump delete it. The block still holds.
@@ -538,10 +555,11 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
     assert token and token.group(1) in mail("mail_cal_feed", "alice", "()", USER_A)
     assert 'result = "ok"' in call("admin_check", '("alice", null)')
     check_admins(given=has_role)
+    check_agents()
     if has_role:
         return
 
-    # Back to v1.0.0: refused, as it does not know control.db's version 9, and
+    # Back to v1.0.0: refused, as it does not know control.db's version 10, and
     # this build goes on with the mail
     icp("canister", "stop", CANISTER_NAME, identity=identity)
     refused = run_icp(
@@ -633,6 +651,7 @@ def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
     assert "held_until_ns = null" in health()
     brought("Third")
     assert birds() == 4
+    check_agents()
     # Null without a payer
     assert "(null)" not in call("admin_cycles")
 

@@ -101,6 +101,21 @@ type Me = record {
 // deployment's default, 1 none, 2 their own picture, in data: a JPEG, PNG or
 // WebP of at most 1 MiB, its type in mime. mime and data are empty otherwise.
 type Background = record { kind : nat64; mime : text; data : blob };
+// An AI agent: a program that a person, a member of mailboxes, lets read some
+// of them and write drafts there. It never has more than its person. name: as
+// they named it. mailboxes: their local parts. ends_ns: when the person has to
+// connect it again.
+type Agent = record {
+    id : nat64;
+    name : text;
+    person : principal;
+    person_name : opt text;
+    mailboxes : vec text;
+    connected_ns : nat64;
+    ends_ns : nat64;
+};
+// on: whether an admin turned AI access on for the deployment
+type Agents = record { on : bool; agents : vec Agent };
 // What a swipe across a message row does, to the left and to the right
 type Swipes = record { left : nat64; right : nat64 };
 // A video meeting room for calendar events: an OpenChat chat, named by its
@@ -589,6 +604,13 @@ service : () -> {
     "admin_meeting_room_put" : (MeetingRoom) -> (nat64);
     // Deletes one; a mailbox that started its events with it no longer does
     "admin_meeting_room_delete" : (nat64) -> ();
+    // AI access for everyone, off until an admin turns it on: each person can
+    // then connect agents of their own to their mailboxes. Off ends every
+    // agent at once, and turning it on again brings none back.
+    "admin_set_agents" : (bool) -> ();
+    "admin_agents" : () -> (Agents) query; // everyone's, oldest first
+    // Ends anyone's agent, by its id, from its next question on
+    "admin_agent_remove" : (nat64) -> ();
 
     // Open to everyone
     "mail_me" : () -> (Me) query;
@@ -614,6 +636,16 @@ service : () -> {
     // "" to delete it. Only a member of a mailbox can, and it is deleted when
     // they are no longer a member of any.
     "mail_openchat_set" : (text) -> ();
+    // The caller's own AI agents, oldest first. Only a member of a mailbox has
+    // any. An agent loses a mailbox when its person does, or when the mailbox
+    // is disabled, and does not get it back by itself; it ends when its person
+    // has no mailbox left. No method connects one yet.
+    "mail_agents" : () -> (Agents) query;
+    "mail_agent_rename" : (nat64, text) -> (); // 1 to 64 bytes
+    // Lets the agent use one more of the caller's mailboxes, at most 20
+    "mail_agent_add_mailbox" : (nat64, text) -> ();
+    "mail_agent_remove_mailbox" : (nat64, text) -> ();
+    "mail_agent_remove" : (nat64) -> (); // from its next question on
 
     // A mailbox the caller is a member of, named by its local part first
     "mail_list" : (text, FolderRequest) -> (Page) query;
@@ -711,6 +743,12 @@ service : () -> {
 
     // Test build only
     "dev_hold" : (nat64) -> (); // seconds
+    // Connects an agent of the caller, by its name, mailboxes and a seed, and
+    // replies its access token and refresh token
+    "dev_agent_connect" : (text, vec text, nat64) -> (text, text);
+    // The name of the agent with the access token, or null, and whether it may
+    // use the mailbox
+    "dev_agent_asks" : (text, text) -> (opt text, bool) query;
     "dev_pause" : (bool) -> ();
     "dev_set_backlog_cap" : (nat64, nat64) -> ();
     "dev_set_dedupe_window" : (nat64) -> ();

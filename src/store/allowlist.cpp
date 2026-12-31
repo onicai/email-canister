@@ -4,6 +4,7 @@
 #include <cctype>
 #include <utility>
 
+#include "agent_store.h"
 #include "background_store.h"
 #include "db.h"
 #include "ic_api.h"
@@ -191,6 +192,7 @@ std::string remove_member(const std::string &local,
   if (downloading_for(entry, principal) &&
       !export_thaw(entry.id, principal, entry.export_started_ns))
     return "could not end the member's download";
+  if (!drop_orphan_agents()) return "could not end their agents' access";
   // Their background, theme, swipe actions and OpenChat user id go with
   // their last mailbox
   if (!drop_orphan_backgrounds()) return "could not delete their background";
@@ -370,13 +372,14 @@ std::string set_disabled(const std::string &local, bool disabled) {
   db::Stmt update(db::control(),
                   "UPDATE mailboxes SET disabled = ?1, "
                   "clean_due = iif(?1, 0, clean_due + 1) WHERE id = ?2");
-  // A disabled mailbox's calendar address ends, and is not back when it is
-  // enabled again
+  // A disabled mailbox's calendar address ends, and so does the access of
+  // agents, and neither is back when it is enabled again
   return write && update &&
                  update.integer(1, disabled ? 1 : 0)
                      .integer(2, entry.id)
                      .done() &&
-                 (!disabled || stop_feed(entry.id)) && write.commit()
+                 (!disabled || (stop_feed(entry.id) && drop_orphan_agents())) &&
+                 write.commit()
              ? ""
              : "could not store the change";
 }
