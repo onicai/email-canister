@@ -619,8 +619,7 @@ IC_Async return_cycles_async() {
   if (returning.epoch != g_epoch || db::setting(k_payer) != payer)
     IC_API::trap("the deployment has another payer since");
   // An upgrade that began meanwhile may still be taken back
-  if (hold::active())
-    reading.problem = "busy: the mail server is being upgraded";
+  hold::refuse();
   Cycles amount = 0;
   if (reading.problem.empty()) {
     const Cycles balance = ic_api.get_canister_self_cycle_balance();

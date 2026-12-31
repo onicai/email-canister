@@ -430,6 +430,15 @@ void test_returns() {
     CALL(test, dev_hold, "(600)", CONTROLLER);
     TRAPS(test, return_cycles, return_args(1, k_t), PAYER, "busy: the mail");
     CALL(test, upgrade_finish, "()", CONTROLLER);
+    // Also when it begins while the network is read
+    g_ic->set_auto_drain(false);
+    const MockIC::CallHandle pending = start_return("pending", 1, k_t);
+    CALL(test, dev_hold, "(600)", CONTROLLER);
+    g_ic->drain();
+    g_ic->set_auto_drain(true);
+    check(test, g_ic->was_rejected(pending), "not refused");
+    expect(test, g_ic->reject_message(pending), "busy: the mail");
+    CALL(test, upgrade_finish, "()", CONTROLLER);
     expect_sent(test, give_back(test, 1, k_t), k_t);
   }
   {
