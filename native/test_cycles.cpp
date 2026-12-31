@@ -12,6 +12,7 @@
 #include "db.h"
 #include "ic0.h"
 #include "ic_api.h"
+#include "lines.h"
 #include "support.h"
 
 using namespace native;
@@ -440,6 +441,10 @@ void test_returns() {
     expect(test, g_ic->reject_message(pending), "busy: the mail");
     CALL(test, upgrade_finish, "()", CONTROLLER);
     expect_sent(test, give_back(test, 1, k_t), k_t);
+    // One that was dealt with, too: a snapshot may take it back
+    CALL(test, dev_hold, "(600)", CONTROLLER);
+    TRAPS(test, return_cycles, return_args(1, k_t), PAYER, "busy: the mail");
+    CALL(test, upgrade_finish, "()", CONTROLLER);
   }
   {
     const std::string test = "no cycles go back without a reading";
@@ -551,11 +556,11 @@ void test_returns() {
     for (int i = 0; i < 5; ++i)
       g_ic->drain_one();
     network_takes();
+    // The new count has had its first report, and waits for no return of the one
+    // before
+    const std::string counted = line_of(0, 0, 0, 20 * k_t);
     restart(test);
-    start_report("the first of the new count");
-    for (int i = 0; i < 5; ++i)
-      g_ic->drain_one();
-    // It waits for none of the one before
+    check(test, db::set_setting("cycles_count", counted), "not stored");
     start_return("new", 1, 2 * k_t);
     g_ic->drain();
     g_ic->set_auto_drain(true);
