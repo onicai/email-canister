@@ -66,8 +66,12 @@ service : () -> {
     // Ends every message left in sending with this outcome: sent or unknown
     "stub_finish" : (text) -> ();
     // Reports this total to add_cycles of the canister, with these cycles, and
-    // replies "back: ..; excess: ..; problem: ..", or its error
+    // replies "back: ..; came in: ..; problem: ..", or its error
     "stub_pay" : (principal, nat, nat) -> (text);
+    // Asks return_cycles of the canister for so many cycles, with this id, and
+    // replies "sent: ..; got: ..; returned: ..; problem: ..", or its error. got:
+    // what its own balance grew by.
+    "stub_take_back" : (principal, nat64, nat) -> (text);
     // Makes an empty canister with only this controller, or replies the error
     "stub_create" : (principal) -> (text);
     "stub_reset" : () -> ();

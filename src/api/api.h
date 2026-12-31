@@ -89,6 +89,7 @@ void admin_meeting_room_delete()
     WASM_SYMBOL_EXPORTED("canister_update admin_meeting_room_delete");
 
 void add_cycles() WASM_SYMBOL_EXPORTED("canister_update add_cycles");
+void return_cycles() WASM_SYMBOL_EXPORTED("canister_update return_cycles");
 void admin_cycles() WASM_SYMBOL_EXPORTED("canister_query admin_cycles");
 void set_payer() WASM_SYMBOL_EXPORTED("canister_update set_payer");
 
@@ -218,6 +219,4 @@ void dev_seed_registry()
 void dev_release_fetch()
     WASM_SYMBOL_EXPORTED("canister_update dev_release_fetch");
 void dev_release_set() WASM_SYMBOL_EXPORTED("canister_update dev_release_set");
-void dev_cycles_apart()
-    WASM_SYMBOL_EXPORTED("canister_update dev_cycles_apart");
 #endif

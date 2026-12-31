@@ -9,6 +9,7 @@ void stub_report() WASM_SYMBOL_EXPORTED("canister_update stub_report");
 void stub_commit() WASM_SYMBOL_EXPORTED("canister_update stub_commit");
 void stub_set_mode() WASM_SYMBOL_EXPORTED("canister_update stub_set_mode");
 void stub_finish() WASM_SYMBOL_EXPORTED("canister_update stub_finish");
+void stub_take_back() WASM_SYMBOL_EXPORTED("canister_update stub_take_back");
 void stub_pay() WASM_SYMBOL_EXPORTED("canister_update stub_pay");
 void stub_create() WASM_SYMBOL_EXPORTED("canister_update stub_create");
 void stub_reset() WASM_SYMBOL_EXPORTED("canister_update stub_reset");
