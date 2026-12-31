@@ -49,8 +49,10 @@ std::string list(const std::string &test) {
   return CALL(test, mail_drafts, in("dunlin", "()"), USER_C);
 }
 
-void remove(const std::string &test, const std::string &id) {
-  CALL(test, mail_draft_delete, in("dunlin", "(" + id + ")"), USER_C);
+void remove(const std::string &test, const std::string &id,
+            const std::string &revision = "1") {
+  CALL(test, mail_draft_delete, in("dunlin", "(" + id + ", " + revision + ")"),
+       USER_C);
 }
 
 // mail_draft_send's arguments
@@ -107,12 +109,16 @@ void test_members() {
     expect(test, second, "to = vec {}");
     expect(test, second, "written_by = principal \"" + USER_C + "\"");
     expect(test, second, "changed_by = opt principal \"" + USER_B + "\"");
-    remove(test, id);
+    // Nobody deletes a text they did not see
+    TRAPS(test, mail_draft_delete, in("dunlin", "(" + id + ", 1)"), USER_C,
+          "was changed meanwhile");
+    get(test, id);
+    remove(test, id, "2");
     check(test, used() == before, "a deleted draft counts still");
     for (const std::string &gone : {id, std::string("999")}) {
       TRAPS(test, mail_draft_get, in("dunlin", "(" + gone + ")"), USER_C,
             "no such draft");
-      TRAPS(test, mail_draft_delete, in("dunlin", "(" + gone + ")"), USER_C,
+      TRAPS(test, mail_draft_delete, in("dunlin", "(" + gone + ", 1)"), USER_C,
             "no such draft");
     }
     p.revision = "2";

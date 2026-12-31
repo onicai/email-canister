@@ -57,6 +57,7 @@ std::string add_draft(const Mailbox &box, Draft &draft, int64_t now_ns);
 // `changed_by`, and sets its new revision. Refused when its revision is another
 // by now: somebody else changed it since the caller read it.
 std::string change_draft(const Mailbox &box, Draft &draft, int64_t now_ns);
-std::string delete_draft(const Mailbox &box, int64_t id);
+// Refused in the same way, so nobody deletes a text they did not see.
+std::string delete_draft(const Mailbox &box, int64_t id, int64_t revision);
 
 } // namespace store

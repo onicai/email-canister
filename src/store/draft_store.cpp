@@ -63,6 +63,18 @@ std::string reserve(int64_t mailbox, int64_t more) {
   return db::changes(db::control()) == 1 ? "" : "this mailbox is full";
 }
 
+// The size of the draft, when it has this revision still. Else why not, or
+// `failed` when it cannot be read.
+std::string find_revision(const Mailbox &box, int64_t id, int64_t revision,
+                          const char *failed, int64_t &bytes) {
+  db::Stmt select(box.file, "SELECT revision, bytes FROM drafts WHERE id = ?");
+  if (!select) return failed;
+  if (!select.integer(1, id).row())
+    return select.failed() ? failed : k_no_draft;
+  bytes = select.column_integer(1);
+  return select.column_integer(0) == revision ? "" : k_draft_changed;
+}
+
 } // namespace
 
 static_assert(k_preview == 200, "as in the select below");
@@ -136,15 +148,10 @@ std::string change_draft(const Mailbox &box, Draft &d, int64_t now_ns) {
   MailboxWrite write(box);
   if (!write) return k_not_stored;
   int64_t before = 0;
-  {
-    db::Stmt select(box.file,
-                    "SELECT revision, bytes FROM drafts WHERE id = ?");
-    if (!select) return k_not_stored;
-    if (!select.integer(1, d.id).row())
-      return select.failed() ? k_not_stored : k_no_draft;
-    if (select.column_integer(0) != d.revision) return k_draft_changed;
-    before = select.column_integer(1);
-  }
+  if (std::string refused =
+          find_revision(box, d.id, d.revision, k_not_stored, before);
+      !refused.empty())
+    return refused;
   const Texts texts(d);
   if (std::string refused = reserve(box.id, texts.bytes - before);
       !refused.empty())
@@ -171,21 +178,19 @@ std::string change_draft(const Mailbox &box, Draft &d, int64_t now_ns) {
   return write.commit() ? "" : k_not_stored;
 }
 
-std::string delete_draft(const Mailbox &box, int64_t id) {
+std::string delete_draft(const Mailbox &box, int64_t id, int64_t revision) {
   const char *const failed = "the delete failed";
   MailboxWrite write(box);
   if (!write) return failed;
   int64_t bytes = 0;
-  {
-    db::Stmt remove(box.file,
-                    "DELETE FROM drafts WHERE id = ? RETURNING bytes");
-    if (!remove) return failed;
-    if (!remove.integer(1, id).row())
-      return remove.failed() ? failed : k_no_draft;
-    bytes = remove.column_integer(0);
-    if (!remove.done()) return failed;
-  }
-  return release_quota(box.id, bytes) && write.commit() ? "" : failed;
+  if (std::string refused = find_revision(box, id, revision, failed, bytes);
+      !refused.empty())
+    return refused;
+  db::Stmt remove(box.file, "DELETE FROM drafts WHERE id = ?");
+  return remove && remove.integer(1, id).done() &&
+                 release_quota(box.id, bytes) && write.commit()
+             ? ""
+             : failed;
 }
 
 } // namespace store

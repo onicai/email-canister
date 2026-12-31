@@ -33,7 +33,7 @@ const OwnerCall k_owner_calls[] = {
     {mail_draft_put, "mail_draft_put",
      "(record { id = null; revision = 0; to = vec {}; cc = vec {}; bcc = vec "
      "{}; subject = \"s\"; body = \"b\" })"},
-    {mail_draft_delete, "mail_draft_delete", "(1)"},
+    {mail_draft_delete, "mail_draft_delete", "(1, 1)"},
     {mail_draft_send, "mail_draft_send", "(1, 1, " + Send{}.args().substr(1)},
     {mail_outbox_list, "mail_outbox_list",
      "(record { cursor = null; limit = 10 })"},

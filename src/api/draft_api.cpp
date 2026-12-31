@@ -124,9 +124,11 @@ void mail_draft_put() {
 void mail_draft_delete() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   uint64_t id = 0;
-  const store::Mailbox box =
-      require_writable_file(read_mailbox(ic_api, {CandidTypeNat64{&id}}));
-  trap_if(store::delete_draft(box, static_cast<int64_t>(id)));
+  uint64_t revision = 0;
+  const store::Mailbox box = require_writable_file(
+      read_mailbox(ic_api, {CandidTypeNat64{&id}, CandidTypeNat64{&revision}}));
+  trap_if(store::delete_draft(box, static_cast<int64_t>(id),
+                              static_cast<int64_t>(revision)));
   ic_api.to_wire();
 }
 
@@ -162,7 +164,7 @@ void mail_draft_send() {
   if (d.revision != static_cast<int64_t>(revision))
     IC_API::trap(store::k_draft_changed);
   const int64_t queued = queue_message(box, message);
-  trap_if(store::delete_draft(box, d.id));
+  trap_if(store::delete_draft(box, d.id, d.revision));
   ic_api.to_wire(nat64(queued));
   dev_record_cost(__func__);
 }

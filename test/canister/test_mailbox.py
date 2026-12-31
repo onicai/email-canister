@@ -128,7 +128,7 @@ MAILBOX_CALLS = {
         "(record { id = null; revision = 0 : nat64; to = vec {}; cc = vec {}; "
         'bcc = vec {}; subject = "s"; body = "b" })'
     ),
-    "mail_draft_delete": "(1 : nat64)",
+    "mail_draft_delete": "(1 : nat64, 1 : nat64)",
     "mail_draft_send": (
         '(1 : nat64, 1 : nat64, record { client_id = "c"; '
         'to = vec { "a@b.example" }; cc = vec {}; bcc = vec {}; '

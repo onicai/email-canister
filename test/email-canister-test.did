@@ -740,7 +740,8 @@ service : () -> {
     // Adds or changes a draft, and replies its id and revision. A change is
     // refused when somebody else changed the draft since the caller read it.
     "mail_draft_put" : (text, DraftPut) -> (record { id : nat64; revision : nat64 });
-    "mail_draft_delete" : (text, nat64) -> ();
+    // By its id and revision, and refused in the same way
+    "mail_draft_delete" : (text, nat64, nat64) -> ();
     // Sends the message and deletes the draft with this id, both or neither.
     // It sends what the request says, not what the draft says, and is refused
     // unless the draft has this revision still. The same client_id again
