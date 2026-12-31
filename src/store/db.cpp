@@ -355,6 +355,24 @@ CREATE TABLE outbox_failures(
   PRIMARY KEY(outbox_id, address, kind)
 ) WITHOUT ROWID;
 )sql",
+    // Version 13: drafts, of members and of their AI agents (draft_store.h)
+    R"sql(
+CREATE TABLE drafts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, -- never reused: a page may still show one that is gone
+  revision INTEGER NOT NULL DEFAULT 1,
+  recipients_to TEXT NOT NULL,
+  recipients_cc TEXT NOT NULL,
+  recipients_bcc TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL, -- plain text
+  bytes INTEGER NOT NULL, -- of the texts above, as counted in the quota
+  written_by TEXT NOT NULL, -- the member, or the one whose agent wrote it
+  agent TEXT NOT NULL, -- the agent's name then, or empty
+  changed_by TEXT NOT NULL DEFAULT '', -- the member who changed it last
+  created_ns INTEGER NOT NULL,
+  changed_ns INTEGER NOT NULL
+);
+)sql",
 };
 
 // The changes to control.db after version 1: step i takes it from version

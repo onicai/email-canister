@@ -12,7 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "agent_store.h"
 #include "allowlist.h"
+#include "draft_store.h"
 #include "hold.h"
 #include "ic_api.h"
 #include "ic_async.h"
@@ -173,6 +175,17 @@ inline void require_batch(const std::vector<uint64_t> &ids) {
 // Defined in outbox_api.cpp.
 int64_t queue_message(const store::Mailbox &box,
                       const store::NewOutbox &message);
+
+// Reads a SendRequest into `message`, with `attachment` for one at a time: both
+// must outlive the reading. Defined in outbox_api.cpp.
+CandidTypeRecord send_request(store::NewOutbox &message,
+                              store::OutboxAttachment &attachment);
+
+// Leaves the draft in the mailbox as the agent, and sets its id. Returns why it
+// was refused, or an empty string; it does not trap for a refusal. This is all
+// an agent can do to drafts. Defined in draft_api.cpp.
+std::string draft_of_agent(const store::AgentCaller &agent,
+                           const std::string &local, store::Draft &draft);
 
 // Whether the URL is that of a mailbox's calendar feed. Defined in
 // calendar_api.cpp.

@@ -1,6 +1,7 @@
 """The members' AI agents, on a local replica: an agent's access outlasts an
-upgrade, and ends at its next question once its person's does.
-native/test_agents.cpp has the rules themselves.
+upgrade, and ends at its next question once its person's does; and a draft is
+sent and deleted, or neither. native/test_agents.cpp and test_drafts.cpp have
+the rules themselves.
 
 $ make build-test
 $ icp network start -d
@@ -15,7 +16,7 @@ import re
 
 import pytest
 
-from .support import CANISTER_NAME, DOMAIN, add_mailbox, call, icp, number
+from .support import CANISTER_NAME, DOMAIN, add_mailbox, call, icp, mail, number
 from .test_mailbox import USER_A, USER_B, principal_of
 from .test_storage import upgrade
 
@@ -52,8 +53,12 @@ def test__an_agent_outlasts_an_upgrade_and_ends_with_its_person(identity: str) -
     assert access not in call("mail_agents", "()", USER_A)
     assert access not in call("admin_agents")
 
+    left = f'("{access}", "alice", vec {{ "a@b.example" }}, "Kept", "b")'
+    assert "nat64" in call("dev_agent_draft", left, "anonymous")
+
     assert upgrade(identity) == ""
     assert opens(access, "alice") and opens(access, "team")
+    assert 'agent = opt "Helper"' in mail("mail_drafts", "alice", "()", USER_A)
 
     member = f'principal "{principal_of(USER_A)}"'
     assert "error" not in call("admin_remove_member", f'("team", {member})').lower()
@@ -63,3 +68,29 @@ def test__an_agent_outlasts_an_upgrade_and_ends_with_its_person(identity: str) -
     assert opens(access, "alice")
     assert call("mail_agent_remove", f"({agent} : nat64)", USER_A) == "()"
     assert not opens(access, "alice")
+
+
+def test__a_draft_is_sent_and_deleted_or_neither() -> None:
+    call("admin_set_bridge", f'(principal "{principal_of(USER_B)}")')
+    draft = (
+        '(record { id = null; revision = 0 : nat64; to = vec { "a@b.example" }; '
+        'cc = vec {}; bcc = vec {}; subject = "Whole"; body = "b" })'
+    )
+    draft_id = number(mail("mail_draft_put", "bob", draft, USER_B), "id")
+    send = (
+        f"({draft_id} : nat64, 1 : nat64, "
+        'record { client_id = "whole"; to = vec { "a@b.example" }; cc = vec {}; '
+        'bcc = vec {}; subject = "Whole"; html_body = "b"; attachments = vec {} })'
+    )
+    outbox = "(record { cursor = null; limit = 10 : nat64 })"
+    # The message is queued first: the failed delete has to undo that
+    call("dev_fail_statements", '("DELETE FROM drafts")')
+    try:
+        assert "the delete failed" in mail("mail_draft_send", "bob", send, USER_B)
+    finally:
+        call("dev_fail_statements", '("")')
+    assert "Whole" not in mail("mail_outbox_list", "bob", outbox, USER_B)
+    assert "Whole" in mail("mail_drafts", "bob", "()", USER_B)
+    assert "nat64" in mail("mail_draft_send", "bob", send, USER_B)
+    assert "Whole" in mail("mail_outbox_list", "bob", outbox, USER_B)
+    assert "Whole" not in mail("mail_drafts", "bob", "()", USER_B)

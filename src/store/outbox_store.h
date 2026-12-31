@@ -25,6 +25,10 @@
 
 namespace store {
 
+// Of a message, or a draft of one
+const size_t k_max_recipients = 50;
+const size_t k_max_subject = 998; // RFC 5322 line limit
+
 enum OutboxState : int64_t {
   OutQueued = 0,
   OutSending = 1,

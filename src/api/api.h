@@ -108,6 +108,12 @@ void mail_move() WASM_SYMBOL_EXPORTED("canister_update mail_move");
 void mail_block() WASM_SYMBOL_EXPORTED("canister_update mail_block");
 void mail_unblock() WASM_SYMBOL_EXPORTED("canister_update mail_unblock");
 void mail_blocked() WASM_SYMBOL_EXPORTED("canister_query mail_blocked");
+void mail_drafts() WASM_SYMBOL_EXPORTED("canister_query mail_drafts");
+void mail_draft_get() WASM_SYMBOL_EXPORTED("canister_query mail_draft_get");
+void mail_draft_put() WASM_SYMBOL_EXPORTED("canister_update mail_draft_put");
+void mail_draft_delete()
+    WASM_SYMBOL_EXPORTED("canister_update mail_draft_delete");
+void mail_draft_send() WASM_SYMBOL_EXPORTED("canister_update mail_draft_send");
 void mail_send() WASM_SYMBOL_EXPORTED("canister_update mail_send");
 void mail_outbox_list() WASM_SYMBOL_EXPORTED("canister_query mail_outbox_list");
 void mail_outbox_get() WASM_SYMBOL_EXPORTED("canister_query mail_outbox_get");
@@ -180,6 +186,7 @@ void http_request_update()
 #ifdef EMAIL_CANISTER_TEST_HOOKS
 void dev_agent_connect()
     WASM_SYMBOL_EXPORTED("canister_update dev_agent_connect");
+void dev_agent_draft() WASM_SYMBOL_EXPORTED("canister_update dev_agent_draft");
 void dev_agent_asks() WASM_SYMBOL_EXPORTED("canister_query dev_agent_asks");
 void dev_hold() WASM_SYMBOL_EXPORTED("canister_update dev_hold");
 void dev_names_answer()
