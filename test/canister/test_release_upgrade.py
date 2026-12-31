@@ -13,20 +13,20 @@ backend of its own, v1.2.4: an upgrade within 1.x keeps all mail, also when it
 skips releases, and its Candid interface breaks no caller, as icp checks. The
 mailbox files go from schema 11 or 12 to 13, which adds the drafts. control.db
 goes to version 11: 10 adds the members' AI agents, of which there are none, and
-AI access is off until an admin turns it on; 11 numbers the drafts. v1.2.4's comes from version 9: whoever
-was given the admin role there keeps it. v1.0.0's comes from version 8, and 9
-adds that role: the controllers are admins as before, nobody else is, and it can
-be given. v1.0.0 cannot take that control.db back: its upgrade is refused, and
-this build goes on with the mail. The mail, the calendar and its secret address
-stay, and so do an accepted invitation and the organizer an answer goes to,
-which its sender's update still finds, a cancelled invitation's event, which
-stays deleted, a guest's answer, which an answer to a later version follows, a
-member's background, theme and swipe actions, which they can then change, the
-meeting rooms of the deployment and of the mailbox, a member's OpenChat user id
-and the mailbox's preset, which deleting its room then sets to none, the windows
-a member set and the mail a member keeps for ever, which the first cleanup after
-the upgrade leaves in the Inbox while it moves the rest of the old Inbox mail to
-Trash.
+AI access is off until an admin turns it on; 11 numbers the drafts. v1.2.4's
+comes from version 9: whoever was given the admin role there keeps it. v1.0.0's
+comes from version 8, and 9 adds that role: the controllers are admins as
+before, nobody else is, and it can be given. v1.0.0 cannot take that control.db
+back: its upgrade is refused, and this build goes on with the mail. The mail,
+the calendar and its secret address stay, and so do an accepted invitation and
+the organizer an answer goes to, which its sender's update still finds, a
+cancelled invitation's event, which stays deleted, a guest's answer, which an
+answer to a later version follows, a member's background, theme and swipe
+actions, which they can then change, the meeting rooms of the deployment and of
+the mailbox, a member's OpenChat user id and the mailbox's preset, which
+deleting its room then sets to none, the windows a member set and the mail a
+member keeps for ever, which the first cleanup after the upgrade leaves in the
+Inbox while it moves the rest of the old Inbox mail to Trash.
 
 From v1.2.4 also as a canister that upgrades others does it: with a snapshot, a
 hold and the deployment's settings in the upgrade's argument. During the hold
