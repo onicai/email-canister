@@ -54,6 +54,20 @@ async function openCalendar(page: Page): Promise<void> {
   await expect(page.getByRole('region', { name: 'Calendar' })).toBeVisible()
 }
 
+// For a page in another time zone, where the month can be the one before or
+// after: shows the month that this file's dates are in
+async function openThisMonth(page: Page): Promise<void> {
+  await openCalendar(page)
+  const there = await page.evaluate(() => {
+    const d = new Date()
+    return d.getFullYear() * 12 + d.getMonth()
+  })
+  const months = now.getFullYear() * 12 + now.getMonth() - there
+  const name = months < 0 ? 'Previous month' : 'Next month'
+  for (let i = 0; i < Math.abs(months); i++)
+    await page.getByRole('button', { name }).click()
+}
+
 const month = (page: Page) => page.locator('.month')
 const dialog = (page: Page) => page.locator('.event-dialog')
 
@@ -1722,7 +1736,7 @@ test('an event in the hour the clocks go back keeps its time when saved', async 
   const { context, page } = await signedIn(browser, USER_A, {
     timezoneId: 'America/New_York',
   })
-  await openCalendar(page)
+  await openThisMonth(page)
   const months = (year - now.getFullYear()) * 12 + 10 - now.getMonth()
   for (let i = 0; i < months; i++)
     await page.getByRole('button', { name: 'Next month' }).click()
@@ -1837,7 +1851,7 @@ test('an invitation by mail shows, is accepted, and follows its sender', async (
   const { context, page } = await signedIn(browser, USER_A, {
     timezoneId: 'Asia/Kolkata',
   })
-  await openCalendar(page)
+  await openThisMonth(page)
   const party = month(page).getByRole('button', { name: /Party/ })
   await expect(party).toHaveCount(1)
   await expect(party).toHaveClass(/unanswered/)
@@ -1878,7 +1892,7 @@ test('an invitation by mail shows, is accepted, and follows its sender', async (
   await invite('e2e-party', 'Party', { method: 'CANCEL', sequence: 1 })
   await invite('e2e-picnic', 'Picnic')
   await page.reload()
-  await openCalendar(page)
+  await openThisMonth(page)
   await expect(month(page).getByRole('button', { name: /Picnic/ })).toHaveCount(
     1
   )
@@ -2212,7 +2226,7 @@ test('an invitation that repeats shows on each of its dates', async ({
   const { context, page } = await signedIn(browser, USER_A, {
     timezoneId: 'America/New_York',
   })
-  await openCalendar(page)
+  await openThisMonth(page)
   // Four dates, without the second
   const weekly = month(page).getByRole('button', { name: /Weekly/ })
   await expect(weekly).toHaveCount(3)
