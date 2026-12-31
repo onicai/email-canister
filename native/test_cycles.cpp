@@ -504,8 +504,10 @@ void test_returns() {
     set_payer_to(test, USER_B);
     g_ic->drain();
     g_ic->set_auto_drain(true);
-    check(test, !g_ic->was_rejected(pending), "no answer");
-    // Nothing went, and the new one has numbers of its own
+    check(test, g_ic->was_rejected(pending), "not refused");
+    expect(test, g_ic->reject_message(pending), "has another payer since");
+    // Nothing went, it is under way no more, and the new one has numbers of its
+    // own
     std::string reply = give_back(test, 1, k_t, USER_B);
     expect_sent(test, reply, k_t);
     expect_number(test, reply, "returned", k_t);

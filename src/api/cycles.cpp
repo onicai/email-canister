@@ -616,11 +616,8 @@ IC_Async return_cycles_async() {
   Reading reading = co_await look(ic_api);
   // From here to the transfer is one step: the balance, the reserve and what
   // went back today are of this moment
-  if (returning.epoch != g_epoch || db::setting(k_payer) != payer) {
-    ic_api.to_wire(
-        answer(ic_api, request, "the deployment has another payer since"));
-    co_return;
-  }
+  if (returning.epoch != g_epoch || db::setting(k_payer) != payer)
+    IC_API::trap("the deployment has another payer since");
   // An upgrade that began meanwhile may still be taken back
   if (hold::active())
     reading.problem = "busy: the mail server is being upgraded";
