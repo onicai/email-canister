@@ -433,6 +433,33 @@ CREATE TABLE openchat_ids(
     R"sql(
 CREATE TABLE admins(principal TEXT PRIMARY KEY) WITHOUT ROWID;
 )sql",
+    // Version 10: the members' AI agents, and the mailboxes each may use
+    // (agent_store.h). Hashes are SHA-256, in hex.
+    R"sql(
+CREATE TABLE agents(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, -- never reused: a list names its agents by it
+  person TEXT NOT NULL,
+  name TEXT NOT NULL,
+  client_id TEXT NOT NULL, -- the app's
+  redirect_uri TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  code_hash TEXT NOT NULL UNIQUE,
+  code_until_ns INTEGER NOT NULL,
+  connected_ns INTEGER NOT NULL DEFAULT 0, -- 0: its app has not swapped the code yet
+  ends_ns INTEGER NOT NULL,
+  access_hash TEXT UNIQUE, -- null, like own_hash, until its app has tokens
+  access_until_ns INTEGER NOT NULL DEFAULT 0,
+  own_hash TEXT UNIQUE, -- of the part that all its refresh tokens share
+  refresh_hash TEXT NOT NULL DEFAULT '',
+  last_hash TEXT NOT NULL DEFAULT '', -- of the refresh token used last
+  refreshed_ns INTEGER NOT NULL DEFAULT 0 -- when it was used, or 0 once it was used again for a lost answer
+);
+CREATE TABLE agent_mailboxes(
+  agent_id INTEGER NOT NULL,
+  mailbox_id INTEGER NOT NULL,
+  PRIMARY KEY(agent_id, mailbox_id)
+) WITHOUT ROWID;
+)sql",
 };
 
 // The control.db version that added each box's window

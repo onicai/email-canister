@@ -116,6 +116,10 @@ def test__a_held_deployment_refuses_mail_and_every_change(identity: str) -> None
         ("mail_theme_set", "(1 : nat64)"),
         ("mail_swipes_set", "(record { left = 0 : nat64; right = 0 : nat64 })"),
         ("mail_openchat_set", '("")'),
+        ("mail_agent_rename", '(1 : nat64, "Helper")'),
+        ("mail_agent_add_mailbox", '(1 : nat64, "alice")'),
+        ("mail_agent_remove_mailbox", '(1 : nat64, "alice")'),
+        ("mail_agent_remove", "(1 : nat64)"),
     ):
         assert BUSY in call(method, argument, USER_A), method
 

@@ -87,6 +87,11 @@ void admin_meeting_room_put()
     WASM_SYMBOL_EXPORTED("canister_update admin_meeting_room_put");
 void admin_meeting_room_delete()
     WASM_SYMBOL_EXPORTED("canister_update admin_meeting_room_delete");
+void admin_agents() WASM_SYMBOL_EXPORTED("canister_query admin_agents");
+void admin_agent_remove()
+    WASM_SYMBOL_EXPORTED("canister_update admin_agent_remove");
+void admin_set_agents()
+    WASM_SYMBOL_EXPORTED("canister_update admin_set_agents");
 
 void add_cycles() WASM_SYMBOL_EXPORTED("canister_update add_cycles");
 void return_cycles() WASM_SYMBOL_EXPORTED("canister_update return_cycles");
@@ -152,6 +157,15 @@ void mail_meeting_preset_set()
     WASM_SYMBOL_EXPORTED("canister_update mail_meeting_preset_set");
 void mail_openchat_set()
     WASM_SYMBOL_EXPORTED("canister_update mail_openchat_set");
+void mail_agents() WASM_SYMBOL_EXPORTED("canister_query mail_agents");
+void mail_agent_rename()
+    WASM_SYMBOL_EXPORTED("canister_update mail_agent_rename");
+void mail_agent_add_mailbox()
+    WASM_SYMBOL_EXPORTED("canister_update mail_agent_add_mailbox");
+void mail_agent_remove_mailbox()
+    WASM_SYMBOL_EXPORTED("canister_update mail_agent_remove_mailbox");
+void mail_agent_remove()
+    WASM_SYMBOL_EXPORTED("canister_update mail_agent_remove");
 void mail_retention() WASM_SYMBOL_EXPORTED("canister_query mail_retention");
 void mail_retention_preview()
     WASM_SYMBOL_EXPORTED("canister_query mail_retention_preview");
@@ -164,6 +178,9 @@ void http_request_update()
     WASM_SYMBOL_EXPORTED("canister_update http_request_update");
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
+void dev_agent_connect()
+    WASM_SYMBOL_EXPORTED("canister_update dev_agent_connect");
+void dev_agent_asks() WASM_SYMBOL_EXPORTED("canister_query dev_agent_asks");
 void dev_hold() WASM_SYMBOL_EXPORTED("canister_update dev_hold");
 void dev_names_answer()
     WASM_SYMBOL_EXPORTED("canister_update dev_names_answer");

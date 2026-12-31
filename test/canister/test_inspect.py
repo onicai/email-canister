@@ -63,6 +63,11 @@ RULES = {
     "mail_swipes": NO_MAILBOX,
     "mail_swipes_set": NO_MAILBOX,
     "mail_openchat_set": NO_MAILBOX,
+    "mail_agents": NO_MAILBOX,
+    "mail_agent_rename": NO_MAILBOX,
+    "mail_agent_add_mailbox": NO_MAILBOX,
+    "mail_agent_remove_mailbox": NO_MAILBOX,
+    "mail_agent_remove": NO_MAILBOX,
     "upgrade_health": CONTROLLERS,
     "set_payer": CONTROLLERS,
     # Called by the payer's canister, whose calls are not inspected

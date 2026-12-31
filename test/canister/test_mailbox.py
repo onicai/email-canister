@@ -86,6 +86,9 @@ ADMIN_CALLS = {
     "admin_meeting_rooms": "()",
     "admin_meeting_room_put": '(record { id = 0 : nat64; name = "x"; link = "x" })',
     "admin_meeting_room_delete": "(1 : nat64)",
+    "admin_agents": "()",
+    "admin_agent_remove": "(1 : nat64)",
+    "admin_set_agents": "(true)",
 }
 # What each answers whoever may not call it: the bridge is for controllers only
 REFUSAL = {method: "admins only" for method in ADMIN_CALLS}
@@ -258,6 +261,11 @@ def test__every_admin_method_is_listed() -> None:
         "mail_swipes",
         "mail_swipes_set",
         "mail_openchat_set",
+        "mail_agents",
+        "mail_agent_rename",
+        "mail_agent_add_mailbox",
+        "mail_agent_remove_mailbox",
+        "mail_agent_remove",
     }
 
 

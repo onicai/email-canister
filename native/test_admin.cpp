@@ -53,6 +53,8 @@ std::vector<AdminCall> admin_calls() {
                  "(record { id = 0; name = \"Roles\"; link = "
                  "\"https://oc.app/group/ryjl3-tyaaa-aaaaa-aaaba-cai\" })"),
       ADMIN_CALL(admin_meeting_room_delete, ""), // its id is in the put's reply
+      ADMIN_CALL(admin_set_agents, "(false)"),   // as it was
+      ADMIN_CALL(admin_agents, "()"),
       ADMIN_CALL(admin_set_disabled, "(\"roles\", true)"),
       ADMIN_CALL(admin_purge, "(\"roles\")"),
   };
@@ -304,6 +306,8 @@ void test_admin(MockIC &mock_ic) {
             c.args.empty() ? "(1)" : c.args, caller, refusal(c));
     // Not in the list, as for an admin they go on to call another canister
     TRAPS(test, admin_website, "()", caller, "admins only");
+    // An agent's id is in no reply here: native/test_agents.cpp
+    TRAPS(test, admin_agent_remove, "(1)", caller, "admins only");
     TRAPS(test, admin_set_website, "(\"\")", caller, "admins only");
   };
   refused_all("a member is no admin", USER_A); // with a name, and in mailboxes

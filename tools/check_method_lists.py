@@ -30,6 +30,11 @@ NO_MAILBOX_METHODS = {
     "mail_swipes",
     "mail_swipes_set",
     "mail_openchat_set",
+    "mail_agents",
+    "mail_agent_rename",
+    "mail_agent_add_mailbox",
+    "mail_agent_remove_mailbox",
+    "mail_agent_remove",
 }
 
 
