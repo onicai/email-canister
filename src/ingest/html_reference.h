@@ -4,6 +4,10 @@
 
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // Room for the UTF-8 of any reference, two characters at most, and a NUL
 #define HTML_REFERENCE_SIZE 9
 
@@ -14,3 +18,7 @@
 // and the '&' is text.
 size_t html_reference(const char *text, size_t length,
                       char out[HTML_REFERENCE_SIZE]);
+
+#ifdef __cplusplus
+}
+#endif
