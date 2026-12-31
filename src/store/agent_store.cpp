@@ -27,6 +27,11 @@ const size_t k_hex = 64; // of a SHA-256
 // keeping it.
 const size_t k_own_part = 32;
 
+// In the query that finds an agent, so that a switch that cannot be read is a
+// fault and not a refusal
+#define SWITCHED_ON                                                            \
+  "EXISTS (SELECT 1 FROM settings WHERE key = 'agents_on' AND value != '')"
+
 // A membership m of a mailbox b that its member can open
 #define CAN_OPEN                                                               \
   "SELECT 1 FROM members m JOIN mailboxes b ON b.id = m.mailbox_id "           \
@@ -283,14 +288,14 @@ std::string connect_agent(const Connection &connection, const Random &random,
 Grant redeem_code(const std::string &code, const std::string &client_id,
                   const std::string &redirect_uri, const std::string &verifier,
                   const Random &random, int64_t now_ns, Tokens &tokens) {
-  if (!agents_on() || !shaped(code, k_code, k_hex)) return Grant::Refused;
+  if (!shaped(code, k_code, k_hex)) return Grant::Refused;
   const std::string code_hash = hash_of(code);
   int64_t id = 0;
   {
     db::Stmt select(db::control(),
                     "SELECT id, connected_ns, client_id, redirect_uri, "
                     "challenge FROM agents WHERE code_hash = ? AND "
-                    "code_until_ns > ?");
+                    "code_until_ns > ? AND " SWITCHED_ON);
     if (!select) return Grant::Failed;
     if (!select.text(1, code_hash).integer(2, now_ns).row())
       return select.failed() ? Grant::Failed : Grant::Refused;
@@ -330,8 +335,7 @@ Grant redeem_code(const std::string &code, const std::string &client_id,
 
 Grant refresh_agent(const std::string &refresh, const std::string &client_id,
                     const Random &random, int64_t now_ns, Tokens &tokens) {
-  if (!agents_on() || !shaped(refresh, k_refresh, k_own_part + k_hex))
-    return Grant::Refused;
+  if (!shaped(refresh, k_refresh, k_own_part + k_hex)) return Grant::Refused;
   const std::string own = refresh.substr(k_refresh.size(), k_own_part);
   const std::string own_hash = hash_of(own);
   const std::string hash = hash_of(refresh);
@@ -342,7 +346,7 @@ Grant refresh_agent(const std::string &refresh, const std::string &client_id,
     db::Stmt select(db::control(),
                     "SELECT id, ends_ns, client_id, refresh_hash, last_hash, "
                     "refreshed_ns FROM agents WHERE own_hash = ? AND "
-                    "ends_ns > ?");
+                    "ends_ns > ? AND " SWITCHED_ON);
     if (!select) return Grant::Failed;
     if (!select.text(1, own_hash).integer(2, now_ns).row())
       return select.failed() ? Grant::Failed : Grant::Refused;
@@ -350,12 +354,12 @@ Grant refresh_agent(const std::string &refresh, const std::string &client_id,
     ends_ns = select.column_integer(1);
     if (select.column_text(2) != client_id) return Grant::Refused;
     if (select.column_text(3) != hash) {
-      // Asked again for the answer that was lost: its time does not start anew
-      refreshed_ns = select.column_integer(5);
-      const bool lost_answer = select.column_text(4) == hash &&
-                               now_ns - refreshed_ns <= k_lost_answer_ns;
+      const bool lost_answer =
+          select.column_text(4) == hash &&
+          now_ns - select.column_integer(5) <= k_lost_answer_ns;
       select.reset(); // ends the read before a write
       if (!lost_answer) return end_misused(id);
+      refreshed_ns = 0; // once only
     }
   }
   tokens.access = k_access + secret("access", random);
@@ -379,11 +383,11 @@ Grant refresh_agent(const std::string &refresh, const std::string &client_id,
 }
 
 Lookup agent_of(const std::string &access, int64_t now_ns, AgentCaller &agent) {
-  if (!agents_on() || !shaped(access, k_access, k_hex)) return Lookup::Missing;
+  if (!shaped(access, k_access, k_hex)) return Lookup::Missing;
   const std::string hash = hash_of(access);
   db::Stmt select(db::control(),
                   "SELECT id, person, name FROM agents WHERE access_hash = ?1 "
-                  "AND access_until_ns > ?2 AND ends_ns > ?2");
+                  "AND access_until_ns > ?2 AND ends_ns > ?2 AND " SWITCHED_ON);
   if (!select) return Lookup::Failed;
   if (!select.text(1, hash).integer(2, now_ns).row())
     return select.failed() ? Lookup::Failed : Lookup::Missing;

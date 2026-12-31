@@ -305,14 +305,25 @@ void test_tokens() {
           "the app was refused");
     check(test, !known(lost.access, at + 60 * SECOND), "both pairs work");
     check(test, known(second.access, at + 60 * SECOND), "no pair works");
-    // It does not start another minute
-    const auto again = [&](const std::string &token, int64_t seconds) {
-      store::Tokens tokens;
-      return refresh(token, at + seconds * SECOND, tokens);
-    };
-    check(test, again(first.refresh, 61) == store::Grant::Refused,
-          "the minute started anew");
-    check(test, !known(second.access, at + 61 * SECOND), "the agent goes on");
+    // Once: it saw this answer, or somebody else asks
+    store::Tokens third;
+    check(test,
+          refresh(first.refresh, at + 60 * SECOND, third) ==
+              store::Grant::Refused,
+          "the same token worked three times");
+    check(test, !known(second.access, at + 60 * SECOND), "the agent goes on");
+  }
+  {
+    const std::string test = "each refresh can lose its answer";
+    const int64_t at = now();
+    store::Tokens tokens = agent(test, USER_C, {"linnet"}, at);
+    for (int i = 0; i < 2; ++i) {
+      const std::string token = tokens.refresh;
+      for (int asked = 0; asked < 2; ++asked)
+        check(test, refresh(token, at, tokens) == store::Grant::Given,
+              "the app was refused");
+    }
+    CALL(test, mail_agent_remove, "(" + newest() + ")", USER_C);
   }
   {
     // A thief is quick with a used token: the app's own next refresh ends both
@@ -385,12 +396,24 @@ void test_tokens() {
     db::fail_statements("FROM agents WHERE access_hash");
     check(test, store::agent_of(t.access, at, caller) == store::Lookup::Failed,
           "lookup");
+    // Nor is a switch that cannot be read
+    db::fail_statements("FROM settings WHERE key = 'agents_on'");
+    check(test, refresh(t.refresh, at, none) == store::Grant::Failed, "switch");
+    check(test, store::agent_of(t.access, at, caller) == store::Lookup::Failed,
+          "switch, lookup");
+    db::fail_statements("");
+    const std::string code = code_for(test, connection(USER_C, {"linnet"}), at);
+    db::fail_statements("FROM settings WHERE key = 'agents_on'");
+    check(test, redeem(code, at, none) == store::Grant::Failed, "switch, code");
     db::fail_statements("FROM agents a LEFT JOIN");
     TRAPS(test, mail_agents, "()", USER_C, "the agents could not be read");
     db::fail_statements("");
     check(test, refresh(t.refresh, at, none) == store::Grant::Given,
           "the same token no longer works");
-    CALL(test, mail_agent_remove, "(" + newest() + ")", USER_C);
+    check(test, redeem(code, at, none) == store::Grant::Given,
+          "the same code no longer works");
+    turn(test, false);
+    turn(test, true);
   }
 }
 

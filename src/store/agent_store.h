@@ -30,7 +30,7 @@ const int64_t k_code_ns = 120 * k_second_ns;
 const int64_t k_access_ns = 3600 * k_second_ns;
 // Then the person has to connect the agent again
 const int64_t k_agent_ns = 90LL * 24 * 3600 * k_second_ns;
-// For so long, an app that lost the answer to a refresh may ask once more
+// For so long, an app that lost the answer to a refresh may ask again, once
 const int64_t k_lost_answer_ns = 60 * k_second_ns;
 
 // Connections that wait for their app count too. An agent has one access token
@@ -109,16 +109,18 @@ struct Tokens {
 // changed, and the app may ask again with the same one.
 enum class Grant { Given, Refused, Failed };
 
-// Swaps a code for the first tokens, once. A code used before ends the agent it
-// connected: somebody else has it too.
+// Swaps a code for the first tokens, once. A code used again within its
+// k_code_ns ends the agent it connected: somebody else has it too. Later it is
+// only refused, as the browser's history keeps it.
 Grant redeem_code(const std::string &code, const std::string &client_id,
                   const std::string &redirect_uri, const std::string &verifier,
                   const Random &random, int64_t now_ns, Tokens &tokens);
 
 // Swaps a refresh token for new tokens, which end the ones before. A token
-// used before ends the agent, as somebody else has it too, but for the last one
-// within k_lost_answer_ns: its tokens are replaced then, so whoever got those,
-// a thief or the app, ends the agent with their next refresh.
+// used before ends the agent, as somebody else has it too, but for the last
+// one, once more within k_lost_answer_ns: its tokens are replaced then, so
+// whoever got those, a thief or the app, ends the agent with their next
+// refresh.
 Grant refresh_agent(const std::string &refresh, const std::string &client_id,
                     const Random &random, int64_t now_ns, Tokens &tokens);
 
