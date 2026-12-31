@@ -41,13 +41,25 @@ T = 10**12
 FREE = T // 4
 # Calls and storage in between, and what the network counts a little later
 NEAR = T // 50
+# While a call runs, the network holds back what it may cost, about 0.04T, so a
+# canister sees a balance of its own that much lower
+HELD = T // 10
 
 
 class Paid(NamedTuple):
     """What the payer gets back, and is told"""
 
     back: int
-    excess: int
+    came_in: int
+    problem: str
+
+
+class Returned(NamedTuple):
+    """What the payer is told of cycles that it asks back, and got"""
+
+    sent: int
+    got: int
+    returned: int
     problem: str
 
 
@@ -56,15 +68,24 @@ class Deployment(NamedTuple):
 
     own: str
     payer: str
-    receiver: str
     identity: str
 
     def report(self, total: int = 0, cycles: int = 0) -> Paid:
         told = stub("stub_pay", f'(principal "{self.own}", {total}, {cycles})')
-        found = re.search(r"back: (\d+); excess: (\w+); problem: ([^\"]*)", told)
+        found = re.search(r"back: (\d+); came in: (\w+); problem: ([^\"]*)", told)
         assert found, told
-        excess = -1 if found[2] == "none" else int(found[2])
-        return Paid(int(found[1]), excess, found[3])
+        came_in = -1 if found[2] == "none" else int(found[2])
+        return Paid(int(found[1]), came_in, found[3])
+
+    def take_back(self, number_of: int, cycles: int) -> Returned:
+        told = stub(
+            "stub_take_back", f'(principal "{self.own}", {number_of}, {cycles})'
+        )
+        found = re.search(
+            r"sent: (\d+); got: (\d+); returned: (\d+); problem: ([^\"]*)", told
+        )
+        assert found, told
+        return Returned(int(found[1]), int(found[2]), int(found[3]), found[4])
 
     def cycles(self, canister: str) -> int:
         status = icp("canister", "status", canister, identity=self.identity)
@@ -93,17 +114,12 @@ def deployment(network: str, identity: str) -> Deployment:
     icp("deploy", STUB, "--mode", "reinstall", "--yes", identity=identity)
     icp("canister", "top-up", STUB, "--amount", "20t", identity=identity)
     payer = canister_id(STUB, identity)
-    receiver = created(identity)
     reinstall(
         identity,
-        settings_argument(
-            more=f'managed = opt true; payer = opt principal "{payer}"; '
-            f'excess_to = opt principal "{receiver}"'
-        ),
+        settings_argument(more=f'managed = opt true; payer = opt principal "{payer}"'),
     )
-    made = Deployment(canister_id(CANISTER_NAME, identity), payer, receiver, identity)
+    made = Deployment(canister_id(CANISTER_NAME, identity), payer, identity)
     made.top_up("20t")
-    call("dev_cycles_apart", "(0 : nat64)")
     return made
 
 
@@ -127,19 +143,23 @@ def counting(deployment: Deployment) -> Iterator[Deployment]:
 def test__only_the_payer_reports() -> None:
     told = call("add_cycles", "(record { total = 0; top_up_url = null })")
     assert "only the canister that pays for this deployment" in told
+    told = call("return_cycles", "(record { id = 1 : nat64; cycles = 1 })")
+    assert "only the canister that pays for this deployment" in told
 
 
 def test__it_says_that_it_cannot_count(deployment: Deployment) -> None:
     told = deployment.report()
-    assert told.excess == -1 and "controller" in told.problem, told
+    assert told.came_in == -1 and "controller" in told.problem, told
+    # And so none go back
+    back = stub("stub_take_back", f'(principal "{deployment.own}", 1, {T})')
+    assert "no report could count the cycles yet" in back, back
 
 
-def test__ninety_percent_of_a_direct_top_up_goes(counting: Deployment) -> None:
+def test__what_came_in_another_way_is_counted(counting: Deployment) -> None:
     deployment = counting
     assert deployment.report() == Paid(0, 0, "")
-    before = deployment.cycles(deployment.receiver)
 
-    # Official: all of it stays, whatever the deployment does meanwhile
+    # Official, whatever the deployment does meanwhile
     assert deployment.report(3 * T, 3 * T) == Paid(0, 0, "")
     assert deployment.report(3 * T, 3 * T) == Paid(3 * T, 0, "")
     add_mailbox("alice", principal_of(USER_A))
@@ -147,28 +167,52 @@ def test__ninety_percent_of_a_direct_top_up_goes(counting: Deployment) -> None:
         deliver(f"finch {i}", f"<f{i}@s.example>", to="alice", body=b"x" * 300_000)
     wait_until_drained()
     assert deployment.report(3 * T) == Paid(0, 0, "")
-    assert deployment.report(3 * T) == Paid(0, 0, "")
-    assert deployment.cycles(deployment.receiver) <= before
 
     deployment.top_up("2t")
     came_in = 2 * T - FREE
     seen = deployment.report(3 * T)
-    assert abs(seen.excess - came_in) < NEAR and not seen.problem, seen
-    assert deployment.cycles(deployment.receiver) <= before
+    assert abs(seen.came_in - came_in) < NEAR and not seen.problem, seen
+    # All of it stays, and in the count too, also after an upgrade
     assert not upgrade(deployment.identity)
-    call("dev_cycles_apart", "(0 : nat64)")
-    # An upgrade forgets what the report before it saw
     seen = deployment.report(3 * T)
-    assert abs(seen.excess - came_in) < NEAR and not seen.problem, seen
-    taken = deployment.report(3 * T)
-    assert taken.excess < NEAR and not taken.problem, taken
-    got = deployment.cycles(deployment.receiver) - before
-    assert abs(got - came_in * 9 // 10) < NEAR, got
+    assert abs(seen.came_in - came_in) < NEAR and not seen.problem, seen
 
-    # The rest stays, and nothing goes twice
-    deployment.report(3 * T)
-    deployment.report(3 * T)
-    assert deployment.cycles(deployment.receiver) - before <= got
+
+def test__cycles_go_back_to_the_payer(counting: Deployment) -> None:
+    deployment = counting
+    before = deployment.report(3 * T).came_in
+    own = deployment.cycles(deployment.own)
+
+    first = deployment.take_back(5, 2 * T)
+    assert first.sent == first.returned == 2 * T and not first.problem, first
+    # Less what its own call cost
+    assert abs(first.got - 2 * T) < HELD, first
+    assert abs(own - deployment.cycles(deployment.own) - 2 * T) < NEAR
+
+    # The same number sends nothing again, also after an upgrade
+    again = deployment.take_back(5, 2 * T)
+    assert again.sent == again.returned == 2 * T and again.got < HELD, again
+    assert not upgrade(deployment.identity)
+    again = deployment.take_back(5, 2 * T)
+    assert again.sent == again.returned == 2 * T and again.got < HELD, again
+    lower = stub("stub_take_back", f'(principal "{deployment.own}", 4, {T})')
+    assert "the id is lower than the one before" in lower, lower
+
+    # The network does not count them as used, so the count goes on
+    seen = deployment.report(3 * T)
+    assert abs(seen.came_in - before) < NEAR and not seen.problem, seen
+
+    # More than there is: what the deployment needs stays, and at most 75T go in a
+    # day. Which of the two is less depends on the tests before.
+    reserve = number(call("admin_cycles"), "reserve")
+    spare = deployment.cycles(deployment.own) - reserve - T // 10
+    most = min(spare, 75 * T - first.sent)
+    rest = deployment.take_back(6, 1000 * T)
+    assert T < most - HELD < rest.sent <= most and not rest.problem, (rest, most)
+    assert abs(rest.got - rest.sent) < HELD, rest
+    assert deployment.cycles(deployment.own) > reserve
+    assert deployment.take_back(7, T).sent < HELD
+    deployment.top_up("20t")
 
 
 def test__what_the_cycles_went_to(counting: Deployment) -> None:
@@ -179,8 +223,8 @@ def test__what_the_cycles_went_to(counting: Deployment) -> None:
         return number(told[told.index("used = ") :], name)
 
     # The first of a new count is the day's reading, and all counts from there
-    call("set_payer", "(record { payer = null; excess_to = null })")
-    named = f'payer = opt principal "{counting.payer}"; excess_to = null'
+    call("set_payer", "(record { payer = null })")
+    named = f'payer = opt principal "{counting.payer}"'
     call("set_payer", f"(record {{ {named} }})")
     assert used("received") == 0
     add_mailbox("bob", principal_of(USER_A))
@@ -221,8 +265,8 @@ def test__a_webmail_that_runs_low_gets_cycles(
         identity=deployment.identity,
     )
     # The first report of a new count is the day's
-    become = f'payer = opt principal "{deployment.payer}"; excess_to = null'
-    call("set_payer", "(record { payer = null; excess_to = null })")
+    become = f'payer = opt principal "{deployment.payer}"'
+    call("set_payer", "(record { payer = null })")
     ids = (
         f'(record {{ hold_seconds = 0 : nat64; webmail = opt principal "{webmail}" }})'
     )
@@ -246,13 +290,15 @@ def test__a_report_waits_while_an_upgrade_is_checked(deployment: Deployment) -> 
     call("dev_hold", "(600 : nat64)")
     told = stub("stub_pay", f'(principal "{deployment.own}", {4 * T}, {T})')
     assert "busy" in told, told
+    told = stub("stub_take_back", f'(principal "{deployment.own}", 100, {T})')
+    assert "busy" in told, told
     call("upgrade_finish")
     # Refused whole: the same report still counts
     assert deployment.report(4 * T, T).back == 0
 
 
 def test__another_payer(deployment: Deployment) -> None:
-    named = f'(record {{ payer = opt principal "{deployment.own}"; excess_to = null }})'
+    named = f'(record {{ payer = opt principal "{deployment.own}" }})'
     call("set_payer", named)
     told = stub("stub_pay", f'(principal "{deployment.own}", {4 * T}, 0)')
     assert "only the canister that pays for this deployment" in told
@@ -267,13 +313,12 @@ def test__one_that_was_its_owners_again_starts_a_new_count(
         argument = f"(record {{ hold_seconds = 0 : nat64; {changed} }})"
         assert not upgrade(deployment.identity, args=argument, args_format="candid")
 
-    receiver = f'excess_to = opt principal "{deployment.receiver}"'
-    become(f'payer = opt principal "{deployment.payer}"; {receiver}')
+    become(f'payer = opt principal "{deployment.payer}"')
     assert not deployment.report(4 * T).problem
     become("managed = opt false")
     deployment.top_up("2t")
     become("managed = opt true")
     told = stub("stub_pay", f'(principal "{deployment.own}", {4 * T}, 0)')
     assert "only the canister that pays for this deployment" in told
-    become(f'payer = opt principal "{deployment.payer}"; {receiver}')
+    become(f'payer = opt principal "{deployment.payer}"')
     assert deployment.report(4 * T) == Paid(0, 0, "")

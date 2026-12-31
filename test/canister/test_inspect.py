@@ -67,6 +67,7 @@ RULES = {
     "set_payer": CONTROLLERS,
     # Called by the payer's canister, whose calls are not inspected
     "add_cycles": CONTROLLERS,
+    "return_cycles": CONTROLLERS,
     "upgrade_finish": CONTROLLERS,
     "claim_renew": CONTROLLERS,
     "smtp_request": "unauthorized",

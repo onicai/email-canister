@@ -26,25 +26,25 @@ using cycles::Cycles;
 using cycles::Used;
 
 const Cycles k_trillion = 1'000'000'000'000;
-// Less than this waits, and adds up. Far above what calls that are still open
-// and rounding can make of it.
+// The least that goes to another canister of the deployment, and what stays
+// above the reserve when cycles go back to the payer: the call is paid from it
 const Cycles k_least = k_trillion / 10;
 // No real total comes near it, and sums of a few such fit in 128 bits
 const Cycles k_most = k_trillion * k_trillion;
 const Cycles k_day_s = 86'400;
 const Cycles k_reserve_s = 90 * k_day_s;
 const size_t k_max_url = 500;
-const size_t k_kept_penalties = 20;
 const size_t k_max_problem = 300;
 
-// Between the two reports that see an excess: one alone could come between the
-// payer's own cycles and the total that tells of them
-uint64_t g_apart_ns = 3'600'000'000'000;
+// The most that goes back to the payer in 24 hours, in at most so many returns.
+// These are the ones that are kept, so that none is missing in the sum.
+const Cycles k_most_returned = 75 * k_trillion;
+const size_t k_kept_returns = 20;
 
 const char *const k_payer = "payer";
-const char *const k_excess_to = "excess_to";
 const char *const k_count = "cycles_count";
-const char *const k_penalties = "cycles_penalties";
+const char *const k_returns = "cycles_returns";
+const char *const k_last_return = "cycles_last_return";
 const char *const k_url = "top_up_url";
 const char *const k_given = "cycles_given";
 const char *const k_status = "cycles_status";
@@ -60,57 +60,90 @@ const Cycles k_full = k_trillion * 3 / 2;
 const Cycles k_most_given = k_trillion;
 const uint64_t k_given_ns = cycles::k_month_ns;
 
-// What the excess is worked out from. Stored as one text, so that a part of it
-// can never be missing.
+// What came in another way is worked out from these. Stored as one text, so that
+// a part of it can never be missing.
 struct Count {
-  Cycles total = 0; // what the payer says it sent, in all
-  // What there was without it at the first reading, none until then. What stays
-  // of an excess is added.
+  Cycles total = 0;    // what the payer says it sent, in all
+  Cycles returned = 0; // what went back to it, in all
+  Cycles given = 0;    // to the webmail and the domain canister since the start
+  // What there was without these at the first reading, none until then
   std::optional<__int128_t> start;
-  Cycles given = 0; // to the webmail and the domain canister since: use, too
 };
 
 Count read_count() {
   const auto n = numbers_of(db::setting(k_count));
   Count out;
-  if (!n.empty()) out.total = static_cast<Cycles>(n[0]);
-  if (n.size() > 1) out.start = n[1];
-  if (n.size() > 2) out.given = static_cast<Cycles>(n[2]);
+  if (n.size() < 3) return out;
+  out.total = static_cast<Cycles>(n[0]);
+  out.returned = static_cast<Cycles>(n[1]);
+  out.given = static_cast<Cycles>(n[2]);
+  if (n.size() > 3) out.start = n[3];
   return out;
 }
 
 bool keep_count(const Count &c) {
-  return db::set_setting(k_count, c.start ? line_of(c.total, *c.start, c.given)
-                                          : line_of(c.total));
+  return db::set_setting(
+      k_count, c.start ? line_of(c.total, c.returned, c.given, *c.start)
+                       : line_of(c.total, c.returned, c.given));
 }
 
-struct Penalty {
+// Cycles that went back to the payer
+struct Return {
   uint64_t at_ns = 0;
-  Cycles came_in = 0;
-  Cycles taken = 0;
-
-  __int128_t stays() const { return static_cast<__int128_t>(came_in - taken); }
+  Cycles cycles = 0;
 };
 
 // The oldest first
-std::vector<Penalty> read_penalties() {
-  std::vector<Penalty> out;
-  for (const std::string &line : split_lines(db::setting(k_penalties))) {
+std::vector<Return> read_returns() {
+  std::vector<Return> out;
+  for (const std::string &line : split_lines(db::setting(k_returns))) {
     const auto n = numbers_of(line);
-    if (n.size() == 3)
-      out.push_back({static_cast<uint64_t>(n[0]), static_cast<Cycles>(n[1]),
-                     static_cast<Cycles>(n[2])});
+    if (n.size() == 2)
+      out.push_back({static_cast<uint64_t>(n[0]), static_cast<Cycles>(n[1])});
   }
   return out;
 }
 
-bool keep_penalties(std::vector<Penalty> all) {
-  if (all.size() > k_kept_penalties)
-    all.erase(all.begin(), all.end() - k_kept_penalties);
+bool keep_returns(std::vector<Return> all) {
+  if (all.size() > k_kept_returns)
+    all.erase(all.begin(), all.end() - k_kept_returns);
   std::vector<std::string> lines;
-  for (const Penalty &p : all)
-    lines.push_back(line_of(p.at_ns, p.came_in, p.taken));
-  return db::set_setting(k_penalties, join_lines(lines));
+  for (const Return &r : all)
+    lines.push_back(line_of(r.at_ns, r.cycles));
+  return db::set_setting(k_returns, join_lines(lines));
+}
+
+// How much may go back now, by the returns of the last 24 hours
+Cycles left_of_day(const std::vector<Return> &all) {
+  const uint64_t now = IC_API::time();
+  Cycles sum = 0;
+  size_t n = 0;
+  for (const Return &r : all) {
+    if (now - r.at_ns >= cycles::k_day_ns) continue;
+    sum += r.cycles;
+    ++n;
+  }
+  return n >= k_kept_returns || sum >= k_most_returned ? 0
+                                                       : k_most_returned - sum;
+}
+
+// The payer's last request that was dealt with
+struct Request {
+  uint64_t id = 0;
+  Cycles sent = 0;
+};
+
+// None for a payer that made none, whatever the one before it asked for
+std::optional<Request> read_request(const std::string &payer) {
+  const std::string text = db::setting(k_last_return);
+  if (!text.starts_with(payer + " ")) return std::nullopt;
+  const auto n = numbers_of(text.substr(payer.size()));
+  if (n.size() != 2) return std::nullopt;
+  return Request{static_cast<uint64_t>(n[0]), static_cast<Cycles>(n[1])};
+}
+
+bool keep_request(const std::string &payer, const Request &r) {
+  return db::set_setting(k_last_return, payer + " " + line_of(r.id, r.sent));
 }
 
 // Cycles that went to the webmail or the domain canister
@@ -184,7 +217,7 @@ bool keep_given(const std::vector<Given> &all, Cycles total) {
 // What the last report that could count found
 struct Status {
   uint64_t at_ns = 0; // 0: there was none
-  std::optional<Cycles> excess;
+  std::optional<Cycles> came_in;
   Cycles reserve = 0;
   Cycles idle_day = 0;
 };
@@ -193,7 +226,7 @@ bool keep_status(const Status &s, const std::string &problem) {
   return db::set_setting(
              k_status,
              line_of(s.at_ns,
-                     s.excess ? static_cast<__int128_t>(*s.excess) : -1,
+                     s.came_in ? static_cast<__int128_t>(*s.came_in) : -1,
                      s.reserve, s.idle_day)) &&
          db::set_setting(k_problem, problem);
 }
@@ -203,30 +236,33 @@ Status read_status() {
   Status s;
   if (n.size() != 4) return s;
   s.at_ns = static_cast<uint64_t>(n[0]);
-  if (n[1] >= 0) s.excess = static_cast<Cycles>(n[1]);
+  if (n[1] >= 0) s.came_in = static_cast<Cycles>(n[1]);
   s.reserve = static_cast<Cycles>(n[2]);
   s.idle_day = static_cast<Cycles>(n[3]);
   return s;
 }
 
-// What the last report found, for the next one. On the heap: after an upgrade
-// it takes two reports again.
-struct Seen {
-  uint64_t at_ns = 0; // 0: none yet
-  Cycles excess = 0;
-};
-Seen g_seen;
-// What the last report found without the excess, less what was given since. What
-// comes in after it is in no report yet, and may be an excess.
-Cycles g_own = 0;
 // Another one when the count was given up, for a call that is still under way
 uint64_t g_epoch = 0;
+// The g_epoch of a return that is under way. The next one waits: a request that
+// comes again must not be told an amount that the network then sends back.
+std::optional<uint64_t> g_returning;
+
+// Ends it, also when the call traps
+struct Returning {
+  const uint64_t epoch = g_epoch;
+  Returning() { g_returning = epoch; }
+  Returning(const Returning &) = delete;
+  Returning &operator=(const Returning &) = delete;
+  ~Returning() {
+    if (g_returning == epoch) g_returning.reset();
+  }
+};
 
 bool forget() {
   ++g_epoch;
-  g_seen = {};
   for (const char *key :
-       {k_count, k_penalties, k_url, k_given, k_status, k_problem})
+       {k_count, k_returns, k_last_return, k_url, k_given, k_status, k_problem})
     if (!db::set_setting(key, "")) return false;
   return cycles::forget_use();
 }
@@ -241,8 +277,8 @@ struct Reading {
   Cycles reserve = 0;  // of the balance: what 90 such days cost
 };
 
-// Before the balance is read: what is used meanwhile then makes the excess
-// smaller, and what comes in is really there
+// Before the balance is read: what is used meanwhile then makes what came in
+// smaller, and never larger than it is
 IC_Task<Reading> read_network(std::string self) {
   Reading out;
   if (IC_API::cost_create_canister() == 0) {
@@ -262,7 +298,7 @@ IC_Task<Reading> read_network(std::string self) {
     co_return out;
   }
   // Without the HTTPS outcalls, of which the network may count more than it
-  // charged: the excess must never be too large
+  // charged: what came in must never be too large
   const IC_CyclesConsumed &c = metrics->cycles_consumed;
   out.used = c.memory + c.compute_allocation + c.ingress_induction +
              c.instructions + c.request_and_response_transmission +
@@ -276,86 +312,58 @@ IC_Task<Reading> read_network(std::string self) {
   co_return out;
 }
 
-// The balance without what the payer sent
+// The balance as it would be without the payer, and with what was given. No
+// top-up and no return changes it.
 __int128_t own_balance(IC_API &ic_api, const Count &count) {
-  return static_cast<__int128_t>(ic_api.get_canister_self_cycle_balance()) -
+  return static_cast<__int128_t>(ic_api.get_canister_self_cycle_balance() +
+                                 count.returned + count.given) -
          static_cast<__int128_t>(count.total);
 }
 
-// What came in another way and was not dealt with yet; none when the start of
-// the count could not be stored. The first reading is the start. before and
-// now: own_balance before the reading and after it.
-std::optional<Cycles> excess_of(Count &count, const Reading &reading,
-                                __int128_t before, __int128_t now) {
-  const auto used =
-      static_cast<__int128_t>(reading.reserved + reading.used + count.given);
+// What came in another way since the start; none when the start could not be
+// stored. The first reading is the start. before: own_balance before the
+// reading.
+std::optional<Cycles> count_came_in(IC_API &ic_api, const Reading &reading,
+                                    __int128_t before) {
+  Count count = read_count(); // a report may have come during the reading
+  const __int128_t now = own_balance(ic_api, count);
+  const auto used = static_cast<__int128_t>(reading.reserved + reading.used);
   if (!count.start) {
     // What was used while the network was read is in neither number, and would
-    // look like an excess for good. So the start takes the higher balance.
+    // look as if it came in, for good. So the start takes the higher balance.
     // Calls that are open at this moment hold cycles, which come back when
-    // they end and would look like an excess too. So as much as several of them
-    // can hold, which like all prices goes by the size of the subnet, is let
+    // they end and would look the same. So as much as several of them can
+    // hold, which like all prices goes by the size of the subnet, is let
     // through once.
     count.start = std::max(before, now) + used +
                   static_cast<__int128_t>(IC_API::cost_create_canister() / 2);
     if (!keep_count(count)) return std::nullopt;
   }
-  const __int128_t excess = now + used - *count.start;
-  return excess > 0 ? static_cast<Cycles>(excess) : 0;
+  const __int128_t came_in = now + used - *count.start;
+  return came_in > 0 ? static_cast<Cycles>(came_in) : 0;
 }
 
-// How much of the excess to deal with now: what two reports, far enough apart,
-// both saw
-Cycles due(Cycles excess) {
-  const uint64_t now = IC_API::time();
-  const Seen before = g_seen;
-  if (before.at_ns != 0 && now - before.at_ns < g_apart_ns) {
-    g_seen.excess = std::min(before.excess, excess);
-    return 0;
+// Reads the network, counts and stores the status. What follows it, up to the
+// next call, is one step with it: nothing comes between. It never traps.
+IC_Task<Reading> look(IC_API &ic_api) {
+  const uint64_t epoch = g_epoch;
+  const std::string self = ic_api.get_canister_self().get_text();
+  const __int128_t before = own_balance(ic_api, read_count());
+  Reading out = co_await read_network(self);
+  if (epoch != g_epoch) {
+    out.problem = "the deployment has another payer since";
+    co_return out;
   }
-  g_seen = {now, excess};
-  return before.at_ns == 0 ? 0 : std::min(before.excess, excess);
-}
-
-// Writes down that it goes, before it does: a failure on the way then never
-// takes it twice. None when nothing is due.
-std::optional<Penalty> begin_taking(Count count, Cycles amount, Cycles balance,
-                                    Cycles reserve) {
-  // The call itself is paid from what stays
-  const Cycles keep = reserve + k_least;
-  if (balance <= keep) return std::nullopt;
-  amount = std::min(amount, (balance - keep) / 9 * 10);
-  if (amount < k_least) return std::nullopt;
-  const Penalty penalty{IC_API::time(), amount, amount / 10 * 9};
-  *count.start += penalty.stays();
-  std::vector<Penalty> all = read_penalties();
-  all.push_back(penalty);
-  db::Transaction write(db::control());
-  if (!write || !keep_count(count) || !keep_penalties(all) || !write.commit())
-    return std::nullopt;
-  g_seen.excess -= amount;
-  return penalty;
-}
-
-// The network sent the cycles back, as the receiver is gone. They wait for two
-// reports again, as there may be a new receiver by now, which has seen neither.
-void undo(const Penalty &penalty, const std::string &problem) {
-  g_seen = {};
-  Count count = read_count();
-  if (!count.start) return;
-  *count.start -= penalty.stays();
-  g_own -= std::min<Cycles>(g_own, penalty.stays());
-  std::vector<Penalty> all = read_penalties();
-  std::erase_if(all,
-                [&](const Penalty &p) { return p.at_ns == penalty.at_ns; });
-  db::Transaction write(db::control());
+  // One that could not count leaves what the last one found
   Status status = read_status();
-  // One from before could not be replaced, and has these cycles still
-  if (status.excess && status.at_ns >= penalty.at_ns)
-    *status.excess += penalty.came_in;
-  if (write && keep_count(count) && keep_penalties(all) &&
-      keep_status(status, problem))
-    write.commit();
+  if (out.problem.empty()) {
+    const std::optional<Cycles> came_in = count_came_in(ic_api, out, before);
+    if (came_in) status = {IC_API::time(), came_in, out.reserve, out.idle_day};
+    else out.problem = "could not store the count";
+  }
+  if (!keep_status(status, out.problem))
+    out.problem = "could not store the status";
+  co_return out;
 }
 
 // Brings the webmail or the domain canister up to what it needs. It is only
@@ -385,7 +393,7 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
   // at most, also after what it used since the report. And it keeps enough for
   // an upgrade of its own with a snapshot: twice what 30 days cost,
   // which is a third of the reserve at most.
-  const Cycles own = std::min(g_own, ic_api.get_canister_self_cycle_balance());
+  const Cycles own = ic_api.get_canister_self_cycle_balance();
   const Cycles reserve = read_status().reserve;
   const Cycles keep = std::max(reserve, 2 * reserve / 3 + k_low);
   if (own <= keep) co_return;
@@ -394,12 +402,10 @@ IC_Task<void> top_up(IC_API &ic_api, std::string canister, uint64_t epoch) {
   const Given given{IC_API::time(), amount, canister};
   all.push_back(given);
   if (!keep_given(all, read_count().given + amount)) co_return;
-  g_own -= amount;
   IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
       CandidTypePrincipal{canister}, amount);
   if (sent || epoch != g_epoch) co_return;
   // The network sent them back
-  g_own += amount;
   all = read_given();
   std::erase_if(all, [&](const Given &g) {
     return g.at_ns == given.at_ns && g.canister == canister;
@@ -423,11 +429,10 @@ void require_payer(IC_API &ic_api) {
     IC_API::trap("only the canister that pays for this deployment");
 }
 
-CandidTypeRecord record(const Penalty &p) {
+CandidTypeRecord record(const Return &x) {
   CandidTypeRecord r;
-  r.append("at_ns", CandidTypeNat64{p.at_ns});
-  r.append("came_in", CandidTypeNat{p.came_in});
-  r.append("taken", CandidTypeNat{p.taken});
+  r.append("at_ns", CandidTypeNat64{x.at_ns});
+  r.append("cycles", CandidTypeNat{x.cycles});
   return r;
 }
 
@@ -458,28 +463,29 @@ CandidTypeRecord record(const Used &u) {
 
 // Everything the last reports found, and the balance now
 CandidTypeRecord status_now(IC_API &ic_api, const std::string &problem) {
-  std::vector<CandidType> penalties;
-  for (const Penalty &p : read_penalties())
-    penalties.push_back(record(p));
+  std::vector<CandidType> returns;
+  for (const Return &x : read_returns())
+    returns.push_back(record(x));
   std::vector<CandidType> given;
   for (const Given &g : read_given())
     given.push_back(record(g));
   const Status s = read_status();
   const Used used = cycles::use(given_lately());
   const Cycles balance = ic_api.get_canister_self_cycle_balance();
-  const Cycles kept = s.reserve + s.excess.value_or(0);
+  const Count count = read_count();
   CandidTypeRecord r;
   r.append("at_ns", CandidTypeNat64{s.at_ns});
-  r.append("total", CandidTypeNat{read_count().total});
+  r.append("total", CandidTypeNat{count.total});
+  r.append("returned", CandidTypeNat{count.returned});
   r.append("balance", CandidTypeNat{balance});
   r.append("reserve", CandidTypeNat{s.reserve});
-  r.append("excess", CandidTypeOptNat{s.excess});
-  r.append("days_left",
-           CandidTypeOptNat64{cycles::days_left(
-               balance > kept ? balance - kept : 0, used.per_day, s.idle_day)});
+  r.append("came_in", CandidTypeOptNat{s.came_in});
+  r.append("days_left", CandidTypeOptNat64{cycles::days_left(
+                            balance > s.reserve ? balance - s.reserve : 0,
+                            used.per_day, s.idle_day)});
   r.append("problem", CandidTypeText{problem});
   r.append("used", record(used));
-  r.append("penalties", CandidTypeVecOf(record(Penalty{}), penalties));
+  r.append("returns", CandidTypeVecOf(record(Return{}), returns));
   r.append("given", CandidTypeVecOf(record(Given{0, 0, "aaaaa-aa"}), given));
   r.append("top_up_url", CandidTypeText{db::setting(k_url)});
   std::vector<std::string> reminders = store::reminder_mailboxes();
@@ -495,12 +501,15 @@ IC_Async add_cycles_async() {
   require_payer(ic_api);
   hold::refuse();
   Cycles total = 0;
+  std::optional<Cycles> returned;
   std::optional<std::string> url;
   CandidTypeRecord in;
   in.append("total", CandidTypeNat{&total});
+  in.append("returned", CandidTypeOptNat{&returned});
   in.append("top_up_url", CandidTypeOptText{&url});
   ic_api.from_wire(in);
-  if (total > k_most) IC_API::trap("the total is too large");
+  if (total > k_most || returned.value_or(0) > k_most)
+    IC_API::trap("the total is too large");
   if (url && !url->empty() && !valid_url(*url))
     IC_API::trap("top_up_url is no https:// address");
   Count count = read_count();
@@ -510,63 +519,27 @@ IC_Async add_cycles_async() {
   ic_api.accept_msg_cycles(
       std::min(ic_api.get_msg_cycles_available(), total - count.total));
   count.total = total;
+  // A snapshot that was restored does not know of the last returns
+  count.returned = std::max(count.returned, returned.value_or(0));
   if (!keep_count(count) || (url && !db::set_setting(k_url, *url)))
     IC_API::trap("could not store the report");
 
   const uint64_t epoch = g_epoch;
-  const std::string self = ic_api.get_canister_self().get_text();
-  const __int128_t before = own_balance(ic_api, count);
-  Reading reading = co_await read_network(self);
+  Reading reading = co_await look(ic_api);
   // From here on nothing traps: the cycles were accepted, and an error would
   // make the payer send them again
-  if (epoch != g_epoch)
-    reading.problem = "the deployment has another payer since";
-  // From here to the next call is one step: nothing comes between
-  std::optional<Cycles> excess;
+  bool first_of_day = false; // a top-up goes by what is stored
   if (reading.problem.empty()) {
-    count = read_count(); // again: another report may have come meanwhile
-    excess = excess_of(count, reading, before, own_balance(ic_api, count));
-    if (!excess) reading.problem = "could not store the count";
-  }
-  const std::string to = db::setting(k_excess_to);
-  std::optional<Penalty> penalty;
-  bool first_of_day = false;
-  if (excess) {
     const std::optional<bool> first = cycles::keep_reading(
         IC_API::time(), reading.used + reading.https, reading.storage);
-    if (!first) reading.problem = "could not store the day's reading";
     first_of_day = first.value_or(false);
-    const Cycles balance = ic_api.get_canister_self_cycle_balance();
-    g_own = balance - std::min(balance, *excess);
-    const Cycles amount = due(*excess);
-    // Not while an upgrade that began meanwhile may still be taken back
-    if (amount > 0 && !to.empty() && to != self && !hold::active())
-      penalty = begin_taking(count, amount, balance, reading.reserve);
-    if (penalty) {
-      *excess -= penalty->came_in;
-      g_own += penalty->stays();
-    }
-  }
-  // One that could not count leaves what the last one found
-  Status status = read_status();
-  if (excess)
-    status = {IC_API::time(), excess, reading.reserve, reading.idle_day};
-  // Before it waits for others, as a newer report may end first
-  if (epoch == g_epoch && !keep_status(status, reading.problem)) {
-    reading.problem = "could not store the status";
-    first_of_day = false; // a top-up goes by what is stored
-  }
-  if (penalty) {
-    IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
-        CandidTypePrincipal{to}, penalty->taken);
-    if (!sent) {
-      reading.problem = clip(sent.error().to_string(), k_max_problem);
-      *excess += penalty->came_in;
-      // Unless the count was given up meanwhile
-      if (epoch == g_epoch) undo(*penalty, reading.problem);
+    if (!first) {
+      reading.problem = "could not store the day's reading";
+      db::set_setting(k_problem, reading.problem);
     }
   }
   if (first_of_day) {
+    const std::string self = ic_api.get_canister_self().get_text();
     for (const char *key : {"webmail", "domain_canister"}) {
       const std::string canister = db::setting(key);
       if (!canister.empty() && canister != self && epoch == g_epoch)
@@ -576,22 +549,119 @@ IC_Async add_cycles_async() {
   ic_api.to_wire(status_now(ic_api, reading.problem));
 }
 
+// Writes the return down before its cycles go, and its request also when none
+// do. The amount that may go; none when it could not be stored.
+std::optional<Cycles> begin_return(const std::string &payer, uint64_t id,
+                                   Cycles amount) {
+  std::vector<Return> all = read_returns();
+  amount = std::min(amount, left_of_day(all));
+  Count count = read_count();
+  count.returned += amount;
+  if (amount > 0) all.push_back({IC_API::time(), amount});
+  db::Transaction write(db::control());
+  if (!write || !keep_count(count) || !keep_returns(all) ||
+      !keep_request(payer, {id, amount}) || !write.commit())
+    return std::nullopt;
+  return amount;
+}
+
+// The network sent the cycles back. The return is the last one still, as there
+// is only one at a time.
+bool undo_return(const std::string &payer, uint64_t id, Cycles amount,
+                 const std::string &problem) {
+  std::vector<Return> all = read_returns();
+  if (!all.empty()) all.pop_back();
+  Count count = read_count();
+  count.returned -= std::min(count.returned, amount);
+  db::Transaction write(db::control());
+  return write && keep_count(count) && keep_returns(all) &&
+         keep_request(payer, {id, 0}) && db::set_setting(k_problem, problem) &&
+         write.commit();
+}
+
+CandidTypeRecord answer(IC_API &ic_api, const Request &request,
+                        const std::string &problem) {
+  CandidTypeRecord r;
+  r.append("id", CandidTypeNat64{request.id});
+  r.append("sent", CandidTypeNat{request.sent});
+  r.append("status", status_now(ic_api, problem));
+  return r;
+}
+
+IC_Async return_cycles_async() {
+  IC_API ic_api(CanisterUpdate{"return_cycles"}, false);
+  require_payer(ic_api);
+  hold::refuse();
+  Request request;
+  Cycles wanted = 0;
+  CandidTypeRecord in;
+  in.append("id", CandidTypeNat64{&request.id});
+  in.append("cycles", CandidTypeNat{&wanted});
+  ic_api.from_wire(in);
+  if (g_returning == g_epoch)
+    IC_API::trap("busy: another return is under way, try again");
+  // The start of a count has to know the payer's numbers, which a report brings
+  if (!read_count().start) IC_API::trap("no report could count the cycles yet");
+  const std::string payer = ic_api.get_caller().get_text();
+  if (const std::optional<Request> last = read_request(payer)) {
+    if (request.id < last->id)
+      IC_API::trap("the id is lower than the one before");
+    if (request.id == last->id) {
+      ic_api.to_wire(answer(ic_api, *last, db::setting(k_problem)));
+      co_return;
+    }
+  }
+
+  const Returning returning;
+  Reading reading = co_await look(ic_api);
+  // From here to the transfer is one step: the balance, the reserve and what
+  // went back today are of this moment
+  if (returning.epoch != g_epoch || db::setting(k_payer) != payer)
+    IC_API::trap("the deployment has another payer since");
+  // An upgrade that began meanwhile may still be taken back
+  hold::refuse();
+  Cycles amount = 0;
+  if (reading.problem.empty()) {
+    const Cycles balance = ic_api.get_canister_self_cycle_balance();
+    const Cycles keep = reading.reserve + k_least;
+    amount = std::min(wanted, balance > keep ? balance - keep : 0);
+  }
+  const std::optional<Cycles> begun = begin_return(payer, request.id, amount);
+  if (!begun) reading.problem = "could not store the return";
+  request.sent = begun.value_or(0);
+  if (request.sent > 0) {
+    // It has no time limit, so its answer says for sure whether they went
+    IC_CallResult<void> sent = co_await IC_Management::deposit_cycles(
+        CandidTypePrincipal{payer}, request.sent);
+    if (!sent) {
+      reading.problem = clip(sent.error().to_string(), k_max_problem);
+      // Unless the count was given up meanwhile
+      if (returning.epoch == g_epoch &&
+          !undo_return(payer, request.id, request.sent, reading.problem))
+        reading.problem += "; could not store that the cycles came back";
+      request.sent = 0;
+    }
+  }
+  ic_api.to_wire(answer(ic_api, request, reading.problem));
+}
+
 } // namespace
 
 namespace cycles {
 
-bool keep(const std::optional<std::string> &payer,
-          const std::optional<std::string> &excess_to) {
-  return (!payer || db::set_setting(k_payer, *payer)) &&
-         (!excess_to || db::set_setting(k_excess_to, *excess_to));
+bool keep(const std::optional<std::string> &payer) {
+  return !payer || db::set_setting(k_payer, *payer);
 }
 
-bool end() { return keep("", "") && forget(); }
+bool end() { return keep("") && forget(); }
 
 } // namespace cycles
 
 // For the payer: how many cycles it has sent in all, this call's included
 void add_cycles() { add_cycles_async(); }
+
+// For the payer: sends cycles back to it, and to nobody else
+void return_cycles() { return_cycles_async(); }
 
 // For the admins: what the last report found. Null without a payer.
 void admin_cycles() {
@@ -609,26 +679,12 @@ void set_payer() {
   require_controller(ic_api);
   hold::refuse();
   std::optional<std::string> payer;
-  std::optional<std::string> excess_to;
   CandidTypeRecord in;
   in.append("payer", CandidTypeOptPrincipal{&payer});
-  in.append("excess_to", CandidTypeOptPrincipal{&excess_to});
   ic_api.from_wire(in);
   if (payer && !setup::managed())
     IC_API::trap("only a managed deployment has a payer");
-  g_seen = {}; // a new receiver, too, waits for two reports
-  if ((!payer && !cycles::end()) ||
-      !cycles::keep(payer.value_or(""), excess_to.value_or("")))
+  if ((!payer && !cycles::end()) || !cycles::keep(payer.value_or("")))
     IC_API::trap("could not store the settings");
   ic_api.to_wire();
 }
-
-#ifdef EMAIL_CANISTER_TEST_HOOKS
-// How far apart the two reports have to be that see an excess
-void dev_cycles_apart() {
-  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  require_controller(ic_api);
-  ic_api.from_wire(CandidTypeNat64{&g_apart_ns});
-  ic_api.to_wire();
-}
-#endif

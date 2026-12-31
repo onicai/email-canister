@@ -69,9 +69,7 @@ struct Common {
   // The canister that sends the mail; the webmail; and the one that answers
   // on the bare mail domain, if there is one
   std::optional<std::string> bridge, webmail, domain_canister;
-  // Who tops the deployment up, and who gets what comes in another way
-  // (cycles.h)
-  std::optional<std::string> payer, excess_to;
+  std::optional<std::string> payer; // who tops the deployment up (cycles.h)
 
   void append_to(CandidTypeRecord &in) {
     in.append("managed", CandidTypeOptBool{&managed});
@@ -79,13 +77,11 @@ struct Common {
     in.append("webmail", CandidTypeOptPrincipal{&webmail});
     in.append("domain_canister", CandidTypeOptPrincipal{&domain_canister});
     in.append("payer", CandidTypeOptPrincipal{&payer});
-    in.append("excess_to", CandidTypeOptPrincipal{&excess_to});
   }
 
   void keep() const {
     if ((managed && !db::set_setting("managed", *managed ? "1" : "")) ||
-        (bridge && !store::set_bridge(*bridge)) ||
-        !cycles::keep(payer, excess_to) ||
+        (bridge && !store::set_bridge(*bridge)) || !cycles::keep(payer) ||
         (managed && !*managed && !cycles::end()) ||
         (webmail && !db::set_setting("webmail", *webmail)) ||
         // The two are told together, so none here is none there

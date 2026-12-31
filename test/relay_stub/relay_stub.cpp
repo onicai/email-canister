@@ -313,20 +313,63 @@ IC_Async stub_pay_async() {
     ic_api.to_wire(CandidTypeText{"error: " + result.error().to_string()});
     co_return;
   }
-  std::optional<__uint128_t> excess;
+  std::optional<__uint128_t> came_in;
   std::string problem;
   CandidTypeRecord status; // its other fields are skipped
-  status.append("excess", CandidTypeOptNat{&excess});
+  status.append("came_in", CandidTypeOptNat{&came_in});
   status.append("problem", CandidTypeText{&problem});
   result->decode(status);
   ic_api.to_wire(CandidTypeText{
       "back: " + IC_API::to_string_128(result->cycles_refunded) +
-      "; excess: " + (excess ? IC_API::to_string_128(*excess) : "none") +
+      "; came in: " + (came_in ? IC_API::to_string_128(*came_in) : "none") +
       "; problem: " + problem});
 }
 } // namespace
 
 void stub_pay() { stub_pay_async(); }
+
+namespace {
+IC_Async stub_take_back_async() {
+  IC_API ic_api(CanisterUpdate{"stub_take_back"}, false);
+  std::string canister;
+  uint64_t id = 0;
+  __uint128_t cycles = 0;
+  CandidArgs args;
+  args.append(CandidTypePrincipal{&canister});
+  args.append(CandidTypeNat64{&id});
+  args.append(CandidTypeNat{&cycles});
+  ic_api.from_wire(args);
+  CandidTypeRecord request;
+  request.append("id", CandidTypeNat64{id});
+  request.append("cycles", CandidTypeNat{cycles});
+  const __uint128_t before = ic_api.get_canister_self_cycle_balance();
+  IC_CallResult<IC_CallReply> result =
+      co_await IC_Call::unbounded_wait(CandidTypePrincipal{canister},
+                                       "return_cycles", IC_TrustedCallee{})
+          .with_arg(request);
+  if (!result) {
+    ic_api.to_wire(CandidTypeText{"error: " + result.error().to_string()});
+    co_return;
+  }
+  const __uint128_t after = ic_api.get_canister_self_cycle_balance();
+  __uint128_t sent = 0, returned = 0;
+  std::string problem;
+  CandidTypeRecord status; // its other fields are skipped
+  status.append("returned", CandidTypeNat{&returned});
+  status.append("problem", CandidTypeText{&problem});
+  CandidTypeRecord reply;
+  reply.append("sent", CandidTypeNat{&sent});
+  reply.append("status", status);
+  result->decode(reply);
+  ic_api.to_wire(CandidTypeText{
+      "sent: " + IC_API::to_string_128(sent) +
+      "; got: " + IC_API::to_string_128(after > before ? after - before : 0) +
+      "; returned: " + IC_API::to_string_128(returned) +
+      "; problem: " + problem});
+}
+} // namespace
+
+void stub_take_back() { stub_take_back_async(); }
 
 namespace {
 IC_Async stub_create_async() {

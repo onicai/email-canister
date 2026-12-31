@@ -31,6 +31,7 @@ From v1.2.4 also as a canister that upgrades others does it: with a snapshot, a
 hold and the deployment's settings in the upgrade's argument. During the hold
 the mail can be read, and the snapshot brings v1.2.4 back with its mail, which
 goes on by itself and can be upgraded again. So does a snapshot of this build.
+The same from v1.3.0rc2, the last release candidate.
 
 An invitation that an aligned DKIM signature keys by its From domain stores
 that domain where an envelope's goes. Such an invitation is not made or
@@ -116,6 +117,11 @@ FIRST_PRODUCTION_RELEASE = (
 LAST_RELEASE = (
     "v1.2.4",
     "25a9fd13dbc8ee719621176161cdd63c9295924047999b02a464f83e174b5165",
+)
+# The last release candidate after it, while deployments run it
+LAST_CANDIDATE = (
+    "v1.3.0rc2",
+    "8c8157c83736b3ab31428cd4704ce501a94097243d2e03daf589d569336557e4",
 )
 REPO = "onicai/email-canister"
 
@@ -556,8 +562,11 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
     assert "is_admin = true" in call("mail_me")
 
 
+@pytest.mark.parametrize(
+    "release", [LAST_RELEASE, LAST_CANDIDATE], ids=lambda release: release[0]
+)
 def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
-    identity: str, tmp_path: Path
+    release: Tuple[str, str], identity: str, tmp_path: Path
 ) -> None:
     def health() -> str:
         return " ".join(call("upgrade_health").split())
@@ -602,7 +611,7 @@ def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
             icp("canister", "snapshot", step, CANISTER_NAME, taken, identity=identity)
         icp("canister", "start", CANISTER_NAME, identity=identity)
 
-    reinstall(identity, download(tmp_path, LAST_RELEASE))
+    reinstall(identity, download(tmp_path, release))
     brought("First")
     assert birds() == 1
     before = snapshot()
@@ -611,7 +620,7 @@ def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
     # Back to the release and the mail from before, without anything else
     restored(before)
     status = icp("canister", "status", CANISTER_NAME, identity=identity)
-    assert LAST_RELEASE[1] in status
+    assert release[1] in status
     assert bridge not in call("admin_settings")
     assert birds() == 1
     # What the sender's server tries again comes in, and new mail

@@ -353,11 +353,17 @@ type HttpResponse = record {
 
 // The top-ups of a deployment that somebody else runs and pays for.
 // total: every official cycle sent since its installation, those of this call
-// included. top_up_url: where its admins top it up, an https:// address; null
-// leaves it, and "" removes it.
-type CyclesReport = record { total : nat; top_up_url : opt text };
-// came_in: cycles that came in another way; taken: how many of them went on
-type CyclesPenalty = record { at_ns : nat64; came_in : nat; taken : nat };
+// included; it never goes down, also not when cycles go back. returned: all the
+// cycles that came back to the payer; the higher number counts, its own or the
+// deployment's. Name it in every report: one that comes later than the count
+// began looks as if it came in another way. top_up_url: where its admins top it
+// up, an https:// address; null leaves it, and "" removes it.
+type CyclesReport = record {
+  total : nat;
+  returned : opt nat;
+  top_up_url : opt text;
+};
+type CyclesReturn = record { at_ns : nat64; cycles : nat };
 // What it used since since_ns: the last 30 days, or since the first report.
 // receiving and sending are counted by the canister itself; mail between its
 // own mailboxes counts as sending. sending_fee: what a bridge asked for, 0 as
@@ -378,26 +384,27 @@ type CyclesUsed = record {
   per_day : nat;
 };
 type CyclesGiven = record { at_ns : nat64; canister : principal; amount : nat };
-// As the last report that could count found it at at_ns, but total, balance and
-// days_left are of now. reserve: what the deployment keeps, for 90 days without
-// any use or for its freezing threshold. excess: what came in another way and
-// is still there; null before the first count. problem: why the last report
-// could not count, or not send the excess on; both can come with an excess, the
-// last one known or the one that stayed. days_left: how long the balance
-// lasts, a fifth and at least a week less than the average use says; null on
-// the first day, and off by what came in another way since at_ns. penalties:
-// the last 20, the oldest first. given: what went to the webmail and the domain
-// canister in the last 30 days, at most 1T to each.
+// As the last report or return that could count found it at at_ns, but total,
+// returned, balance and days_left are of now. returned: all that went back to
+// the payer. reserve: what the deployment keeps, for 90 days without any use or
+// for its freezing threshold. came_in: all that came in another way since the
+// count began; null before the first count. problem: why the last one could not
+// count, or not send the cycles; came_in is then the last one known. days_left:
+// how long the balance above the reserve lasts, a fifth and at least a week less
+// than the average use says; null on the first day. returns: the last 20, the
+// oldest first. given: what went to the webmail and the domain canister in the
+// last 30 days, at most 1T to each.
 type CyclesStatus = record {
   at_ns : nat64;
   total : nat;
+  returned : nat;
   balance : nat;
   reserve : nat;
-  excess : opt nat;
+  came_in : opt nat;
   days_left : opt nat64;
   problem : text;
   used : CyclesUsed;
-  penalties : vec CyclesPenalty;
+  returns : vec CyclesReturn;
   given : vec CyclesGiven;
   top_up_url : text;
   reminders_to : vec text; // each admin's mailbox for reminders, once
@@ -426,7 +433,7 @@ service : () -> {
     //   (record { domain : text; claim_hash : blob; managed : opt bool;
     //             bridge : opt principal; webmail : opt principal;
     //             domain_canister : opt principal;
-    //             payer : opt principal; excess_to : opt principal })
+    //             payer : opt principal })
     // it has these settings from the start. claim_hash is the SHA-256 of a
     // random code: whoever is signed in and calls claim_admin with that code
     // first, within 7 days, is given the admin role. An empty one: no link
@@ -434,7 +441,7 @@ service : () -> {
     // not look for newer ones. webmail and domain_canister are the deployment's
     // other canisters, the second the one that answers on the mail domain
     // itself, if there is one: with the webmail's id it checks its own names,
-    // see admin_names. payer and excess_to: see add_cycles.
+    // see admin_names. payer: see add_cycles.
     "claim_admin" : (text) -> ();
     // For controllers: a new link in place of the last one, by the SHA-256 of
     // its code, 32 bytes. It works for an hour, or until there is an admin.
@@ -448,7 +455,7 @@ service : () -> {
     //   (record { hold_seconds : nat64; managed : opt bool;
     //             bridge : opt principal; webmail : opt principal;
     //             domain_canister : opt principal;
-    //             payer : opt principal; excess_to : opt principal })
+    //             payer : opt principal })
     // stores the others unless they are null or left out, but a webmail without
     // a domain_canister means that there is none; and with
     // hold_seconds above 0, at most 1800, holds the
@@ -463,18 +470,28 @@ service : () -> {
     // It calls this for each top-up, with the cycles, and once a day without
     // any. Of the cycles sent along it takes what the total grew by. When the
     // deployment has stopped, the payer first raises its total, then deposits
-    // the cycles, and reports after. What came in another way is due once two
-    // reports at least an hour apart have seen 0.1T or more of it: 90% then goes to
-    // excess_to, if there is one, and the rest stays. For this the canister has
-    // to be a controller of itself, or problem says that it is not.
+    // the cycles, and reports after. What came in another way is only counted
+    // and told. For this the canister has to be a controller of itself, or
+    // problem says that it is not.
     "add_cycles" : (CyclesReport) -> (CyclesStatus);
+    // For the payer only: sends cycles back to it, and never to another canister.
+    // It sends less than asked, or none, when the deployment would keep less
+    // than its reserve and 0.1T, when more than 75T or more than 20 returns
+    // would go in 24 hours, or when it cannot count, which problem then says.
+    // id: a new and higher number for each request; the last one again replies
+    // the same sent and sends nothing. Refused before the first report that could
+    // count, and with a lower id. So after an error, or without an answer,
+    // ask again with the same id. "busy:" while another return is under way and
+    // during a hold.
+    "return_cycles" : (record { id : nat64; cycles : nat }) ->
+      (record { id : nat64; sent : nat; status : CyclesStatus });
     // For admins: the same as the payer gets, null without a payer
     "admin_cycles" : () -> (opt CyclesStatus) query;
-    // For controllers, and only for a managed deployment: both in place of the
-    // ones before. Another payer goes on from the total of the one before, or
-    // is named after a call without one. Without a payer the count ends; with a
-    // new start, what the deployment holds then is official.
-    "set_payer" : (record { payer : opt principal; excess_to : opt principal }) -> ();
+    // For controllers, and only for a managed deployment: in place of the one
+    // before. Another payer goes on from the total and the returned of the one
+    // before, but with ids of its own, or is named after a call without one.
+    // Without a payer the count ends, and with the next one it starts anew.
+    "set_payer" : (record { payer : opt principal }) -> ();
 
     "smtp_request_validate" : (SmtpRequest) -> (SmtpResponse) query;
     "smtp_request" : (SmtpRequest) -> (SmtpResponse);
@@ -736,5 +753,4 @@ service : () -> {
     "dev_names_tick" : () -> (text); // the timer's check, now; replies how they still run: often, daily or no
     "dev_names_pause" : (nat64) -> (nat64) query; // the timer's wait after so long
     "dev_release_set" : (text) -> (); // the newest release known, "" for none
-    "dev_cycles_apart" : (nat64) -> (); // how far apart two reports have to be, in ns
 }
