@@ -546,8 +546,11 @@ void test_returns() {
     expect_number(test, reply, "returned", k_t);
     expect_came_in(test, reply, 0);
   }
-  {
-    const std::string test = "a new count while cycles come back";
+  // The new count waits for no return of the one before, and the answer to that
+  // one changes nothing in it, whether it comes later or first
+  for (const bool at_once : {true, false}) {
+    const std::string test = "a new count while cycles come back, " +
+                             std::string(at_once ? "at once" : "after them");
     begin(test);
     network_refuses();
     g_ic->set_auto_drain(false);
@@ -556,11 +559,11 @@ void test_returns() {
     for (int i = 0; i < 5; ++i)
       g_ic->drain_one();
     network_takes();
-    // The new count has had its first report, and waits for no return of the one
-    // before
+    // As after the first report of the new count
     const std::string counted = line_of(0, 0, 0, 20 * k_t);
     restart(test);
     check(test, db::set_setting("cycles_count", counted), "not stored");
+    if (!at_once) g_ic->drain();
     start_return("new", 1, 2 * k_t);
     g_ic->drain();
     g_ic->set_auto_drain(true);
