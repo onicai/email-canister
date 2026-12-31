@@ -189,9 +189,10 @@ inline void require_batch(const std::vector<uint64_t> &ids) {
 
 // The id of the message that the member sent as this client_id before, to
 // answer a retry: within the dedupe window, also when it was deleted since, but
-// not before its first try, and later for as long as the mailbox has it. Traps
-// when it went from another mailbox of theirs: the first try may have gone out,
-// and a message cannot be recalled. Defined in outbox_api.cpp.
+// not while it still waited to be sent the first time, and later for as long as
+// the mailbox has it. Traps when it went from another mailbox of theirs: the
+// first try may have gone out, and a message cannot be recalled. Defined in
+// outbox_api.cpp.
 std::optional<int64_t> already_sent(const store::Mailbox &box,
                                     const store::NewOutbox &message);
 
