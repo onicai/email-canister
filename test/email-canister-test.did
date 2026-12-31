@@ -746,7 +746,8 @@ service : () -> {
     // It sends what the request says, not what the draft says, and is refused
     // unless the draft has this revision still. The same client_id again
     // replies the id of the message it sent, for 7 days and for as long as the
-    // mailbox has that message; after both, there is no such draft.
+    // mailbox has that message, unless it was deleted before its first try.
+    // Else there is no such draft.
     "mail_draft_send" : (text, nat64, nat64, SendRequest) -> (nat64);
     "mail_send" : (text, SendRequest) -> (nat64);
     "mail_outbox_list" : (text, ListRequest) -> (OutboxPage) query;
