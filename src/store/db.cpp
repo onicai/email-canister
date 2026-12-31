@@ -355,6 +355,24 @@ CREATE TABLE outbox_failures(
   PRIMARY KEY(outbox_id, address, kind)
 ) WITHOUT ROWID;
 )sql",
+    // Version 13: drafts, of members and of their AI agents (draft_store.h)
+    R"sql(
+CREATE TABLE drafts(
+  id INTEGER PRIMARY KEY, -- control.db's next_draft_id: never reused, as a page may still show one that is gone
+  revision INTEGER NOT NULL DEFAULT 1,
+  recipients_to TEXT NOT NULL,
+  recipients_cc TEXT NOT NULL,
+  recipients_bcc TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  bytes INTEGER NOT NULL, -- of the texts, as counted in the quota
+  written_by TEXT NOT NULL, -- the member, or the one whose agent wrote it
+  agent TEXT NOT NULL, -- the agent's name then, or empty
+  changed_by TEXT NOT NULL DEFAULT '', -- the member who changed it last
+  created_ns INTEGER NOT NULL,
+  changed_ns INTEGER NOT NULL,
+  body TEXT NOT NULL -- plain text; last, so that the rest is read without it
+);
+)sql",
 };
 
 // The changes to control.db after version 1: step i takes it from version
@@ -459,6 +477,10 @@ CREATE TABLE agent_mailboxes(
   mailbox_id INTEGER NOT NULL,
   PRIMARY KEY(agent_id, mailbox_id)
 ) WITHOUT ROWID;
+)sql",
+    // Version 11: the id of each mailbox's next draft, which outlives its file
+    R"sql(
+ALTER TABLE mailboxes ADD COLUMN next_draft_id INTEGER NOT NULL DEFAULT 1;
 )sql",
 };
 

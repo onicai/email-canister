@@ -184,6 +184,55 @@ type SendRequest = record {
     html_body : text;
     attachments : vec Attachment;
 };
+// A message that waits for a member to send it. It is plain text, and every
+// member of the mailbox sees it. agent: the name of the AI agent that wrote it,
+// or null when a member did. written_by: that member, or the one whose agent it
+// is. changed_by: the member who changed it last, or null. revision: goes up at
+// each change. DraftSummary has the first 3 recipients of `recipients`, and the
+// first 200 bytes of the text.
+type DraftSummary = record {
+    id : nat64;
+    revision : nat64;
+    subject : text;
+    agent : opt text;
+    written_by : principal;
+    written_by_name : opt text;
+    changed_by : opt principal;
+    changed_by_name : opt text;
+    created_ns : nat64;
+    changed_ns : nat64;
+    recipients : nat64;
+    first_recipients : vec text;
+    preview : text;
+};
+type Draft = record {
+    id : nat64;
+    revision : nat64;
+    subject : text;
+    agent : opt text;
+    written_by : principal;
+    written_by_name : opt text;
+    changed_by : opt principal;
+    changed_by_name : opt text;
+    created_ns : nat64;
+    changed_ns : nat64;
+    to : vec text;
+    cc : vec text;
+    bcc : vec text;
+    body : text;
+};
+// id: null for a new draft. revision: of the draft as the caller read it, which
+// a new one has none of (0). At most 50 recipients, 998 bytes of subject and
+// 100,000 bytes of body.
+type DraftPut = record {
+    id : opt nat64;
+    revision : nat64;
+    to : vec text;
+    cc : vec text;
+    bcc : vec text;
+    subject : text;
+    body : text;
+};
 // state: 0 queued, 1 sending, 2 accepted for delivery, 3 rejected, 4 unknown
 type OutboxSummary = record {
     id : nat64;
@@ -669,6 +718,23 @@ service : () -> {
     // A shorter window applies within minutes: the mail past it moves to
     // Trash or is deleted then
     "mail_retention_set" : (text, Retention) -> ();
+    // The drafts, the newest change first: at most 100 that members wrote and
+    // 100 that AI agents left. They count in the quota, and stay until somebody
+    // sends or deletes them.
+    "mail_drafts" : (text) -> (vec DraftSummary) query;
+    "mail_draft_get" : (text, nat64) -> (Draft) query;
+    // Adds or changes a draft, and replies its id and revision. A change is
+    // refused when somebody else changed the draft since the caller read it.
+    "mail_draft_put" : (text, DraftPut) -> (record { id : nat64; revision : nat64 });
+    // By its id and revision, and refused in the same way
+    "mail_draft_delete" : (text, nat64, nat64) -> ();
+    // Sends the message and deletes the draft with this id, both or neither.
+    // It sends what the request says, not what the draft says, and is refused
+    // unless the draft has this revision still. The same client_id again
+    // replies the id of the message it sent, for 7 days and for as long as the
+    // mailbox has that message, unless it was deleted while it still waited to
+    // be sent the first time. Else there is no such draft.
+    "mail_draft_send" : (text, nat64, nat64, SendRequest) -> (nat64);
     "mail_send" : (text, SendRequest) -> (nat64);
     "mail_outbox_list" : (text, ListRequest) -> (OutboxPage) query;
     "mail_outbox_get" : (text, nat64) -> (OutboxMessage) query;

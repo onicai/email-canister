@@ -28,6 +28,13 @@ const OwnerCall k_owner_calls[] = {
     {mail_unblock, "mail_unblock", "(\"x@example.com\")"},
     {mail_blocked, "mail_blocked", "()"},
     {mail_send, "mail_send", Send{}.args()},
+    {mail_drafts, "mail_drafts", "()"},
+    {mail_draft_get, "mail_draft_get", "(1)"},
+    {mail_draft_put, "mail_draft_put",
+     "(record { id = null; revision = 0; to = vec {}; cc = vec {}; bcc = vec "
+     "{}; subject = \"s\"; body = \"b\" })"},
+    {mail_draft_delete, "mail_draft_delete", "(1, 1)"},
+    {mail_draft_send, "mail_draft_send", "(1, 1, " + Send{}.args().substr(1)},
     {mail_outbox_list, "mail_outbox_list",
      "(record { cursor = null; limit = 10 })"},
     {mail_outbox_get, "mail_outbox_get", "(1)"},

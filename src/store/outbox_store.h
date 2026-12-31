@@ -25,6 +25,10 @@
 
 namespace store {
 
+// Of a message, or a draft of one
+const size_t k_max_recipients = 50;
+const size_t k_max_subject = 998; // RFC 5322 line limit
+
 enum OutboxState : int64_t {
   OutQueued = 0,
   OutSending = 1,
@@ -123,6 +127,12 @@ bool set_bridge(const std::string &principal);
 // Whether the principal is the bridge, or the one before it
 bool known_bridge(const std::string &principal);
 
+// Why no message, or draft of one, can have these, or an empty string
+std::string refuse_envelope(const std::vector<std::string> &to,
+                            const std::vector<std::string> &cc,
+                            const std::vector<std::string> &bcc,
+                            const std::string &subject);
+
 // The size of the request the bridge will receive and post: text as escaped
 // in JSON, attachments in base64
 size_t outbox_encoded_size(const NewOutbox &message);
@@ -136,9 +146,15 @@ Lookup sent_from(const std::string &principal, const std::string &client_id,
 bool record_send(const std::string &principal, const std::string &client_id,
                  int64_t mailbox, int64_t id, int64_t now_ns, int64_t since_ns);
 
-enum class Enqueue { Stored, Duplicate, OverQuota, Failed };
+// The message in this mailbox that `principal` sent as `client_id`, however
+// long ago: the file knows its own messages after the registry forgot them
+Lookup outbox_find(const Mailbox &box, const std::string &principal,
+                   const std::string &client_id, int64_t &id);
+
+enum class Enqueue { Stored, OverQuota, Failed };
 // Ids come from the registry and are never given out twice, not even after a
-// purge, so neither is a bridge key
+// purge, so neither is a bridge key. The caller must have looked for an earlier
+// message with this client_id.
 Enqueue outbox_enqueue(const Mailbox &box, const NewOutbox &message,
                        int64_t now_ns, int64_t &id);
 

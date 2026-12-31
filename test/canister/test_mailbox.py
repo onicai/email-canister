@@ -122,6 +122,18 @@ MAILBOX_CALLS = {
         "cc = vec {}; bcc = vec {}; "
         'subject = "s"; html_body = "b"; attachments = vec {} })'
     ),
+    "mail_drafts": "()",
+    "mail_draft_get": "(1 : nat64)",
+    "mail_draft_put": (
+        "(record { id = null; revision = 0 : nat64; to = vec {}; cc = vec {}; "
+        'bcc = vec {}; subject = "s"; body = "b" })'
+    ),
+    "mail_draft_delete": "(1 : nat64, 1 : nat64)",
+    "mail_draft_send": (
+        '(1 : nat64, 1 : nat64, record { client_id = "c"; '
+        'to = vec { "a@b.example" }; cc = vec {}; bcc = vec {}; '
+        'subject = "s"; html_body = "b"; attachments = vec {} })'
+    ),
     "mail_outbox_list": "(record { cursor = null; limit = 10 : nat64 })",
     "mail_outbox_get": "(1 : nat64)",
     "mail_outbox_resend": "(1 : nat64)",

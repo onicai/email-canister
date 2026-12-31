@@ -20,10 +20,8 @@
 
 namespace {
 
-const size_t k_max_recipients = 50;
 const size_t k_max_attachments = 20;
 const size_t k_max_filename = 255;
-const size_t k_max_subject = 998; // RFC 5322 line limit
 const size_t k_max_client_id = 64;
 // The bridge receives this in one call of at most 2 MiB, with Candid overhead,
 // and posts it as JSON in an outcall of at most 2,000,000 bytes, with its keys,
@@ -41,19 +39,9 @@ void require_valid(const store::NewOutbox &m) {
   if (m.client_id.empty() || m.client_id.size() > k_max_client_id) {
     IC_API::trap("invalid client_id");
   }
-  const size_t recipients = m.to.size() + m.cc.size() + m.bcc.size();
-  if (recipients == 0) IC_API::trap("no recipients");
-  if (recipients > k_max_recipients) IC_API::trap("too many recipients");
-  for (const auto *list : {&m.to, &m.cc, &m.bcc}) {
-    for (const std::string &address : *list) {
-      if (!store::valid_address(address))
-        IC_API::trap("invalid address: " + address);
-    }
-  }
-  if (m.subject.size() > k_max_subject ||
-      store::has_control_character(m.subject)) {
-    IC_API::trap("invalid subject");
-  }
+  if (m.to.empty() && m.cc.empty() && m.bcc.empty())
+    IC_API::trap("no recipients");
+  trap_if(store::refuse_envelope(m.to, m.cc, m.bcc, m.subject));
   if (m.attachments.size() > k_max_attachments)
     IC_API::trap("too many attachments");
   for (const store::OutboxAttachment &a : m.attachments) {
@@ -112,44 +100,44 @@ CandidType attachment_value(const store::OutboxAttachment &a) {
 
 } // namespace
 
+std::optional<int64_t> already_sent(const store::Mailbox &box,
+                                    const store::NewOutbox &message) {
+  int64_t id = 0;
+  int64_t sent_in = 0;
+  std::string sent_local;
+  store::Lookup sent =
+      store::sent_from(message.sent_by, message.client_id,
+                       now_ns() - dedupe_window_ns(), sent_in, sent_local, id);
+  if (sent == store::Lookup::Found && sent_in != box.id) {
+    IC_API::trap("already queued from " + sent_local + "@" + store::domain() +
+                 ", so it may have gone out: a retry from another mailbox "
+                 "could send it twice");
+  }
+  if (sent == store::Lookup::Missing)
+    sent = store::outbox_find(box, message.sent_by, message.client_id, id);
+  if (sent == store::Lookup::Failed)
+    IC_API::trap("the message could not be stored");
+  return sent == store::Lookup::Found ? std::optional<int64_t>{id}
+                                      : std::nullopt;
+}
+
 int64_t queue_message(const store::Mailbox &box,
                       const store::NewOutbox &message) {
   require_valid(message);
   if (store::bridge().empty()) IC_API::trap("sending is not configured");
-  const auto now = static_cast<int64_t>(IC_API::time());
-  const int64_t since = now - dedupe_window_ns();
-  // A retry is answered with the first message, deleted or not, and refused
-  // from another of the sender's mailboxes: the first try may have gone out,
-  // and a message cannot be recalled
+  if (const std::optional<int64_t> sent = already_sent(box, message))
+    return *sent;
+  const int64_t now = now_ns();
   int64_t id = 0;
-  int64_t sent_in = 0;
-  std::string sent_local;
-  switch (store::sent_from(message.sent_by, message.client_id, since, sent_in,
-                           sent_local, id)) {
-  case store::Lookup::Found:
-    if (sent_in != box.id) {
-      IC_API::trap("already queued from " + sent_local + "@" + store::domain() +
-                   ", so it may have gone out: a retry from another mailbox "
-                   "could send it twice");
-    }
-    return id;
-  case store::Lookup::Failed:
-    IC_API::trap("the message could not be stored");
-  case store::Lookup::Missing:
-    break;
-  }
-
   switch (store::outbox_enqueue(box, message, now, id)) {
   case store::Enqueue::Stored:
     if (!store::record_send(message.sent_by, message.client_id, box.id, id, now,
-                            since)) {
+                            now - dedupe_window_ns())) {
       IC_API::trap("the message could not be stored");
     }
     outbox::crash_at("after_enqueue");
     outbox::arm();
     cycles::count_queued(static_cast<size_t>(store::payload_bytes(message)));
-    break;
-  case store::Enqueue::Duplicate:
     break;
   case store::Enqueue::OverQuota:
     IC_API::trap("this mailbox is full");
@@ -159,12 +147,8 @@ int64_t queue_message(const store::Mailbox &box,
   return id;
 }
 
-// Repeating a client_id returns the first message, so a browser that lost the
-// reply cannot send twice.
-void mail_send() {
-  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
-  store::NewOutbox message;
-  store::OutboxAttachment attachment;
+CandidTypeRecord send_request(store::NewOutbox &message,
+                              store::OutboxAttachment &attachment) {
   CandidTypeRecord in;
   in.append("client_id", CandidTypeText{&message.client_id});
   in.append("to", CandidTypeVecText{&message.to});
@@ -174,15 +158,27 @@ void mail_send() {
   in.append("html_body", CandidTypeText{&message.html_body});
   in.append("attachments",
             CandidTypeVecOf(
-                [&]() -> CandidType {
+                [&attachment]() -> CandidType {
                   attachment = {};
                   CandidTypeRecord r;
                   r.append("filename", CandidTypeText{&attachment.filename});
                   r.append("content", CandidTypeVecNat8{&attachment.content});
                   return r;
                 },
-                [&]() { message.attachments.push_back(attachment); }));
-  const store::Mailbox box = require_writable_file(read_mailbox(ic_api, {in}));
+                [&message, &attachment]() {
+                  message.attachments.push_back(attachment);
+                }));
+  return in;
+}
+
+// Repeating a client_id returns the first message, so a browser that lost the
+// reply cannot send twice.
+void mail_send() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  store::NewOutbox message;
+  store::OutboxAttachment attachment;
+  const store::Mailbox box = require_writable_file(
+      read_mailbox(ic_api, {send_request(message, attachment)}));
   message.sent_by = ic_api.get_caller().get_text();
   ic_api.to_wire(nat64(queue_message(box, message)));
   dev_record_cost(__func__);

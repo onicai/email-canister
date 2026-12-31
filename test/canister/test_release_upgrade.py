@@ -3,7 +3,7 @@ release's wasm, from GitHub and checked by its sha256, takes mail, and is then
 upgraded to this build.
 
 From v0.5.0, this build takes control.db to its schema, and its pump takes each
-mailbox file to its schema, 12. The mail, its folders and flags, and the blocks stay,
+mailbox file to its schema, 13. The mail, its folders and flags, and the blocks stay,
 the pump cleans out expired mail with the upgraded registry, the mailbox
 gains a calendar, and a member can set a background, a theme, swipe
 actions and meeting rooms.
@@ -11,23 +11,22 @@ actions and meeting rooms.
 From v1.0.0, for as long as 1.x lasts, and from the last final release with a
 backend of its own, v1.2.4: an upgrade within 1.x keeps all mail, also when it
 skips releases, and its Candid interface breaks no caller, as icp checks. The
-mailbox files go from schema 11 to 12. control.db goes to version 10, which adds
-the members' AI agents: there are none, and AI access is off until an admin
-turns it on. v1.2.4's comes from version 9: whoever was given the admin role
-there keeps it. v1.0.0's comes from version 8, and 9 adds that role: the
-controllers are admins as before, nobody else is, and it can be given. v1.0.0
-cannot take that control.db back: its upgrade is refused, and this build goes on
-with the mail.
-The mail, the calendar and its secret address stay, and
-so do an accepted invitation and the organizer an answer goes to, which its
-sender's update still finds, a cancelled invitation's event, which stays
-deleted, a guest's answer, which an answer to a later version follows, a member's
-background, theme and swipe actions, which they can then change, the meeting
-rooms of the deployment and of the mailbox, a member's OpenChat user id and the
-mailbox's preset, which deleting its room then sets to none, the windows a
-member set and the mail a member keeps for ever, which the first cleanup after
-the upgrade leaves in the Inbox while it moves the rest of the old Inbox mail
-to Trash.
+mailbox files go from schema 11 or 12 to 13, which adds the drafts. control.db
+goes to version 11: 10 adds the members' AI agents, of which there are none, and
+AI access is off until an admin turns it on; 11 numbers the drafts. v1.2.4's
+comes from version 9: whoever was given the admin role there keeps it. v1.0.0's
+comes from version 8, and 9 adds that role: the controllers are admins as
+before, nobody else is, and it can be given. v1.0.0 cannot take that control.db
+back: its upgrade is refused, and this build goes on with the mail. The mail,
+the calendar and its secret address stay, and so do an accepted invitation and
+the organizer an answer goes to, which its sender's update still finds, a
+cancelled invitation's event, which stays deleted, a guest's answer, which an
+answer to a later version follows, a member's background, theme and swipe
+actions, which they can then change, the meeting rooms of the deployment and of
+the mailbox, a member's OpenChat user id and the mailbox's preset, which
+deleting its room then sets to none, the windows a member set and the mail a
+member keeps for ever, which the first cleanup after the upgrade leaves in the
+Inbox while it moves the rest of the old Inbox mail to Trash.
 
 From v1.2.4 also as a canister that upgrades others does it: with a snapshot, a
 hold and the deployment's settings in the upgrade's argument. During the hold
@@ -187,6 +186,17 @@ def check_agents() -> None:
     assert "agents = vec {}" in call("mail_agents", "()", USER_A)
 
 
+def check_drafts() -> None:
+    """Schema 13: a mailbox from before has no drafts, and takes one"""
+    assert "(vec {})" in mail("mail_drafts", "alice", "()", USER_A)
+    draft = (
+        "(record { id = null; revision = 0 : nat64; to = vec {}; cc = vec {}; "
+        'bcc = vec {}; subject = "Drafted"; body = "b" })'
+    )
+    assert number(mail("mail_draft_put", "alice", draft, USER_A), "revision") == 1
+    assert "Drafted" in mail("mail_drafts", "alice", "()", USER_A)
+
+
 def download(
     folder: Path, release: Tuple[str, str], name: str = "email-canister.wasm"
 ) -> Path:
@@ -341,6 +351,7 @@ def test__an_upgrade_from_the_schema_release_keeps_the_mail(
     check_meeting_rooms()
     check_admins()
     check_agents()
+    check_drafts()
 
     # control.db's version 2: new mail finds the mail past its 30 days in
     # Trash, and has the pump delete it. The block still holds.
@@ -556,10 +567,11 @@ def test__an_upgrade_from_a_production_release_keeps_the_mail_and_the_calendar(
     assert 'result = "ok"' in call("admin_check", '("alice", null)')
     check_admins(given=has_role)
     check_agents()
+    check_drafts()
     if has_role:
         return
 
-    # Back to v1.0.0: refused, as it does not know control.db's version 10, and
+    # Back to v1.0.0: refused, as it does not know control.db's version 11, and
     # this build goes on with the mail
     icp("canister", "stop", CANISTER_NAME, identity=identity)
     refused = run_icp(
@@ -652,6 +664,7 @@ def test__a_held_upgrade_from_the_last_release_can_be_taken_back(
     brought("Third")
     assert birds() == 4
     check_agents()
+    check_drafts()
     # Null without a payer
     assert "(null)" not in call("admin_cycles")
 
