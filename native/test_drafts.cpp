@@ -49,8 +49,8 @@ std::string list(const std::string &test) {
   return CALL(test, mail_drafts, in("dunlin", "()"), USER_C);
 }
 
-void remove(const std::string &test, const std::string &id,
-            const std::string &revision = "1") {
+void remove_draft(const std::string &test, const std::string &id,
+                  const std::string &revision = "1") {
   CALL(test, mail_draft_delete, in("dunlin", "(" + id + ", " + revision + ")"),
        USER_C);
 }
@@ -113,7 +113,7 @@ void test_members() {
     TRAPS(test, mail_draft_delete, in("dunlin", "(" + id + ", 1)"), USER_C,
           "was changed meanwhile");
     get(test, id);
-    remove(test, id, "2");
+    remove_draft(test, id, "2");
     check(test, used() == before, "a deleted draft counts still");
     for (const std::string &gone : {id, std::string("999")}) {
       TRAPS(test, mail_draft_get, in("dunlin", "(" + gone + ")"), USER_C,
@@ -149,7 +149,7 @@ void test_members() {
     p.body = std::string(100'001, 'b');
     refused(p, "at most 100,000 bytes");
     p.body.pop_back();
-    remove(test, put(test, p));
+    remove_draft(test, put(test, p));
   }
   {
     const std::string test = "drafts count in the quota";
@@ -185,7 +185,7 @@ void test_members() {
     TRAPS(test, mail_drafts, in("dunlin", "()"), USER_C, "could not be read");
     db::fail_statements("");
     check(test, used() == before, "the size changed");
-    remove(test, id);
+    remove_draft(test, id);
   }
 }
 
@@ -230,7 +230,7 @@ void test_sending() {
     TRAPS(test, mail_draft_send, sending(other, "1", send), USER_C,
           "another message was sent with this client_id");
     get(test, other);
-    remove(test, other);
+    remove_draft(test, other);
   }
   {
     // On the network the trap also brings the draft back: test_agents.py
@@ -336,7 +336,7 @@ void test_agent_drafts() {
   {
     const std::string test = "an agent of a removed member leaves no draft";
     const std::string gone = connect(USER_B, "902");
-    remove(test, field(list(test), "id")); // room for one of either
+    remove_draft(test, field(list(test), "id")); // room for one of either
     member(test, USER_B, false);
     TRAPS(test, dev_agent_draft, args(gone, "dunlin"), ANONYMOUS, "no such");
     TRAPS(test, mail_drafts, in("dunlin", "()"), USER_B, "no such mailbox");
