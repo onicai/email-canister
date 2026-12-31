@@ -151,8 +151,8 @@ def test__it_says_that_it_cannot_count(deployment: Deployment) -> None:
     told = deployment.report()
     assert told.came_in == -1 and "controller" in told.problem, told
     # And so none go back
-    back = deployment.take_back(1, T)
-    assert back[:3] == (0, 0, 0) and "controller" in back.problem, back
+    back = stub("stub_take_back", f'(principal "{deployment.own}", 1, {T})')
+    assert "no report could count the cycles yet" in back, back
 
 
 def test__what_came_in_another_way_is_counted(counting: Deployment) -> None:

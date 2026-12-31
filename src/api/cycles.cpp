@@ -600,6 +600,8 @@ IC_Async return_cycles_async() {
   ic_api.from_wire(in);
   if (g_returning == g_epoch)
     IC_API::trap("busy: another return is under way, try again");
+  // The start of a count has to know the payer's numbers, which a report brings
+  if (!read_count().start) IC_API::trap("no report could count the cycles yet");
   const std::string payer = ic_api.get_caller().get_text();
   if (const std::optional<Request> last = read_request(payer)) {
     if (request.id < last->id)

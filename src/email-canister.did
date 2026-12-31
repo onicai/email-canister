@@ -341,8 +341,9 @@ type HttpResponse = record {
 // total: every official cycle sent since its installation, those of this call
 // included; it never goes down, also not when cycles go back. returned: all the
 // cycles that came back to the payer; the higher number counts, its own or the
-// deployment's. top_up_url: where its admins top it up, an https:// address;
-// null leaves it, and "" removes it.
+// deployment's. Name it in every report: one that comes later than the count
+// began looks as if it came in another way. top_up_url: where its admins top it
+// up, an https:// address; null leaves it, and "" removes it.
 type CyclesReport = record {
   total : nat;
   returned : opt nat;
@@ -464,7 +465,8 @@ service : () -> {
     // than its reserve and 0.1T, when more than 75T or more than 20 returns
     // would go in 24 hours, or when it cannot count, which problem then says.
     // id: a new and higher number for each request; the last one again replies
-    // the same sent and sends nothing. So after an error, or without an answer,
+    // the same sent and sends nothing. Refused before the first report that could
+    // count, and with a lower id. So after an error, or without an answer,
     // ask again with the same id. "busy:" while another return is under way and
     // during a hold.
     "return_cycles" : (record { id : nat64; cycles : nat }) ->

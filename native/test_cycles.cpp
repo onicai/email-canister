@@ -543,6 +543,9 @@ void test_returns() {
       g_ic->drain_one();
     network_takes();
     restart(test);
+    start_report("the first of the new count");
+    for (int i = 0; i < 5; ++i)
+      g_ic->drain_one();
     // It waits for none of the one before
     start_return("new", 1, 2 * k_t);
     g_ic->drain();
@@ -588,18 +591,21 @@ void test_returns() {
     expect_stays(test, 0, 5 * k_t);
   }
   {
-    // Neither number of the first reading may have it on one side only
-    const std::string test = "a return during the first report";
+    // Its numbers are from before this count, and are no part of it
+    const std::string test = "a payer that was there before";
     begin(test);
     restart(test);
-    g_ic->set_auto_drain(false);
-    start_return("return", 1, 5 * k_t);
-    start_report("first");
-    g_ic->drain();
-    g_ic->set_auto_drain(true);
-    expect_stays(test, 0, 0);
+    TRAPS(test, return_cycles, return_args(1, k_t), PAYER,
+          "no report could count the cycles yet");
+    const std::string args =
+        report_args(10 * k_t, "null", "opt " + IC_API::to_string_128(5 * k_t));
+    expect_came_in(test, CALL(test, add_cycles, args, PAYER), 0);
+    const std::string reply = give_back(test, 1, k_t);
+    expect_sent(test, reply, k_t);
+    expect_number(test, reply, "returned", 6 * k_t);
+    expect_stays(test, 10 * k_t, 0);
     deposit(k_free + k_t);
-    expect_stays(test, 0, k_t);
+    expect_stays(test, 10 * k_t, k_t);
   }
   {
     const std::string test = "cycles that went back are not used";
