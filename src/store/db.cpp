@@ -447,16 +447,13 @@ CREATE TABLE agents(
   code_until_ns INTEGER NOT NULL,
   connected_ns INTEGER NOT NULL DEFAULT 0, -- 0: its app has not swapped the code yet
   ends_ns INTEGER NOT NULL,
-  access_hash TEXT NOT NULL DEFAULT '',
+  access_hash TEXT UNIQUE, -- null, like own_hash, until its app has tokens
   access_until_ns INTEGER NOT NULL DEFAULT 0,
-  own_hash TEXT NOT NULL DEFAULT '', -- of the part that all its refresh tokens share
+  own_hash TEXT UNIQUE, -- of the part that all its refresh tokens share
   refresh_hash TEXT NOT NULL DEFAULT '',
   last_hash TEXT NOT NULL DEFAULT '', -- of the refresh token used last
   refreshed_ns INTEGER NOT NULL DEFAULT 0 -- when it was used first
 );
-CREATE INDEX agents_by_person ON agents(person);
-CREATE UNIQUE INDEX agents_by_access ON agents(access_hash) WHERE access_hash != '';
-CREATE UNIQUE INDEX agents_by_own ON agents(own_hash) WHERE own_hash != '';
 CREATE TABLE agent_mailboxes(
   agent_id INTEGER NOT NULL,
   mailbox_id INTEGER NOT NULL,

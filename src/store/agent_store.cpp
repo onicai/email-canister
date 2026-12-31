@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <set>
 #include <string_view>
+#include <utility>
 
 #include "db.h"
 #include "sha256.h"
@@ -87,7 +88,7 @@ bool has_agent(const std::string &person, int64_t id, int64_t now_ns) {
   db::Stmt select(db::control(),
                   "SELECT 1 FROM agents WHERE id = ? AND person = ? AND "
                   "connected_ns > 0 AND ends_ns > ?");
-  return agents_on() && select &&
+  return select &&
          select.integer(1, id).text(2, person).integer(3, now_ns).row();
 }
 
@@ -128,8 +129,9 @@ agents(const std::optional<std::string> &person, int64_t now_ns) {
   std::vector<Agent> found;
   db::Stmt select(
       db::control(),
-      "SELECT a.id, a.person, a.name, a.connected_ns, a.ends_ns, b.local "
-      "FROM agents a LEFT JOIN agent_mailboxes g ON g.agent_id = a.id "
+      "SELECT a.id, a.person, a.name, a.connected_ns, a.ends_ns, b.local, "
+      "p.name FROM agents a LEFT JOIN people p ON p.principal = a.person "
+      "LEFT JOIN agent_mailboxes g ON g.agent_id = a.id "
       "LEFT JOIN mailboxes b ON b.id = g.mailbox_id "
       "WHERE a.connected_ns > 0 AND a.ends_ns > ?1 AND (?2 = '' OR "
       "a.person = ?2) ORDER BY a.id, b.local");
@@ -138,13 +140,16 @@ agents(const std::optional<std::string> &person, int64_t now_ns) {
   select.integer(1, now_ns).text(2, whose);
   while (select.row()) {
     const int64_t id = select.column_integer(0);
-    if (found.empty() || found.back().id != id)
-      found.push_back({id,
-                       select.column_text(1),
-                       select.column_text(2),
-                       select.column_integer(3),
-                       select.column_integer(4),
-                       {}});
+    if (found.empty() || found.back().id != id) {
+      Agent agent;
+      agent.id = id;
+      agent.person = select.column_text(1);
+      if (!select.column_is_null(6)) agent.person_name = select.column_text(6);
+      agent.name = select.column_text(2);
+      agent.connected_ns = select.column_integer(3);
+      agent.ends_ns = select.column_integer(4);
+      found.push_back(std::move(agent));
+    }
     if (!select.column_is_null(5))
       found.back().mailboxes.push_back(select.column_text(5));
   }
@@ -337,7 +342,7 @@ Grant refresh_agent(const std::string &refresh, const std::string &client_id,
     db::Stmt select(db::control(),
                     "SELECT id, ends_ns, client_id, refresh_hash, last_hash, "
                     "refreshed_ns FROM agents WHERE own_hash = ? AND "
-                    "own_hash != '' AND ends_ns > ?");
+                    "ends_ns > ?");
     if (!select) return Grant::Failed;
     if (!select.text(1, own_hash).integer(2, now_ns).row())
       return select.failed() ? Grant::Failed : Grant::Refused;
@@ -376,10 +381,9 @@ Grant refresh_agent(const std::string &refresh, const std::string &client_id,
 Lookup agent_of(const std::string &access, int64_t now_ns, AgentCaller &agent) {
   if (!agents_on() || !shaped(access, k_access, k_hex)) return Lookup::Missing;
   const std::string hash = hash_of(access);
-  db::Stmt select(
-      db::control(),
-      "SELECT id, person, name FROM agents WHERE access_hash = ?1 "
-      "AND access_hash != '' AND access_until_ns > ?2 AND ends_ns > ?2");
+  db::Stmt select(db::control(),
+                  "SELECT id, person, name FROM agents WHERE access_hash = ?1 "
+                  "AND access_until_ns > ?2 AND ends_ns > ?2");
   if (!select) return Lookup::Failed;
   if (!select.text(1, hash).integer(2, now_ns).row())
     return select.failed() ? Lookup::Failed : Lookup::Missing;

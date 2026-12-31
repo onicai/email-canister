@@ -46,8 +46,9 @@ bool set_agents_on(bool on);
 
 struct Agent {
   int64_t id{0};
-  std::string person; // the principal it belongs to
-  std::string name;   // as they named it
+  std::string person;                     // the principal it belongs to
+  std::optional<std::string> person_name; // what an admin calls them
+  std::string name;                       // as its person named it
   int64_t connected_ns{0};
   int64_t ends_ns{0};
   std::vector<std::string> mailboxes; // the local parts, by address
@@ -72,9 +73,10 @@ std::string remove_agent_mailbox(const std::string &person, int64_t id,
 std::string remove_agent(const std::optional<std::string> &person, int64_t id);
 
 // Takes from the agents each mailbox that their person can no longer open, and
-// deletes the agents of who can open none. For whatever ends a membership, or
-// disables or purges a mailbox: these ends are for good, so that adding the
-// person again, or enabling the mailbox, gives no agent anything.
+// deletes the agents of who can open none. For whatever ends a membership or
+// disables a mailbox, as only a disabled one is purged. These ends are for
+// good: adding the person again, or enabling the mailbox, gives no agent
+// anything.
 bool drop_orphan_agents();
 
 // 32 bytes that nobody can predict, for one call only

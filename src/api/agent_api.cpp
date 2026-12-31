@@ -28,7 +28,7 @@ CandidType agent_value(const store::Agent &agent) {
   r.append("id", nat64(agent.id));
   r.append("name", CandidTypeText{agent.name});
   r.append("person", CandidTypePrincipal{agent.person});
-  r.append("person_name", CandidTypeOptText{store::name_of(agent.person)});
+  r.append("person_name", CandidTypeOptText{agent.person_name});
   r.append("mailboxes", CandidTypeVecText{agent.mailboxes});
   r.append("connected_ns", nat64(agent.connected_ns));
   r.append("ends_ns", nat64(agent.ends_ns));
