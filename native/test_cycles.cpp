@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "api.h"
@@ -243,11 +242,10 @@ void test_who_may() {
   TRAPS(test, add_cycles, report_args(0), PAYER, only);
   TRAPS(test, set_payer, named, USER_B, "controllers only");
   begin(test);
-  for (const std::string &caller : {CONTROLLER, USER_B, ANONYMOUS})
-    for (const auto &[method, name, args] :
-         {std::tuple{add_cycles, "add_cycles", report_args(0)},
-          std::tuple{return_cycles, "return_cycles", return_args(1, k_t)}})
-      native::traps(test, method, name, args, caller, only);
+  for (const std::string &caller : {CONTROLLER, USER_B, ANONYMOUS}) {
+    TRAPS(test, add_cycles, report_args(0), caller, only);
+    TRAPS(test, return_cycles, return_args(1, k_t), caller, only);
+  }
   // An argument of an earlier caller may have more in it
   CALL(test, set_payer,
        "(record { payer = opt principal \"" + PAYER +
