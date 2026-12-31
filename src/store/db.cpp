@@ -452,7 +452,7 @@ CREATE TABLE agents(
   own_hash TEXT UNIQUE, -- of the part that all its refresh tokens share
   refresh_hash TEXT NOT NULL DEFAULT '',
   last_hash TEXT NOT NULL DEFAULT '', -- of the refresh token used last
-  refreshed_ns INTEGER NOT NULL DEFAULT 0 -- when it was used first
+  refreshed_ns INTEGER NOT NULL DEFAULT 0 -- when it was used, or 0 once it was used again for a lost answer
 );
 CREATE TABLE agent_mailboxes(
   agent_id INTEGER NOT NULL,
