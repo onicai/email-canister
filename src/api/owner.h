@@ -187,16 +187,16 @@ inline void require_batch(const std::vector<uint64_t> &ids) {
   if (ids.size() > k_max_batch) IC_API::trap("too many messages at once");
 }
 
-// The id of the message that the member sent as this client_id before, deleted
-// since or not: a retry is answered with it. Traps when it went from another
+// The id of the message that the member sent as this client_id before, to
+// answer a retry: within the dedupe window, deleted since or not, and later for
+// as long as the mailbox has it. Traps when it went from another
 // mailbox of theirs: the first try may have gone out, and a message cannot be
 // recalled. Defined in outbox_api.cpp.
 std::optional<int64_t> already_sent(const store::Mailbox &box,
                                     const store::NewOutbox &message);
 
 // Queues the message from the mailbox, as the member `message.sent_by`, and
-// replies its id; a client_id the member used before replies that
-// message's id instead. Traps when it cannot be queued.
+// replies its id, or the one of already_sent. Traps when it cannot be queued.
 // Defined in outbox_api.cpp.
 int64_t queue_message(const store::Mailbox &box,
                       const store::NewOutbox &message);
