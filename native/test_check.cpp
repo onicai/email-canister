@@ -36,7 +36,7 @@ void file_exec(const std::string &test, const std::string &local,
 
 // Natively no timer runs the pump: each mailbox's upgrade is called by hand
 void upgrade_now(const std::string &test) {
-  for (int id = 1; id <= 40; ++id) // more than the tests make
+  for (int id = 1; id <= 80; ++id) // more than the tests make
     CALL(test, ingest_upgrade_file, "(" + std::to_string(id) + ")", SELF);
 }
 
