@@ -202,13 +202,15 @@ def test__cycles_go_back_to_the_payer(counting: Deployment) -> None:
     seen = deployment.report(3 * T)
     assert abs(seen.came_in - before) < NEAR and not seen.problem, seen
 
-    # More than there is: what the deployment needs stays
-    rest = deployment.take_back(6, 1000 * T)
-    assert T < rest.sent < 1000 * T and not rest.problem, rest
-    assert abs(rest.got - rest.sent) < HELD, rest
+    # More than there is: what the deployment needs stays, and at most 75T go in a
+    # day. Which of the two is less depends on the tests before.
     reserve = number(call("admin_cycles"), "reserve")
-    left = deployment.cycles(deployment.own)
-    assert reserve < left < reserve + T // 10 + HELD, left
+    spare = deployment.cycles(deployment.own) - reserve - T // 10
+    most = min(spare, 75 * T - first.sent)
+    rest = deployment.take_back(6, 1000 * T)
+    assert T < most - HELD < rest.sent <= most and not rest.problem, (rest, most)
+    assert abs(rest.got - rest.sent) < HELD, rest
+    assert deployment.cycles(deployment.own) > reserve
     assert deployment.take_back(7, T).sent < HELD
     deployment.top_up("20t")
 
