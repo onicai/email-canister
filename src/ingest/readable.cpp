@@ -103,11 +103,47 @@ constexpr Names k_kept[] = {
 // What shows nothing of its content: what the webmail leaves out whole, what a
 // browser shows only when it can't show the element itself, and lists a reader
 // has to open
-constexpr Names k_no_content[] = {
-    "annotation-xml", "audio",   "canvas",   "datalist", "iframe",
-    "meter",          "noembed", "noframes", "noscript", "plaintext",
-    "progress",       "rp",      "script",   "select",   "style",
-    "template",       "title",   "video",    "xmp"};
+constexpr Names k_no_content[] = {"annotation-xml",
+                                  "audio",
+                                  "canvas",
+                                  "datalist",
+                                  "desc",
+                                  "foreignobject",
+                                  "iframe",
+                                  "meter",
+                                  "mi",
+                                  "mn",
+                                  "mo",
+                                  "ms",
+                                  "mtext",
+                                  "noembed",
+                                  "noframes",
+                                  "noscript",
+                                  "plaintext",
+                                  "progress",
+                                  "rp",
+                                  "script",
+                                  "select",
+                                  "selectedcontent",
+                                  "style",
+                                  "template",
+                                  "title",
+                                  "video",
+                                  "xmp"};
+
+// What the webmail's sanitizer asks a form for. It leaves a form out whole that
+// has a field of such a name, which would answer in the form's place.
+constexpr Names k_form_names[] = {"attributes",       "childNodes",
+                                  "getAttributeNode", "hasChildNodes",
+                                  "insertBefore",     "namespaceURI",
+                                  "nodeName",         "nodeType",
+                                  "removeAttribute",  "removeAttributeNode",
+                                  "removeChild",      "setAttribute",
+                                  "textContent"};
+
+// What is directly in one of these, and is no part of a table, a browser puts
+// in front of the table
+constexpr Names k_table_boxes[] = {"table", "tbody", "tfoot", "thead", "tr"};
 
 // Whose content is text up to the end tag
 constexpr Names k_raw[] = {"iframe", "noembed", "noframes", "script",
@@ -184,14 +220,21 @@ constexpr Names k_drawing_html[] = {
     "annotation-xml", "desc", "foreignobject", "mi", "mn", "mo", "ms",
     "mtext",          "title"};
 
+constexpr Names k_collected[] = {"id", "media", "name", "title", "type"};
+
 struct Element {
   Styled styled;
   bool kept{true};     // whether the webmail keeps it, and with it its styles
   bool nothing{false}; // shows nothing of its content, whatever its styles
-  bool drawing{false}; // is a drawing or a formula, or in one
-  std::array<Look, 2> look; // without the unsure rules, and with them
-  std::string address;      // a link's
-  size_t from{0};           // the length of the text where it began
+  bool drawing{false}; // is a drawing or a formula, or a part of one
+  bool closed{false};  // details, of which only the summary shows
+  bool had_summary{false}; // details, which show only their first
+  bool summary{false};     // that one
+  // Of what it is in, too:
+  bool drawn{false}; // is in a drawing, and has no style there
+  Look look;
+  std::string address; // a link's
+  size_t from{0};      // the length of the text where it began
 };
 
 bool is_heading(Names tag) {
@@ -353,16 +396,19 @@ public:
     return !failed_;
   }
 
-  Readable read(const StyleSheets &sheets, int64_t work) {
+  // What collect told of the document is for the next, which reads it
+  void continue_from(const Document &first) {
+    work_ = first.work_;
+    no_forms_ = first.no_forms_;
+  }
+
+  Readable read(const StyleSheets &sheets) {
     rules_ = &sheets;
-    work_ = work;
     style_from(0);
     run();
     close_links(0);
     return {std::move(writer_.out), writer_.hidden, failed_ || work_ <= 0};
   }
-
-  int64_t work() const { return work_; }
 
 private:
   std::string_view html_;
@@ -371,6 +417,7 @@ private:
   StyleSheets *sheets_{nullptr}; // to collect, or null while it is read
   const StyleSheets *rules_{nullptr};
   bool failed_{false};
+  bool no_forms_{false}; // a field has one of k_form_names
   int64_t work_{k_max_work};
 
   bool collecting() const { return sheets_ != nullptr; }
@@ -384,40 +431,63 @@ private:
 
   // --- Styles ---
 
-  // The look of the element at `i` in the one before it
+  // The element that the one at `i` is in: the one before it, or what is around
+  // the table that a browser puts it in front of
+  size_t parent_of(size_t i) const {
+    const std::string &tag = open_[i].styled.tag;
+    if (one_of(tag, k_table_parts) || tag == "form") return i - 1;
+    return outside_table(i - 1);
+  }
+
+  // The element at `i`, or the one around its table when it is a table's box
+  size_t outside_table(size_t i) const {
+    if (!one_of(open_[i].styled.tag, k_table_boxes)) return i;
+    for (size_t n = i; n > 1; --n)
+      if (open_[n].styled.tag == "table") return n - 1;
+    return i;
+  }
+
+  // The look of the element at `i` in the one it is in
   void style(size_t i) {
     Element &element = open_[i];
-    const std::array<Look, 2> parent =
-        i > 0 ? open_[i - 1].look : std::array<Look, 2>{};
-    element.look = parent;
+    size_t parent = 0;
+    if (i == 0) element.look = Look{};
+    element.drawn = element.drawing;
+    if (i > 0) {
+      parent = parent_of(i);
+      const Element &before = open_[i - 1];
+      element.look = open_[parent].look;
+      element.drawn = element.drawing || before.drawn;
+      element.look.gone = element.look.gone || before.look.gone ||
+                          (open_[parent].closed && !element.summary);
+    }
+    element.look.gone = element.look.gone || element.nothing;
     // The webmail shows the text of a drawing without the elements in it
-    const bool drawn = std::any_of(
-        open_.begin(), open_.begin() + static_cast<ptrdiff_t>(i) + 1,
-        [](const Element &e) { return e.drawing; });
-    if (!element.kept || drawn) return;
+    if (!element.kept || element.drawn || element.look.gone) return;
     const std::vector<Declaration> hints = hints_of(element.styled);
     std::vector<Declaration> own;
     if (const std::string *css = element.styled.attribute("style")) {
       own = read_declarations(*css);
       work_ -= static_cast<int64_t>(css->size() / 16);
     }
-    const bool rules = !rules_->empty();
-    if (!rules && hints.empty() && own.empty()) return;
-    std::array<Cascade, 2> cascades;
-    if (rules) {
-      std::vector<const Styled *> path;
-      for (size_t n = 0; n <= i; ++n)
+    if (rules_->empty() && hints.empty() && own.empty()) return;
+    Cascade cascade;
+    for (const Declaration &d : hints)
+      cascade.offer(d, 0);
+    if (!rules_->empty()) {
+      std::vector<const Styled *> path{&element.styled};
+      for (size_t n = i; n > 0;) {
+        n = parent_of(n);
         if (open_[n].kept) path.push_back(&open_[n].styled);
+      }
+      std::reverse(path.begin(), path.end());
       work_ -= static_cast<int64_t>(path.size() / 8);
-      rules_->match(path, cascades[0], cascades[1], work_);
+      rules_->match(path, cascade, work_);
     }
-    for (size_t n = 0; n < 2; ++n) {
-      for (const Declaration &d : hints)
-        cascades[n].offer(d, 0);
-      for (const Declaration &d : own)
-        cascades[n].offer(d, StyleSheets::k_inline_weight);
-      element.look[n] = look_of(parent[n], cascades[n]);
-    }
+    for (const Declaration &d : own)
+      cascade.offer(d, StyleSheets::k_inline_weight);
+    const Look around = element.look;
+    element.look = look_of(around, cascade);
   }
 
   void style_from(size_t i) {
@@ -429,11 +499,12 @@ private:
   }
 
   // What the attributes from before CSS ask for, and a browser itself
-  static std::vector<Declaration> hints_of(const Styled &element) {
+  std::vector<Declaration> hints_of(const Styled &element) const {
     std::string css;
     std::vector<Declaration> out;
-    const auto color = [&](const char *name, Property property) {
-      const std::string *value = element.attribute(name);
+    const auto color = [&](const Styled &from, const char *name,
+                           Property property) {
+      const std::string *value = from.attribute(name);
       if (value == nullptr) return;
       if (const auto one = attribute_color(*value)) {
         Declaration d;
@@ -444,8 +515,18 @@ private:
       }
     };
     const std::string &tag = element.tag;
-    if (tag == "a" && element.attribute("href") != nullptr)
+    bool link = false;
+    if (tag == "a" && element.attribute("href") != nullptr) {
       css += "color:#0000ee;";
+      link = true;
+    }
+    if (tag == "mark") css += "background:#ff0;color:#000;";
+    if (tag == "button") css += "background:#efefef;color:#000;font-size:13px;";
+    if (tag == "textarea")
+      css += "background:#fff;color:#000;font-size:13px;white-space:pre-wrap;";
+    if (tag == "pre") css += "white-space:pre;";
+    if (tag == "small" || tag == "sub" || tag == "sup")
+      css += "font-size:smaller;";
     if (element.attribute("hidden") != nullptr ||
         element.attribute("popover") != nullptr ||
         (tag == "dialog" && element.attribute("open") == nullptr))
@@ -458,35 +539,34 @@ private:
         css += std::string(name) + ":0;";
     }
     if (tag == "font") {
-      color("color", Property::Color);
+      color(element, "color", Property::Color);
       if (const std::string *size = element.attribute("size");
           size != nullptr && !size->empty())
         css += "font-size:13px;"; // any size of these can be read
     }
-    if (tag == "body") color("text", Property::Color);
+    if (tag == "body") color(element, "text", Property::Color);
     if (tag == "body" || tag == "table" || tag == "thead" || tag == "tbody" ||
         tag == "tfoot" || tag == "tr" || tag == "td" || tag == "th")
-      color("bgcolor", Property::Background);
+      color(element, "bgcolor", Property::Background);
     if (!css.empty()) {
       std::vector<Declaration> read = read_declarations(css);
       std::move(read.begin(), read.end(), std::back_inserter(out));
     }
+    // The body's color for all links
+    if (link) color(open_[1].styled, "link", Property::Color);
     return out;
   }
 
-  bool shows_text() {
-    if (std::any_of(open_.begin(), open_.end(),
-                    [](const Element &e) { return e.nothing; }))
-      return false;
-    return current().look[0].shows_text() && current().look[1].shows_text();
+  bool shows_text() const {
+    const Element &in = open_.back();
+    return in.look.shows_text() && !in.closed;
   }
 
   // --- Opening and closing ---
 
   // Writes the address of the link at `i`, when a reader sees a text of it
   void end_link(size_t i) {
-    const std::string address = std::move(open_[i].address);
-    open_[i].address.clear();
+    const std::string &address = open_[i].address;
     if (address.empty() || writer_.out.size() <= open_[i].from) return;
     std::string text = writer_.out.substr(open_[i].from);
     text.erase(0, text.find_first_not_of(" \n>|-"));
@@ -515,8 +595,10 @@ private:
         formatting.push_back(std::move(open_[n]));
     }
     open_.erase(open_.begin() + static_cast<ptrdiff_t>(i), open_.end());
-    for (Element &element : formatting)
+    for (Element &element : formatting) {
+      element.from = writer_.out.size(); // a link goes on with its address
       open_.push_back(std::move(element));
+    }
     style_from(i);
     if (lines > 0) writer_.end_block(lines);
     writer_.set_quotes(quotes());
@@ -543,10 +625,15 @@ private:
   }
 
   // The innermost open element that `wanted` takes, unless `stops` takes one
-  // before it. The first two, html and body, are never closed.
+  // before it. The first two, html and body, are never closed. Nothing reaches
+  // out of HTML in a drawing, or takes a part of the drawing for its own.
   template <typename Wanted, typename Stops>
   std::optional<size_t> find(Wanted wanted, Stops stops) const {
     for (size_t i = open_.size(); i-- > 2;) {
+      if (open_[i].drawing) {
+        if (one_of(open_[i].styled.tag, k_drawing_html)) break;
+        continue;
+      }
       if (wanted(open_[i].styled.tag)) return i;
       if (stops(open_[i].styled.tag)) return std::nullopt;
     }
@@ -625,10 +712,8 @@ private:
     if (current().drawing) {
       if (tag != "p" && tag != "br") {
         // Of the drawing's own, or of what the drawing is in
-        for (size_t i = open_.size(); i-- > 2;) {
+        for (size_t i = open_.size(); i-- > 2 && open_[i].drawing;)
           if (open_[i].styled.tag == tag) return close(i);
-          if (!open_[i].drawing) break;
-        }
       } else {
         leave_drawing();
       }
@@ -688,9 +773,19 @@ private:
     }
   }
 
-  static bool is_web_address(const std::string &address) {
+  // Whether the webmail keeps it as a link's: one over http or https, with a
+  // name of a host that a browser takes
+  static bool is_web_address(std::string_view address) {
+    while (!address.empty() && static_cast<unsigned char>(address[0]) <= ' ')
+      address.remove_prefix(1);
     const std::string start = lower(address.substr(0, 8));
-    return start.compare(0, 7, "http://") == 0 || start == "https://";
+    if (start.compare(0, 7, "http://") != 0 && start != "https://")
+      return false;
+    const size_t from = start == "https://" ? 8 : 7;
+    const std::string_view host =
+        address.substr(from, address.find_first_of("/?#\\", from) - from);
+    return !host.empty() &&
+           host.find_first_of(" \"<>^`{|}%") == std::string_view::npos;
   }
 
   void image(const Styled &styled) {
@@ -748,11 +843,28 @@ private:
 
     Element element;
     element.kept = one_of(tag, k_kept);
-    element.nothing = one_of(tag, k_no_content);
+    element.nothing = one_of(tag, k_no_content) || (tag == "form" && no_forms_);
     element.styled.tag = tag;
     element.styled.attributes = std::move(attributes);
     set_classes(element.styled);
-    if (!collecting()) {
+    element.closed =
+        tag == "details" && element.styled.attribute("open") == nullptr;
+    if (tag == "summary" && current().closed) {
+      element.summary = !current().had_summary;
+      current().had_summary = true;
+    }
+    if (collecting()) {
+      for (const char *name : {"id", "name"}) {
+        const std::string *value = element.styled.attribute(name);
+        no_forms_ =
+            no_forms_ || (value != nullptr && one_of(*value, k_form_names));
+      }
+    } else {
+      // The webmail takes the address off a link that it does not open
+      if (const std::string *href = element.styled.attribute("href");
+          tag == "a" && href != nullptr && !is_web_address(*href))
+        std::erase_if(element.styled.attributes,
+                      [](const Attribute &one) { return one.name == "href"; });
       if (const int lines = lines_around(tag); lines > 0)
         writer_.end_line(lines);
       if (tag == "br") line_break();
@@ -772,7 +884,7 @@ private:
                                                 c == ' ';
                                        }),
                         address.end());
-          if (is_web_address(address)) element.address = std::move(address);
+          element.address = std::move(address);
         }
         element.from = writer_.out.size();
       }
@@ -788,9 +900,14 @@ private:
             std::none_of(open_.begin(), open_.end(),
                          [](const Element &e) { return e.nothing; });
         const std::string *media = element.styled.attribute("media");
-        if (counts)
+        const std::string *type = element.styled.attribute("type");
+        const bool css =
+            type == nullptr || type->empty() || lower(*type) == "text/css";
+        if (counts && css)
           failed_ = !sheets_->add(std::string(html_.substr(i, content - i)),
-                                  media == nullptr ? "" : *media);
+                                  media == nullptr ? "" : *media,
+                                  // One of several that a reader may choose
+                                  element.styled.attribute("title") != nullptr);
       } else if (tag == "title" || tag == "noembed" || tag == "noframes" ||
                  tag == "xmp") {
         writer_.text(html_.substr(i, end - i), false, false);
@@ -878,8 +995,8 @@ private:
       if (std::any_of(out.begin(), out.end(),
                       [&](const Attribute &a) { return a.name == one.name; }))
         continue;
-      // No other value matters to the style sheets
-      if (!collecting() || one.name == "media")
+      // No other value matters before the text is read
+      if (!collecting() || one_of(one.name, k_collected))
         one.value =
             decoded(html_.substr(at.value, at.value_end - at.value), true);
       out.push_back(std::move(one));
@@ -890,12 +1007,11 @@ private:
 
   void add_text(std::string_view raw) {
     if (collecting() || raw.empty()) return;
-    const bool pre =
-        std::any_of(open_.begin(), open_.end(), [](const Element &e) {
-          return e.styled.tag == "pre" || e.styled.tag == "listing" ||
-                 e.styled.tag == "textarea";
-        });
-    writer_.text(decoded(raw, false), shows_text(), pre);
+    // Text in a table and in no cell of it is in front of the table
+    const Element &around = open_[outside_table(open_.size() - 1)];
+    writer_.text(decoded(raw, false),
+                 shows_text() && around.look.shows_text() && !around.closed,
+                 current().look.pre);
   }
 
   void run() {
@@ -953,12 +1069,10 @@ std::string escaped(std::string_view text) {
   return out;
 }
 
-bool has_style_sheet(std::string_view html) {
-  const std::string_view tag = "<style";
+bool has_tag(std::string_view html, std::string_view name) {
   for (size_t i = html.find('<'); i != std::string_view::npos;
        i = html.find('<', i + 1))
-    if (html.size() - i >= tag.size() &&
-        strncasecmp(html.data() + i, tag.data(), tag.size()) == 0)
+    if (is_tag(html.data(), i, html.size(), name.data(), name.size(), 0) != 0)
       return true;
   return false;
 }
@@ -967,13 +1081,13 @@ bool has_style_sheet(std::string_view html) {
 
 Readable read_html(std::string_view html) {
   StyleSheets sheets;
-  int64_t work = k_max_work;
-  if (has_style_sheet(html)) {
+  Document document(html);
+  if (has_tag(html, "style") || has_tag(html, "form")) {
     Document first(html);
     if (!first.collect(sheets)) return {"", 0, true};
-    work = first.work();
+    document.continue_from(first);
   }
-  return Document(html).read(sheets, work);
+  return document.read(sheets);
 }
 
 Readable read_plain(std::string_view text) {

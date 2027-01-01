@@ -83,7 +83,8 @@ void test_rights() {
       "--b\r\nContent-Type: image/png; name*0*=utf-8''bild-%C3%A4;"
       "\r\n name*1=.png\r\nContent-Transfer-Encoding: base64\r\n"
       "Content-Disposition: attachment\r\n\r\nAAAA\r\nAAAA\r\n"
-      "--b\r\nContent-Type: message/rfc822\r\n\r\nSubject: old\r\n\r\ninner\r\n"
+      "--b\r\nContent-Type: message/rfc822\r\n"
+      "Content-Disposition: attachment\r\n\r\nSubject: old\r\n\r\ninner\r\n"
       "--b\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\n"
       "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:e1\r\n"
       "DTSTAMP:20270101T000000Z\r\nORGANIZER:mailto:ann@sender.example\r\n"
@@ -130,6 +131,63 @@ void test_rights() {
     refused(args(access, "siskin", uid, 2), "the message has 1");
     const std::string queued = deliver(test, "text/plain", "later", false);
     refused(args(access, "siskin", queued), "not processed yet");
+  }
+  {
+    const std::string test = "a forwarded mail is read as the webmail shows it";
+    const auto forwarded = [&](const std::string &fields,
+                               const std::string &more) {
+      const std::string id = deliver(
+          test, "multipart/mixed; boundary=b",
+          "--b\r\nContent-Type: text/html\r\n\r\n<p class=a>secret</p>See:\r\n"
+          "--b\r\nContent-Type: message/rfc822\r\n" +
+              fields +
+              "\r\nFrom: Zoe <zoe@old.example>\r\nSubject: Old\r\n"
+              "Content-Type: text/html\r\n\r\n"
+              "<style>.a{display:none}</style>inner\r\n" +
+              more + "--b--\r\n");
+      return CALL(test, dev_agent_read, args(access, "siskin", id), ANONYMOUS);
+    };
+    const std::string shown = forwarded("", "");
+    expect(test, shown,
+           "\"See:\\nFrom: Zoe <zoe@old.example>\\nSubject: Old\\n\\ninner\"");
+    expect_not(test, shown, "message/rfc822");
+    for (const auto &[fields, more] :
+         std::vector<std::pair<std::string, std::string>>{
+             {"Content-Disposition: attachment\r\n", ""},
+             {"Content-Disposition: other\r\n", ""},
+             {"Content-Transfer-Encoding: base64\r\n", ""},
+             {"", "--b\r\nContent-Type: message/delivery-status\r\n\r\n"
+                  "Action: failed\r\n"}}) {
+      const std::string got = forwarded(fields, more);
+      expect_not(test, got, "inner");
+      expect(test, got, "message/rfc822");
+    }
+  }
+  {
+    const std::string test = "what an invitation says";
+    const auto says = [&](const std::string &method, const std::string &lines) {
+      const std::string id =
+          deliver(test, "text/calendar; method=" + method,
+                  "BEGIN:VCALENDAR\r\nMETHOD:" + method +
+                      "\r\nBEGIN:VEVENT\r\nUID:e2\r\n"
+                      "DTSTAMP:20270101T000000Z\r\n"
+                      "ORGANIZER:mailto:ann@sender.example\r\n" +
+                      lines + "END:VEVENT\r\nEND:VCALENDAR\r\n");
+      return CALL(test, dev_agent_read, args(access, "siskin", id), ANONYMOUS);
+    };
+    expect(test,
+           says("REQUEST", "DTSTART:20270102T090000Z\r\nDURATION:PT1H\r\n"
+                           "SUMMARY:Tea\r\n"),
+           "\"Tea |  | ann@sender.example | 20270102T090000Z |  | "
+           "lasts P0DT3600S\"");
+    expect(test,
+           says("CANCEL", "RECURRENCE-ID:20270109T090000Z\r\n"
+                          "DTSTART:20270109T090000Z\r\nSUMMARY:Tea\r\n"
+                          "LOCATION:Room 1\r\nSTATUS:CANCELLED\r\n"),
+           "\"Tea | Room 1 | ann@sender.example | 20270109T090000Z |  | "
+           "canceled for all | only 20270109T090000Z\"");
+    expect(test, says("CANCEL", "SUMMARY:Tea\r\n"),
+           "\"Tea |  | ann@sender.example |  |  | canceled\"");
   }
   {
     const std::string test = "a mail longer than a page";

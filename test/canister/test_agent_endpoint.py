@@ -319,7 +319,7 @@ def test__what_an_agents_calls_cost(origin: str, capsys: Any) -> None:
         rows.append((f"read_mail of {size // KB} KB, {read['pages']} pages", spent))
         assert len(read["text"].encode()) <= 40_000
         last, _ = ask("read_mail", {"id": ids[f"Size {size}"], "page": read["pages"]})
-        assert last["text"].endswith("dull mail.")
+        assert last["text"].rstrip().endswith("dull mail.")
     draft = {"to": ["a@b.example"], "subject": "s", "body": "\u00e9" * 50_000}
     _, spent = ask("write_draft", draft)
     rows.append(("write_draft of 100 KB", spent))

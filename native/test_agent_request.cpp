@@ -384,10 +384,9 @@ void test_tokens() {
   store::Random random{};
   random[0] = 77;
   std::string code;
-  expect_equal(test,
-               store::connect_agent(connection, random,
-                                    static_cast<int64_t>(IC_API::time()), code),
-               "");
+  const std::string why = store::connect_agent(
+      connection, random, static_cast<int64_t>(IC_API::time()), code);
+  check(test, why.empty(), why);
   const std::string swap =
       "grant_type=authorization_code&client_id=https%3A%2F%2Fapp.example%2f"
       "client&redirect_uri=https%3A%2F%2Fapp.example%2Fback%3Fx%3D1&"

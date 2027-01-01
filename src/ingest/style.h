@@ -7,7 +7,6 @@
 
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -22,18 +21,48 @@ namespace ingest {
 struct Color {
   double red{0}, green{0}, blue{0}; // 0 to 255
   double alpha{1};
+  bool current{false}; // "currentcolor": the element's own, and not these
+
+  bool operator==(const Color &) const = default;
 };
 
 enum class Property : uint8_t {
+  // Each of these hides the text by itself
   Display,
   ContentVisibility,
+  Clip,
+  ClipPath,
+  Transform,
+  Scale,
+  Translate,
+  Rotate,
+  Filter,
+  Mask,
+  Blend,
+  Masking, // of the characters, as in a password
+  OffsetPath,
+  Animation,
+  ColorScheme,
+  LetterSpacing,
+  FontSizeAdjust,
+  Stroke,
+  Contain,
+  Content,
+  All,
+  // These with others, or by how much
   Visibility,
   Opacity,
+  Zoom,
   FontSize,
+  LineHeight,
+  WhiteSpace,
   Color,
   Fill, // of the text, in place of its color
   Background,
   BackgroundImage,
+  BackgroundSize,
+  BackgroundPosition,
+  BackgroundClip,
   Width,
   Height,
   MaxWidth,
@@ -47,10 +76,6 @@ enum class Property : uint8_t {
   MarginLeft,
   MarginTop,
   TextIndent,
-  Clip,
-  ClipPath,
-  Transform,
-  Filter,
   Count
 };
 
@@ -71,6 +96,7 @@ struct Declaration {
   double number{0};
   std::vector<Color> colors;
   bool important{false};
+  bool unsure{false}; // whether a browser takes it can't be told
 };
 
 // The declarations of a style attribute that matter here
@@ -94,30 +120,49 @@ struct Styled {
   const std::string *attribute(std::string_view name) const;
 };
 
-// What counts of the declarations for one element, the strongest of each
-// property
+// What is declared for one element, from the weakest to the strongest of equal
+// weight. Whatever is unsure is held against the text both ways: it counts
+// beside what it may override, and beside anything else that is unsure.
 class Cascade {
 public:
-  void offer(const Declaration &declaration, uint64_t weight);
-  const Declaration *of(Property property) const {
-    return best_[static_cast<size_t>(property)];
-  }
+  // `rule` tells the rules apart: what one of them declares goes together
+  void offer(const Declaration &declaration, uint64_t weight, size_t rule = 0,
+             bool unsure = false);
+
+  struct Offer {
+    const Declaration *declaration;
+    uint64_t weight;
+    size_t rule;
+    bool unsure;
+  };
+  // Those that may count, in the order they were offered
+  std::vector<Offer> candidates() const;
 
 private:
-  static constexpr size_t k_count = static_cast<size_t>(Property::Count);
-  std::array<const Declaration *, k_count> best_{};
-  std::array<uint64_t, k_count> weights_{};
+  std::vector<Offer> offers_;
 };
 
-// How the text in an element looks
-struct Look {
-  bool gone{false};      // and so is all in it, whatever its own style
-  bool invisible{false}; // unless an element in it is visible again
-  double opacity{1};
-  double font_px{16};
+// The colors of a text, and behind it
+struct Palette {
   Color color;
   std::optional<Color> fill;
   std::vector<Color> behind{{255, 255, 255, 1}}; // any of these
+
+  bool shows() const;
+  bool operator==(const Palette &) const = default;
+};
+
+// How the text in an element looks, at its worst
+struct Look {
+  bool gone{false};      // and so is all in it, whatever its own style
+  bool invisible{false}; // unless an element in it is visible again
+  bool cut{false};       // what does not fit in a box around it is not shown
+  bool flat{false};      // its lines have no height
+  bool pre{false};       // its spaces and line ends are kept
+  double opacity{1};
+  double scale{1}; // of its size
+  double font_px{16};
+  std::vector<Palette> palettes{Palette{}}; // each that it may have
 
   bool shows_text() const;
 };
@@ -125,20 +170,19 @@ struct Look {
 Look look_of(const Look &parent, const Cascade &cascade);
 
 // The style sheets of a mail. A rule whose selector or condition is not
-// understood is unsure: a text shows only if it does with these rules and
-// without them.
+// understood is unsure.
 class StyleSheets {
 public:
-  // `media` is the element's attribute. False when the sheet is too complex to
-  // be read: the mail's text can't be told from what it hides then.
-  bool add(const std::string &css, const std::string &media);
+  // `media` is the element's attribute, and `unsure` whether a browser may
+  // leave the sheet out. False when the sheet is too complex to be read: the
+  // mail's text can't be told from what it hides then.
+  bool add(const std::string &css, const std::string &media, bool unsure);
   bool empty() const { return rules_.empty(); }
 
   // Offers what the rules say of the last element of `path`, which goes from
-  // the root down: to `sure` without the unsure rules, to `all` with them.
-  // Takes what it did from `work`, and stops when none is left.
-  void match(const std::vector<const Styled *> &path, Cascade &sure,
-             Cascade &all, int64_t &work) const;
+  // the root down. Takes what it did from `work`, and stops when none is left.
+  void match(const std::vector<const Styled *> &path, Cascade &cascade,
+             int64_t &work) const;
 
   // Stronger than any rule but an important one
   static constexpr uint64_t k_inline_weight = 1ULL << 61;
@@ -146,7 +190,8 @@ public:
 private:
   struct Test { // of an attribute
     std::string name, value;
-    char compare{0}; // as the character before '=', '=' for the whole, or 0
+    char compare{0};  // as the character before '=', '=' for the whole, or 0
+    bool fold{false}; // capitals are as small letters
   };
   struct Compound { // as in td.wide[align]
     std::string tag;
@@ -172,10 +217,13 @@ private:
     bool unsure{false};
   };
 
-  bool read_block(std::string_view css, bool unsure, const Selectors *parents,
+  // How far a rule is understood. One that is Ahead is unsure, and so is what
+  // it is stronger than
+  enum class Trust : uint8_t { Sure, Unsure, Ahead };
+  bool read_block(std::string_view css, Trust trust, const Selectors *parents,
                   int depth);
   void add_rules(const Selectors &selectors,
-                 std::vector<Declaration> declarations, bool unsure);
+                 std::vector<Declaration> declarations, Trust trust);
   static Selectors read_selectors(std::string_view text);
   static bool read_selector(std::string_view text, Selector &out,
                             Selectors &list);

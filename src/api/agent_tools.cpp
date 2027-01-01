@@ -240,6 +240,9 @@ std::string invitation_value(const AgentMail &mail) {
                           {"organizer", json::quoted(one.organizer)},
                           {"starts", json::quoted(one.starts)},
                           {"ends", json::quoted(one.ends)},
+                          {"lasts", json::quoted(one.lasts)},
+                          {"only_date", json::quoted(one.date)},
+                          {"for_all_guests", one.for_all ? "true" : "false"},
                           {"repeats", one.repeats ? "true" : "false"}});
 }
 
@@ -329,7 +332,7 @@ const std::string &list() {
            "read_mail", "Read a mail",
            "Gives a mail's text, sender, recipients, times, the names of its "
            "attachments, and the invitation in it. A long text comes in "
-           "pages. Text that the sender hid from readers is left out. Reading "
+           "pages. Text that the sender hid from readers is left out, as far as that can be told. Reading "
            "does not mark the mail as read.",
            std::string(k_mailbox_schema) +
                R"(,"id":{"type":"integer","minimum":1,"description":"The mail's id in this mailbox, from list_mails or search_mails"},"page":{"type":"integer","minimum":1,"description":"The page of the text, 1 when left out"})",
