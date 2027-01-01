@@ -82,6 +82,10 @@ void test_text() {
            "https://bank.example <https://evil.example>"},
           {"<a href=\"https://evil%2Eexample\">https://bank.example</a>",
            "https://bank.example <https://evil%2Eexample>"},
+          {"<td style=\"height:1px\"><img src=x alt=\"Code 1\"></td>",
+           "[Image: Code 1]"},
+          {"<img alt=a width=1e5 height=\"100%\">", ""},
+          {"<img alt=a width=\"1%\" height=200>", "[Image: a]"},
           {"<img alt=a/><img alt='b>'/>", "[Image: a/][Image: b>]"},
           {"<ul><li hidden>secret<li>seen</ul>", "- seen"},
           {"", ""},
@@ -159,6 +163,39 @@ void test_hidden() {
       "</div>seen",
       "<p style=\"height:0;background:#000;color:#fff\">secret</p>seen",
       "<p style=\"height:4px;overflow:hidden\">secret</p>seen",
+      // Old names
+      "<p style=\"-webkit-opacity:0\">secret</p>seen",
+      "<p style=\"-webkit-margin-start:-9999px\">secret</p>seen",
+      "<p style=\"-webkit-logical-height:0;overflow:hidden\">secret</p>seen",
+      // Escapes and comments in a word
+      "<p style=\"color:#f\\39 f9f9\">secret</p>seen",
+      "<p style=\"font-size:0;font-size:16\\65 0px\">secret</p>seen",
+      "<p style=\"lin\\65-height:0;overflow:hidden\">secret</p>seen",
+      "<p style=\"color:#fff;color:rgb/**/(0,0,0)\">secret</p>seen",
+      "<p style=\"font-size:0;font-size:16/**/\\70x\">secret</p>seen",
+      "<p style=\"color:#fff;x:#url(a ');color:#000;y:')\">secret</p>seen",
+      "<p style=\"font-size:0;font:oblique 10deg/16px a\">secret</p>seen",
+      "<p style=\"font-size:0;font:oblique 0 16px a\">secret</p>seen",
+      "<p style=\"font-size:0;font:oblique 100deg 16px a\">secret</p>seen",
+      // Many small steps
+      "<p style=\"transform:translateX(-199px) translateX(-199px)\">secret</p>"
+      "seen",
+      "<p style=\"transform:translateX(-199px) matrix(1,0,0,1,-199,0)\">secret"
+      "</p>seen",
+      "<p style=\"transform:skew(0,89deg)\">secret</p>seen",
+      "<p style=\"color:#999;filter:brightness(1.2) brightness(1.2) "
+      "brightness(1.2)\">secret</p>seen",
+      // What only seems to be a link
+      "<div style=\"color:#fff\"><a href=\"https://a b/\">secret</a></div>seen",
+      "<div style=\"color:#fff\"><a href=\"https://a%20b/\">secret</a></div>"
+      "seen",
+      "<div style=\"color:#fff\"><a href=\"https://@/\">secret</a></div>seen",
+      // The first of a name counts, also when it is left out
+      "<div style=\"color:#fff\"><font color=\"a:0\" color=\"#000\">secret"
+      "</font></div>seen",
+      "<details open=\"a:b\" open>secret</details>seen",
+      "<details open=\"data:x\">secret</details>seen",
+      "<details open=\"&nbsp;a:b\">secret</details>seen",
       // Both pale and nearly transparent
       "<p style=\"color:#e0e0e0;opacity:.2\">secret</p>seen",
       "<p style=\"color:#aaa;filter:brightness(1.5)\">secret</p>seen",
@@ -374,6 +411,14 @@ void test_style_sheets() {
       ".a{display:none}.a,[class=]{display:block}",
       ".a{display:none}@media only (min-width:1px){.a{display:block}}",
       ".a{.x + &{display:none}}",
+      ".x{body & .a{color:#fff}}",
+      ".x{& + .a:not(&){display:none}}",
+      ".a{&,.y{display:none}}",
+      ".y{&,.a{display:none}}",
+      ".a{.y &,& .z{display:none}}",
+      ".a{display:none}.a,p/**/q{display:block}",
+      ".a{display:none}.a,::link{display:block}",
+      ".a{display:none}.a,[class=1]{display:block}",
       ".a{color:#000;.x &{color:#fff}}",
       "[class~='b']{display:none}",
   };
@@ -465,6 +510,11 @@ void test_shown() {
           "{color:inherit!important}</style>seen",
           "<mark>seen</mark>",
           // As newsletters have it
+          "<div style=\"overflow:hidden\"><table style=\"height:1px;"
+          "background:#06c;color:#fff\"><tr><td>seen</td></tr></table></div>",
+          "<style>.card{& h1, & h2{color:red}}</style>seen",
+          "<style>.card{&:hover, .dark &{color:red}}</style>seen",
+          "<p style=\"font:oblique 10deg 16px a\">seen</p>",
           "<div style=\"overflow:hidden\"><table><tr><td style=\"height:1px;"
           "background:#06c;color:#fff\">seen</td></tr></table></div>",
           "<td width=1 style=\"width:1px\">seen</td>",
@@ -596,6 +646,9 @@ void test_hostile() {
        repeated(repeated("<div>", 500) + "<a href=\"https://a.example/" +
                     std::string(950, 'a') + "\">x" + repeated("</div>", 600),
                 size)},
+      {"nested rules that each count twice", "<style>" + repeated("&,c{", 20) +
+                                                 repeated("x:y;", size) +
+                                                 "</style>" + hide},
       {"many unsure colors",
        [&] {
          std::string out = "<style>";

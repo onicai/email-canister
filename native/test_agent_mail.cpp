@@ -214,8 +214,33 @@ void test_rights() {
            read("text/plain; charset=utf-16be",
                 std::string("\xD8\x3D\xDE\x00\xD8\x3D\0A", 8)),
            "\"text\" = \"\u{1F600}\uFFFDA\"");
-    expect_not(test, read("text/plain; charset=iso-2022-kr", "secret"),
-               "secret");
+    for (const std::string charset : {"iso-2022-kr", "\" iso-2022-kr \""})
+      expect_not(test, read("text/plain; charset=" + charset, "secret"),
+                 "secret");
+    // A long one is read to its end, by pages
+    const std::string rows = "<p class=a>secret</p>" +
+                             std::string(300'000, 'x') +
+                             "<style>.a{display:none}</style>";
+    const std::string id =
+        deliver(test, "text/html; charset=utf-16le", wide(rows, false));
+    expect_not(
+        test, CALL(test, dev_agent_read, args(access, "siskin", id), ANONYMOUS),
+        "secret");
+    std::string han;
+    for (int i = 0; i < 100'000; ++i)
+      han += "N\x2D"; // U+4E2D
+    const std::string last = deliver(test, "text/plain; charset=utf-16be", han);
+    expect(test,
+           CALL(test, dev_agent_read, args(access, "siskin", last), ANONYMOUS),
+           "pages = 8");
+    // An empty HTML counts beside a plain part
+    expect(
+        test,
+        read("multipart/mixed; boundary=a",
+             "--a\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n" +
+                 choice("", "") +
+                 "--a\r\nContent-Type: text/plain\r\n\r\nHello\r\n--a--\r\n"),
+        "\"text\" = \"Hello\"");
   }
   {
     const std::string test = "what an invitation says";

@@ -110,6 +110,7 @@ std::optional<Color> attribute_color(std::string_view text);
 struct Attribute {
   std::string name; // in lower case
   std::string value;
+  bool refused{false}; // the webmail leaves it out for its value
 };
 
 // An element as a selector sees it

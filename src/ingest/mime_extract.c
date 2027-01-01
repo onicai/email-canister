@@ -481,43 +481,50 @@ static void read_attachment(struct mailmime *mime, const Walk *walk) {
   free(name);
 }
 
-static void append_utf8(Text *text, unsigned int cp) {
-  char c[4];
+// Writes the character at `out`, and returns its length
+static size_t put_utf8(char *out, unsigned int cp) {
   size_t n = 0;
   if (cp < 0x80) {
-    c[n++] = (char)cp;
-  } else if (cp < 0x800) {
-    c[n++] = (char)(0xC0 | (cp >> 6));
-  } else if (cp < 0x10000) {
-    c[n++] = (char)(0xE0 | (cp >> 12));
-    c[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-  } else {
-    c[n++] = (char)(0xF0 | (cp >> 18));
-    c[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
-    c[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    out[n++] = (char)cp;
+    return n;
   }
-  if (cp >= 0x80) c[n++] = (char)(0x80 | (cp & 0x3F));
-  text_append(text, c, n);
+  if (cp < 0x800) {
+    out[n++] = (char)(0xC0 | (cp >> 6));
+  } else if (cp < 0x10000) {
+    out[n++] = (char)(0xE0 | (cp >> 12));
+    out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+  } else {
+    out[n++] = (char)(0xF0 | (cp >> 18));
+    out[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+  }
+  out[n++] = (char)(0x80 | (cp & 0x3F));
+  return n;
 }
 
 // Decodes, for the reader, the charsets that charconv_buffer() lacks and the
 // webmail has: UTF-16, and those that browsers refuse and show as one U+FFFD.
-// Returns whether it is one of them
-static int decode_other(const char *charset, const char *bytes, size_t length,
-                        Text *out) {
+// Returns the text, or NULL when it is none of them or there is no memory
+static char *decode_other(const char *charset, const char *bytes, size_t length,
+                          size_t *decoded) {
   static const char *const refused[] = {"iso-2022-kr", "csiso2022kr",
                                         "iso-2022-cn", "iso-2022-cn-ext",
                                         "hz-gb-2312",  "replacement"};
   for (size_t i = 0; i < sizeof refused / sizeof *refused; i++)
     if (strcasecmp(charset, refused[i]) == 0) {
-      if (length > 0) append_utf8(out, 0xFFFD);
-      return 1;
+      char *out = malloc(4);
+      *decoded = out != NULL && length > 0 ? put_utf8(out, 0xFFFD) : 0;
+      return out;
     }
   const int any = strcasecmp(charset, "utf-16") == 0 ||
                   strcasecmp(charset, "utf16") == 0 ||
                   strcasecmp(charset, "utf_16") == 0;
   int big = strcasecmp(charset, "utf-16be") == 0;
-  if (!any && !big && strcasecmp(charset, "utf-16le") != 0) return 0;
+  if (!any && !big && strcasecmp(charset, "utf-16le") != 0) return NULL;
+  // Two bytes become three at most, and one may be left
+  char *out = malloc(length / 2 * 3 + 4);
+  if (out == NULL) return NULL;
+  size_t n = 0;
   const unsigned char *s = (const unsigned char *)bytes;
   if (any) big = length >= 2 && s[0] == 0xFE && s[1] == 0xFF;
   unsigned int high = 0; // the first half of a pair
@@ -525,17 +532,19 @@ static int decode_other(const char *charset, const char *bytes, size_t length,
     const unsigned int unit = (unsigned int)s[i + !big] << 8 | s[i + big];
     if (i == 0 && unit == 0xFEFF) continue; // it tells the order of the bytes
     if (high != 0 && unit >= 0xDC00 && unit < 0xE000) {
-      append_utf8(out, 0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00));
+      n += put_utf8(out + n,
+                    0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00));
       high = 0;
       continue;
     }
-    if (high != 0) append_utf8(out, 0xFFFD);
+    if (high != 0) n += put_utf8(out + n, 0xFFFD);
     high = unit >= 0xD800 && unit < 0xDC00 ? unit : 0;
     if (high == 0)
-      append_utf8(out, unit >= 0xDC00 && unit < 0xE000 ? 0xFFFD : unit);
+      n += put_utf8(out + n, unit >= 0xDC00 && unit < 0xE000 ? 0xFFFD : unit);
   }
-  if (high != 0 || length % 2 != 0) append_utf8(out, 0xFFFD);
-  return 1;
+  if (high != 0 || length % 2 != 0) n += put_utf8(out + n, 0xFFFD);
+  *decoded = n;
+  return out;
 }
 
 // `group` is the alternative that the part is in, or 0
@@ -591,13 +600,22 @@ static void read_single(struct mailmime *mime, int group, Walk *walk) {
   // 2.4)
   const char *charset = type_parameter(mime->mm_content_type, "charset",
                                        kind == 3 ? "utf-8" : "us-ascii");
-  Text other = {NULL, 0, 0};
-  if (walk->reader != NULL && kind != 3 &&
-      decode_other(charset, bytes, length, &other)) {
+  // A label may have spaces around it
+  char label[32] = "";
+  const size_t from = strspn(charset, " \t");
+  size_t to = strlen(charset);
+  while (to > from && (charset[to - 1] == ' ' || charset[to - 1] == '\t'))
+    to--;
+  if (to - from < sizeof label) memcpy(label, charset + from, to - from);
+  size_t other_length = 0;
+  char *other = walk->reader != NULL && kind != 3
+                    ? decode_other(label, bytes, length, &other_length)
+                    : NULL;
+  if (other != NULL) {
     walk->reader->text(walk->reader->context,
-                       group != 0 ? group : ++walk->groups, kind == 2,
-                       other.data != NULL ? other.data : "", other.length);
-    free(other.data);
+                       group != 0 ? group : ++walk->groups, kind == 2, other,
+                       other_length);
+    free(other);
   } else if (charconv_buffer("utf-8", charset, bytes, length, &utf8,
                              &utf8_length) == MAIL_CHARCONV_NO_ERROR ||
              charconv_buffer("utf-8", "iso-8859-1", bytes, length, &utf8,
