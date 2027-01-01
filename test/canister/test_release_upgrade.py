@@ -179,7 +179,12 @@ def check_agents() -> None:
     assert "on = false" in call("mail_agents", "()", USER_A)
     assert "turned off" in call("dev_agent_connect", connect, USER_A)
     assert call("admin_set_agents", "(true)") == "()"
-    assert '"eca_' in call("dev_agent_connect", connect, USER_A)
+    token = re.search(r'"(eca_\w+)"', call("dev_agent_connect", connect, USER_A))
+    assert token
+    # Mail from before the upgrade
+    first = f'("{token.group(1)}", "alice", 1 : nat64, 1 : nat64)'
+    read = call("dev_agent_read", first, "anonymous")
+    assert "pages = 1" in read and "sender.example" in read, read
     agents = call("mail_agents", "()", USER_A)
     assert 'name = "Helper"' in agents and '"alice"' in agents
     assert call("admin_set_agents", "(false)") == "()"

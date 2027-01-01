@@ -7,6 +7,7 @@
 #include "charconv.h"
 #include "clist.h"
 #include "html_reference.h"
+#include "html_scan.h"
 #include "mailimf.h"
 #include "mailmime.h"
 #include "mailmime_content.h"
@@ -23,6 +24,8 @@
 // attachments and 200 recipients takes about 55,000 steps, and all of them
 // stay far below the instruction limit of a call.
 #define MAX_WORK 5000000
+// Of each of To, Cc and Reply-To, that a reader is told in full
+#define MAX_ADDRESSES 50
 
 typedef struct Text {
   char *data;
@@ -64,76 +67,6 @@ static char *text_finish(Text *text) {
   return text->data;
 }
 
-static int is_html_space(char c) {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-}
-
-static int is_letter(char c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-// Where the tag or declaration that ends at the first '>' from `i` on ends
-static size_t after_bracket(const char *html, size_t i, size_t length) {
-  while (i < length && html[i] != '>')
-    i++;
-  return i < length ? i + 1 : length;
-}
-
-// Where the comment ends whose "<!--" ends at `i`, as a browser reads it: at
-// "-->" or "--!>", at once for "<!-->" and "<!--->", and with the mail when it
-// has no end
-static size_t after_comment(const char *html, size_t i, size_t length) {
-  if (i < length && html[i] == '>') return i + 1;
-  if (i + 1 < length && html[i] == '-' && html[i + 1] == '>') return i + 2;
-  for (; i + 2 < length; i++) {
-    if (html[i] != '-' || html[i + 1] != '-') continue;
-    if (html[i + 2] == '>') return i + 3;
-    if (html[i + 2] == '!' && i + 3 < length && html[i + 3] == '>')
-      return i + 4;
-  }
-  return length;
-}
-
-// Where the tag ends whose name ends at `i`: at the first '>' that is not in
-// a quoted attribute value. A quote elsewhere, as in a name, quotes nothing
-static size_t after_tag(const char *html, size_t i, size_t length) {
-  while (i < length) {
-    if (html[i] == '>') return i + 1;
-    if (is_html_space(html[i]) || html[i] == '/') {
-      i++;
-      continue;
-    }
-    i++; // a name's first character, which may be any, '=' too
-    while (i < length && !is_html_space(html[i]) && html[i] != '/' &&
-           html[i] != '>' && html[i] != '=')
-      i++;
-    while (i < length && is_html_space(html[i]))
-      i++;
-    if (i == length || html[i] != '=') continue;
-    i++;
-    while (i < length && is_html_space(html[i]))
-      i++;
-    if (i < length && (html[i] == '"' || html[i] == '\'')) {
-      const char quote = html[i++];
-      while (i < length && html[i] != quote)
-        i++;
-      if (i < length) i++;
-    } else {
-      while (i < length && !is_html_space(html[i]) && html[i] != '>')
-        i++;
-    }
-  }
-  return length;
-}
-
-static size_t tag_name_length(const char *html, size_t i, size_t length) {
-  const size_t start = i;
-  while (i < length && !is_html_space(html[i]) && html[i] != '/' &&
-         html[i] != '>')
-    i++;
-  return i - start;
-}
-
 static int is_named(const char *name, size_t length, const char *word) {
   return strlen(word) == length && strncasecmp(name, word, length) == 0;
 }
@@ -145,21 +78,6 @@ static int is_unseen(const char *name, size_t length) {
          is_named(name, length, "iframe") ||
          is_named(name, length, "noembed") ||
          is_named(name, length, "noframes");
-}
-
-// Where the end tag of the element `name` ends, from `i` on. Its content is
-// text, in which only that tag means anything: no comment and no other tag
-static size_t after_element(const char *html, size_t i, size_t length,
-                            const char *name, size_t name_length) {
-  for (; i + 2 + name_length < length; i++) {
-    if (html[i] != '<' || html[i + 1] != '/' ||
-        strncasecmp(html + i + 2, name, name_length) != 0)
-      continue;
-    const size_t end = i + 2 + name_length;
-    if (is_html_space(html[end]) || html[end] == '/' || html[end] == '>')
-      return after_tag(html, end, length);
-  }
-  return length;
 }
 
 // Appends the text between two tags, its character references decoded, once.
@@ -310,8 +228,52 @@ static int64_t epoch_seconds(const struct mailimf_date_time *date) {
   return seconds < 0 ? 0 : seconds;
 }
 
-static void read_fields(const struct mailimf_fields *fields, MimeSummary *out) {
+// The field of an address list, as its reader is told it
+typedef struct Addresses {
+  const MimeReader *reader; // or NULL
+  enum MimeField field;
+  int told;
+} Addresses;
+
+static void tell_mailbox(const struct mailimf_mailbox *mailbox,
+                         Addresses *out) {
+  if (mailbox == NULL) return;
+  if (++out->told > MAX_ADDRESSES) {
+    out->reader->address(out->reader->context, out->field, NULL);
+    return;
+  }
+  char *address = read_address(mailbox);
+  char *text = format_sender(mailbox, address);
+  if (text != NULL)
+    out->reader->address(out->reader->context, out->field, text);
+  free(text);
+  free(address);
+}
+
+// The addresses of a list, and those in its groups
+static void tell_addresses(const struct mailimf_address_list *list,
+                           Addresses *out) {
+  if (out->reader == NULL || list == NULL) return;
+  for (clistiter *it = clist_begin(list->ad_list); it != NULL;
+       it = clist_next(it)) {
+    const struct mailimf_address *address = clist_content(it);
+    if (address->ad_type == MAILIMF_ADDRESS_MAILBOX) {
+      tell_mailbox(address->ad_data.ad_mailbox, out);
+      continue;
+    }
+    const struct mailimf_group *group = address->ad_data.ad_group;
+    if (group == NULL || group->grp_mb_list == NULL) continue;
+    for (clistiter *member = clist_begin(group->grp_mb_list->mb_list);
+         member != NULL; member = clist_next(member))
+      tell_mailbox(clist_content(member), out);
+  }
+}
+
+static void read_fields(const struct mailimf_fields *fields, MimeSummary *out,
+                        const MimeReader *reader) {
   if (fields == NULL) return;
+  Addresses to = {reader, MimeTo, 0}, cc = {reader, MimeCc, 0},
+            reply_to = {reader, MimeReplyTo, 0};
   for (clistiter *it = clist_begin(fields->fld_list); it != NULL;
        it = clist_next(it)) {
     const struct mailimf_field *field = clist_content(it);
@@ -337,6 +299,15 @@ static void read_fields(const struct mailimf_fields *fields, MimeSummary *out) {
       out->sent_at_seconds =
           epoch_seconds(field->fld_data.fld_orig_date->dt_date_time);
       break;
+    case MAILIMF_FIELD_TO:
+      tell_addresses(field->fld_data.fld_to->to_addr_list, &to);
+      break;
+    case MAILIMF_FIELD_CC:
+      tell_addresses(field->fld_data.fld_cc->cc_addr_list, &cc);
+      break;
+    case MAILIMF_FIELD_REPLY_TO:
+      tell_addresses(field->fld_data.fld_reply_to->rt_addr_list, &reply_to);
+      break;
     default:
       break;
     }
@@ -357,14 +328,27 @@ static int is_attachment(const struct mailmime *mime) {
   return 0;
 }
 
-// The part's charset, or `absent` when it names none
-static const char *charset_of(const struct mailmime_content *content,
-                              const char *absent) {
+// Whether it is inline, or nothing is said of it
+static int is_inline(const struct mailmime *mime) {
+  if (mime->mm_mime_fields == NULL) return 1;
+  for (clistiter *it = clist_begin(mime->mm_mime_fields->fld_list); it != NULL;
+       it = clist_next(it)) {
+    const struct mailmime_field *field = clist_content(it);
+    if (field->fld_type == MAILMIME_FIELD_DISPOSITION)
+      return field->fld_data.fld_disposition->dsp_type->dsp_type ==
+             MAILMIME_DISPOSITION_TYPE_INLINE;
+  }
+  return 1;
+}
+
+// A parameter of the part's type, or `absent` when it has none by that name
+static const char *type_parameter(const struct mailmime_content *content,
+                                  const char *name, const char *absent) {
   if (content != NULL && content->ct_parameters != NULL) {
     for (clistiter *it = clist_begin(content->ct_parameters); it != NULL;
          it = clist_next(it)) {
       const struct mailmime_parameter *parameter = clist_content(it);
-      if (strcasecmp(parameter->pa_name, "charset") == 0) {
+      if (strcasecmp(parameter->pa_name, name) == 0) {
         return parameter->pa_value;
       }
     }
@@ -408,10 +392,173 @@ static size_t unfold(char *s, size_t length) {
   return out;
 }
 
-static void read_single(const struct mailmime *mime, Text *plain, Text *html,
-                        MimeSummary *out) {
+// What the walk over a message's parts fills
+typedef struct Walk {
+  Text plain, html;
+  MimeSummary *out;
+  const MimeReader *reader; // or NULL
+  int groups;               // the text parts and alternatives seen
+  int forwarded;            // in how many messages in this one the part is
+  int report;               // the message reports on another, which it has
+} Walk;
+
+// A multipart that names no boundary has no parts, and is a text
+static int is_multipart(const struct mailmime_type *type) {
+  return type->tp_type == MAILMIME_TYPE_COMPOSITE_TYPE &&
+         type->tp_data.tp_composite_type->ct_type ==
+             MAILMIME_COMPOSITE_TYPE_MULTIPART;
+}
+
+static const char *type_name(const struct mailmime_type *type) {
+  if (is_multipart(type)) return "multipart";
+  if (type->tp_type != MAILMIME_TYPE_DISCRETE_TYPE) return "message";
+  switch (type->tp_data.tp_discrete_type->dt_type) {
+  case MAILMIME_DISCRETE_TYPE_TEXT:
+    return "text";
+  case MAILMIME_DISCRETE_TYPE_IMAGE:
+    return "image";
+  case MAILMIME_DISCRETE_TYPE_AUDIO:
+    return "audio";
+  case MAILMIME_DISCRETE_TYPE_VIDEO:
+    return "video";
+  case MAILMIME_DISCRETE_TYPE_APPLICATION:
+    return "application";
+  default:
+    return type->tp_data.tp_discrete_type->dt_extension;
+  }
+}
+
+// The size of a part's content: exact but for quoted-printable, which is
+// counted as it was sent
+static size_t content_size(const struct mailmime_data *body) {
+  if (body == NULL || body->dt_type != MAILMIME_DATA_TEXT) return 0;
+  const char *data = body->dt_data.dt_text.dt_data;
+  const size_t length = body->dt_data.dt_text.dt_length;
+  if (!body->dt_encoded || body->dt_encoding != MAILMIME_MECHANISM_BASE64)
+    return length;
+  size_t digits = 0;
+  for (size_t i = 0; i < length; i++)
+    if (is_letter(data[i]) || (data[i] >= '0' && data[i] <= '9') ||
+        data[i] == '+' || data[i] == '/')
+      digits++;
+  return digits * 3 / 4;
+}
+
+// The file name in the part's Content-Disposition, or `absent`
+static const char *disposition_filename(const struct mailmime_fields *fields,
+                                        const char *absent) {
+  if (fields == NULL) return absent;
+  for (clistiter *it = clist_begin(fields->fld_list); it != NULL;
+       it = clist_next(it)) {
+    const struct mailmime_field *field = clist_content(it);
+    if (field->fld_type != MAILMIME_FIELD_DISPOSITION) continue;
+    const clist *parameters = field->fld_data.fld_disposition->dsp_parms;
+    for (clistiter *p = clist_begin(parameters); p != NULL; p = clist_next(p)) {
+      const struct mailmime_disposition_parm *parameter = clist_content(p);
+      if (parameter->pa_type == MAILMIME_DISPOSITION_PARM_FILENAME)
+        return parameter->pa_data.pa_filename;
+    }
+  }
+  return absent;
+}
+
+// Tells the reader of a part that is not read as text
+static void read_attachment(struct mailmime *mime, const Walk *walk) {
+  if (walk->reader == NULL) return;
+  const char *raw =
+      disposition_filename(mime->mm_mime_fields,
+                           type_parameter(mime->mm_content_type, "name", NULL));
+  char *name = raw != NULL ? decode_header(raw) : NULL;
+  const struct mailmime_content *content = mime->mm_content_type;
+  const int message = mime->mm_type == MAILMIME_MESSAGE;
+  const char *type =
+      message || content == NULL ? "message" : type_name(content->ct_type);
+  const char *subtype =
+      message || content == NULL ? "rfc822" : content->ct_subtype;
+  walk->reader->attachment(walk->reader->context, name, type, subtype,
+                           message ? mime->mm_length
+                                   : content_size(mime->mm_data.mm_single));
+  free(name);
+}
+
+// Writes the character at `out`, and returns its length
+static size_t put_utf8(char *out, unsigned int cp) {
+  size_t n = 0;
+  if (cp < 0x80) {
+    out[n++] = (char)cp;
+    return n;
+  }
+  if (cp < 0x800) {
+    out[n++] = (char)(0xC0 | (cp >> 6));
+  } else if (cp < 0x10000) {
+    out[n++] = (char)(0xE0 | (cp >> 12));
+    out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+  } else {
+    out[n++] = (char)(0xF0 | (cp >> 18));
+    out[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+  }
+  out[n++] = (char)(0x80 | (cp & 0x3F));
+  return n;
+}
+
+// Decodes, for the reader, the charsets that charconv_buffer() lacks and the
+// webmail has: UTF-16, and those that browsers refuse and show as one U+FFFD.
+// Returns the text, or NULL when it is none of them or there is no memory
+static char *decode_other(const char *charset, const char *bytes, size_t length,
+                          size_t *decoded) {
+  static const char *const refused[] = {"iso-2022-kr", "csiso2022kr",
+                                        "iso-2022-cn", "iso-2022-cn-ext",
+                                        "hz-gb-2312",  "replacement"};
+  for (size_t i = 0; i < sizeof refused / sizeof *refused; i++)
+    if (strcasecmp(charset, refused[i]) == 0) {
+      char *out = malloc(4);
+      *decoded = out != NULL && length > 0 ? put_utf8(out, 0xFFFD) : 0;
+      return out;
+    }
+  const int any = strcasecmp(charset, "utf-16") == 0 ||
+                  strcasecmp(charset, "utf16") == 0 ||
+                  strcasecmp(charset, "utf_16") == 0;
+  int big = strcasecmp(charset, "utf-16be") == 0;
+  if (!any && !big && strcasecmp(charset, "utf-16le") != 0) return NULL;
+  // Two bytes become three at most, and one may be left
+  char *out = malloc(length / 2 * 3 + 4);
+  if (out == NULL) return NULL;
+  size_t n = 0;
+  const unsigned char *s = (const unsigned char *)bytes;
+  if (any) big = length >= 2 && s[0] == 0xFE && s[1] == 0xFF;
+  unsigned int high = 0; // the first half of a pair
+  for (size_t i = 0; i + 1 < length; i += 2) {
+    const unsigned int unit = (unsigned int)s[i + !big] << 8 | s[i + big];
+    if (i == 0 && unit == 0xFEFF) continue; // it tells the order of the bytes
+    if (high != 0 && unit >= 0xDC00 && unit < 0xE000) {
+      n += put_utf8(out + n,
+                    0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00));
+      high = 0;
+      continue;
+    }
+    if (high != 0) n += put_utf8(out + n, 0xFFFD);
+    high = unit >= 0xD800 && unit < 0xDC00 ? unit : 0;
+    if (high == 0)
+      n += put_utf8(out + n, unit >= 0xDC00 && unit < 0xE000 ? 0xFFFD : unit);
+  }
+  if (high != 0 || length % 2 != 0) n += put_utf8(out + n, 0xFFFD);
+  *decoded = n;
+  return out;
+}
+
+// `group` is the alternative that the part is in, or 0
+static void read_single(struct mailmime *mime, int group, Walk *walk) {
+  Text *plain = &walk->plain, *html = &walk->html;
+  MimeSummary *out = walk->out;
   int kind = text_kind(mime->mm_content_type);
-  if (is_attachment(mime)) {
+  if (walk->reader != NULL && mime->mm_content_type != NULL &&
+      is_multipart(mime->mm_content_type->ct_type))
+    kind = 1;
+  const int file = is_attachment(mime);
+  if (file || kind == 0 || kind == 3) read_attachment(mime, walk);
+  if (kind == 3 && walk->forwarded) return; // not to this one's reader
+  if (file) {
     out->attachments++;
     if (kind != 3) return; // an invitation is one also as an attachment
   }
@@ -451,15 +598,35 @@ static void read_single(const struct mailmime *mime, Text *plain, Text *html,
   size_t utf8_length = 0;
   // iCalendar is in UTF-8 unless it says otherwise (RFC 5545 3.1.4, RFC 6047
   // 2.4)
-  const char *charset =
-      charset_of(mime->mm_content_type, kind == 3 ? "utf-8" : "us-ascii");
-  if (charconv_buffer("utf-8", charset, bytes, length, &utf8, &utf8_length) ==
-          MAIL_CHARCONV_NO_ERROR ||
-      charconv_buffer("utf-8", "iso-8859-1", bytes, length, &utf8,
-                      &utf8_length) == MAIL_CHARCONV_NO_ERROR) {
+  const char *charset = type_parameter(mime->mm_content_type, "charset",
+                                       kind == 3 ? "utf-8" : "us-ascii");
+  // A label may have spaces around it
+  char label[32] = "";
+  const size_t from = strspn(charset, " \t");
+  size_t to = strlen(charset);
+  while (to > from && (charset[to - 1] == ' ' || charset[to - 1] == '\t'))
+    to--;
+  if (to - from < sizeof label) memcpy(label, charset + from, to - from);
+  size_t other_length = 0;
+  char *other = walk->reader != NULL && kind != 3
+                    ? decode_other(label, bytes, length, &other_length)
+                    : NULL;
+  if (other != NULL) {
+    walk->reader->text(walk->reader->context,
+                       group != 0 ? group : ++walk->groups, kind == 2, other,
+                       other_length);
+    free(other);
+  } else if (charconv_buffer("utf-8", charset, bytes, length, &utf8,
+                             &utf8_length) == MAIL_CHARCONV_NO_ERROR ||
+             charconv_buffer("utf-8", "iso-8859-1", bytes, length, &utf8,
+                             &utf8_length) == MAIL_CHARCONV_NO_ERROR) {
     if (kind == 3) {
       // Nothing after a NUL is read: no calendar has one
       if (utf8_length <= MAX_CALENDAR) out->calendar = copy_text(utf8);
+    } else if (walk->reader != NULL) {
+      walk->reader->text(walk->reader->context,
+                         group != 0 ? group : ++walk->groups, kind == 2, utf8,
+                         utf8_length);
     } else if (kind == 1) {
       text_append(plain, utf8, utf8_length);
       text_append(plain, "\n", 1);
@@ -472,27 +639,100 @@ static void read_single(const struct mailmime *mime, Text *plain, Text *html,
   if (decoded != NULL) mmap_string_unref(decoded);
 }
 
-static void walk(const struct mailmime *mime, int depth, Text *plain,
-                 Text *html, MimeSummary *out) {
+static int is_alternative(const struct mailmime *mime) {
+  return mime->mm_content_type != NULL &&
+         strcasecmp(mime->mm_content_type->ct_subtype, "alternative") == 0;
+}
+
+// Whether a part of it, at any depth but in no other message, is a report of a
+// delivery or of abuse. The message in such a one is evidence, and not text
+static int has_report(const struct mailmime *mime, int depth) {
+  if (depth > MAX_DEPTH) return 0;
+  const struct mailmime_content *content = mime->mm_content_type;
+  if (content != NULL && content->ct_subtype != NULL &&
+      (strcasecmp(content->ct_subtype, "delivery-status") == 0 ||
+       strcasecmp(content->ct_subtype, "feedback-report") == 0))
+    return 1;
+  if (mime->mm_type == MAILMIME_MESSAGE && depth == 0 &&
+      mime->mm_data.mm_message.mm_msg_mime != NULL)
+    return has_report(mime->mm_data.mm_message.mm_msg_mime, depth + 1);
+  if (mime->mm_type != MAILMIME_MULTIPLE) return 0;
+  for (clistiter *it = clist_begin(mime->mm_data.mm_multipart.mm_mp_list);
+       it != NULL; it = clist_next(it))
+    if (has_report(clist_content(it), depth + 1)) return 1;
+  return 0;
+}
+
+// Whether the webmail shows the message in this one with its text
+static int is_forwarded(const struct mailmime *mime, const Walk *walk) {
+  if (walk->reader == NULL || walk->report || !is_inline(mime) ||
+      mime->mm_data.mm_message.mm_msg_mime == NULL)
+    return 0;
+  if (mime->mm_mime_fields == NULL) return 1;
+  for (clistiter *it = clist_begin(mime->mm_mime_fields->fld_list); it != NULL;
+       it = clist_next(it)) {
+    const struct mailmime_field *field = clist_content(it);
+    if (field->fld_type != MAILMIME_FIELD_TRANSFER_ENCODING) continue;
+    const int encoding = field->fld_data.fld_encoding->enc_type;
+    if (encoding == MAILMIME_MECHANISM_BASE64 ||
+        encoding == MAILMIME_MECHANISM_QUOTED_PRINTABLE)
+      return 0;
+  }
+  return 1;
+}
+
+static void walk_parts(struct mailmime *mime, int depth, int group, Walk *walk);
+
+// Tells the reader who wrote the message in this one, and then of its parts
+static void read_forwarded(struct mailmime *mime, int depth, Walk *walk) {
+  MimeSummary summary;
+  memset(&summary, 0, sizeof summary);
+  read_fields(mime->mm_data.mm_message.mm_fields, &summary, NULL);
+  Text head = {NULL, 0, 0};
+  const char *lines[] = {"From: ", summary.sender,
+                         "\nSubject: ", summary.subject, "\n"};
+  for (size_t i = 0; i < sizeof lines / sizeof *lines; i++)
+    if (lines[i] != NULL) text_append(&head, lines[i], strlen(lines[i]));
+  if (head.data != NULL)
+    walk->reader->text(walk->reader->context, ++walk->groups, 0, head.data,
+                       head.length);
+  free(head.data);
+  mime_summary_free(&summary);
+  const int report = walk->report;
+  walk->report = has_report(mime, 0);
+  walk->forwarded++;
+  walk_parts(mime->mm_data.mm_message.mm_msg_mime, depth + 1, 0, walk);
+  walk->forwarded--;
+  walk->report = report;
+}
+
+static void walk_parts(struct mailmime *mime, int depth, int group,
+                       Walk *walk) {
   if (depth > MAX_DEPTH) return;
   switch (mime->mm_type) {
   case MAILMIME_SINGLE:
-    read_single(mime, plain, html, out);
+    read_single(mime, group, walk);
     break;
   case MAILMIME_MULTIPLE:
+    if (is_alternative(mime)) group = ++walk->groups;
     for (clistiter *it = clist_begin(mime->mm_data.mm_multipart.mm_mp_list);
          it != NULL; it = clist_next(it)) {
-      walk(clist_content(it), depth + 1, plain, html, out);
+      walk_parts(clist_content(it), depth + 1, group, walk);
     }
     break;
   case MAILMIME_MESSAGE:
     if (depth == 0) {
-      read_fields(mime->mm_data.mm_message.mm_fields, out);
+      read_fields(mime->mm_data.mm_message.mm_fields, walk->out, walk->reader);
       if (mime->mm_data.mm_message.mm_msg_mime != NULL) {
-        walk(mime->mm_data.mm_message.mm_msg_mime, depth + 1, plain, html, out);
+        walk_parts(mime->mm_data.mm_message.mm_msg_mime, depth + 1, group,
+                   walk);
       }
+    } else if (is_forwarded(mime, walk)) {
+      read_forwarded(mime, depth, walk);
     } else {
-      out->attachments++; // an attached message is not part of this one's text
+      // An attached message is not part of this one's text
+      walk->out->attachments++;
+      read_attachment(mime, walk);
     }
     break;
   default:
@@ -501,6 +741,11 @@ static void walk(const struct mailmime *mime, int depth, Text *plain,
 }
 
 int mime_extract(const char *data, size_t length, MimeSummary *out) {
+  return mime_read(data, length, out, NULL);
+}
+
+int mime_read(const char *data, size_t length, MimeSummary *out,
+              const MimeReader *reader) {
   memset(out, 0, sizeof *out);
   size_t index = 0;
   struct mailmime *mime = NULL;
@@ -511,17 +756,17 @@ int mime_extract(const char *data, size_t length, MimeSummary *out) {
     return result;
   }
 
-  Text plain = {NULL, 0, 0};
-  Text html = {NULL, 0, 0};
-  walk(mime, 0, &plain, &html, out);
+  Walk walk = {{NULL, 0, 0}, {NULL, 0, 0}, out, reader, 0, 0, 0};
+  walk.report = reader != NULL && has_report(mime, 0);
+  walk_parts(mime, 0, 0, &walk);
   mailmime_free(mime);
 
-  if (plain.length > 0) {
-    out->text = text_finish(&plain);
-    free(html.data);
+  if (walk.plain.length > 0) {
+    out->text = text_finish(&walk.plain);
+    free(walk.html.data);
   } else {
-    out->text = text_finish(&html);
-    free(plain.data);
+    out->text = text_finish(&walk.html);
+    free(walk.plain.data);
   }
   // Without the work a header is not read, and the summary would lack it
   result = mailimf_work(0);

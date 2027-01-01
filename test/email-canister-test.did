@@ -15,6 +15,21 @@ type HttpTransformArgs = record { response : HttpOutcallResult; context : blob }
 type SmtpRequestError = record { code : nat64; message : text };
 type SmtpResponse = variant { Ok : record {}; Err : SmtpRequestError };
 
+type DevAgentMail = record {
+    from : text;
+    subject : text;
+    to : vec text;
+    cc : vec text;
+    reply_to : vec text;
+    more_addresses : nat64;
+    attachments : vec text; // "name, type, bytes"
+    more_attachments : nat64;
+    invitation : opt text;
+    text : text;
+    pages : nat64;
+    hidden : nat64;
+    cut : bool;
+};
 type DevMessage = record {
     state : nat64;
     uid : nat64;
@@ -815,6 +830,9 @@ service : () -> {
     // Leaves a draft as the agent with the access token, by the mailbox, the
     // recipients, the subject and the text, and replies its id
     "dev_agent_draft" : (text, text, vec text, text, text) -> (nat64);
+    // Reads a message as the agent with the access token, by the mailbox, the
+    // uid and the page
+    "dev_agent_read" : (text, text, nat64, nat64) -> (DevAgentMail);
     // The name of the agent with the access token, or null, and whether it may
     // use the mailbox
     "dev_agent_asks" : (text, text) -> (opt text, bool) query;

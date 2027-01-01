@@ -831,6 +831,12 @@ std::optional<Invitation> read_event(const Component &calendar,
     if (!date) return std::nullopt;
     out.date = time_line("", *date);
   }
+  const auto add_text = [&event](Invitation &to, const char *name, size_t max) {
+    const Line *line = event.line(name);
+    if (line == nullptr) return;
+    const std::string value = clean_text(line->value, max);
+    if (!value.empty()) to.lines.push_back(std::string(name) + ":" + value);
+  };
   if (out.cancel) {
     const Line *status = event.line("STATUS");
     out.for_all =
@@ -840,21 +846,21 @@ std::optional<Invitation> read_event(const Component &calendar,
       const std::string address = address_of(&line);
       if (!address.empty()) out.attendees.push_back(address);
     }
+    // Times that are missing or wrong are only not told
+    Invitation shown;
+    read_times(calendar, event, shown);
+    add_text(shown, "SUMMARY", k_max_summary);
+    add_text(shown, "LOCATION", k_max_location);
+    out.about = std::move(shown.lines);
     return out;
   }
 
   out.lines.push_back("DTSTAMP:" + stamp);
   out.lines.push_back("SEQUENCE:" + std::to_string(out.sequence));
   if (!read_times(calendar, event, out)) return std::nullopt;
-  const auto add_text = [&](const char *name, size_t max) {
-    const Line *line = event.line(name);
-    if (line == nullptr) return;
-    const std::string value = clean_text(line->value, max);
-    if (!value.empty()) out.lines.push_back(std::string(name) + ":" + value);
-  };
-  add_text("SUMMARY", k_max_summary);
-  add_text("LOCATION", k_max_location);
-  add_text("DESCRIPTION", k_max_description);
+  add_text(out, "SUMMARY", k_max_summary);
+  add_text(out, "LOCATION", k_max_location);
+  add_text(out, "DESCRIPTION", k_max_description);
   add_conference(event, out);
   add_guests(event, out);
   return out;
@@ -867,6 +873,19 @@ std::string upper_ascii(std::string s) {
     if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
   }
   return s;
+}
+
+std::string plain_text(std::string_view s) {
+  std::string out;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '\\' && i + 1 < s.size()) {
+      const char next = s[++i];
+      out.push_back(next == 'n' || next == 'N' ? ' ' : next);
+    } else {
+      out.push_back(s[i] == '\t' ? ' ' : s[i]);
+    }
+  }
+  return out;
 }
 
 std::string lower_ascii(std::string s) {

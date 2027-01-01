@@ -213,6 +213,51 @@ CandidTypeRecord send_request(store::NewOutbox &message,
 std::string draft_of_agent(const store::AgentCaller &agent,
                            const std::string &local, store::Draft &draft);
 
+// A mail as an agent reads it. Everything but the times and numbers is the
+// sender's word, cleaned of what no reader sees (readable.h).
+struct AgentMail {
+  struct Attachment {
+    std::string name; // or empty
+    std::string type;
+    uint64_t bytes{0};
+  };
+  struct Invitation {
+    bool canceled{false};
+    std::string title;
+    std::string place;
+    std::string organizer; // the address
+    std::string starts;    // as iCalendar has it, with its time zone
+    std::string ends;
+    std::string lasts; // or this, as in "PT3600S", when it has no end
+    bool repeats{false};
+    std::string date; // the one of a repeating event that it is about, or empty
+    // Of one that is canceled: whether it is for all guests, or some of them
+    // are no longer invited
+    bool for_all{false};
+  };
+  store::Summary summary; // with the subject and sender as they were stored
+  std::string from;
+  std::string subject;
+  std::vector<std::string> to, cc, reply_to;
+  uint64_t more_addresses{0}; // in none of the three
+  std::vector<Attachment> attachments;
+  uint64_t more_attachments{0};
+  std::optional<Invitation> invitation;
+  std::string text; // one page of it
+  uint64_t pages{1};
+  int64_t hidden{0}; // the characters of the text that no reader sees
+  bool cut{false};   // whether the text goes on where it could not be read
+};
+
+const size_t k_text_page_bytes = 40'000;
+
+// Reads the page, from 1, of the message in the mailbox as the agent. Returns
+// why it was refused, or an empty string; it does not trap for a refusal.
+// Marks nothing as seen. Defined in agent_mail.cpp.
+std::string mail_of_agent(const store::AgentCaller &agent,
+                          const std::string &local, uint64_t uid, uint64_t page,
+                          AgentMail &mail);
+
 // Whether the URL is that of a mailbox's calendar feed. Defined in
 // calendar_api.cpp.
 bool is_feed(const std::string &url);
