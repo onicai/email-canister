@@ -243,6 +243,17 @@ public:
   void text(std::string_view s, bool shows, bool kept_spaces) {
     for (size_t i = 0; i < s.size();) {
       const size_t start = i;
+      while (i < s.size() && s[i] > ' ' && s[i] <= '~')
+        ++i;
+      if (i > start) { // plain letters, most of any mail
+        if (shows) {
+          write(s.substr(start, i - start));
+          joins_ = false;
+        } else {
+          hidden += static_cast<int64_t>(i - start);
+        }
+        continue;
+      }
       const char32_t c = next_character(s, i);
       if (is_blank(c)) {
         joins_ = false;
@@ -338,7 +349,6 @@ public:
   // Collects the style sheets, which count for the text before them too
   bool collect(StyleSheets &sheets) {
     sheets_ = &sheets;
-    collecting_ = true;
     run();
     return !failed_;
   }
@@ -358,11 +368,12 @@ private:
   std::string_view html_;
   std::vector<Element> open_;
   Writer writer_;
-  StyleSheets *sheets_{nullptr};
+  StyleSheets *sheets_{nullptr}; // to collect, or null while it is read
   const StyleSheets *rules_{nullptr};
-  bool collecting_{false};
   bool failed_{false};
   int64_t work_{k_max_work};
+
+  bool collecting() const { return sheets_ != nullptr; }
 
   Element &current() { return open_.back(); }
 
@@ -390,7 +401,7 @@ private:
       own = read_declarations(*css);
       work_ -= static_cast<int64_t>(css->size() / 16);
     }
-    const bool rules = rules_ != nullptr && !rules_->empty();
+    const bool rules = !rules_->empty();
     if (!rules && hints.empty() && own.empty()) return;
     std::array<Cascade, 2> cascades;
     if (rules) {
@@ -410,7 +421,7 @@ private:
   }
 
   void style_from(size_t i) {
-    if (collecting_) return;
+    if (collecting()) return;
     for (; i < open_.size(); ++i) {
       --work_;
       style(i);
@@ -486,7 +497,7 @@ private:
   }
 
   void close_links(size_t from) {
-    if (collecting_) return;
+    if (collecting()) return;
     for (size_t i = open_.size(); i-- > from;)
       end_link(i);
   }
@@ -605,7 +616,7 @@ private:
         open_.begin() + static_cast<ptrdiff_t>(*i) + 1, open_.end(),
         [](const Element &e) { return one_of(e.styled.tag, k_special); });
     if (!block) return close(*i);
-    if (!collecting_) end_link(*i);
+    if (!collecting()) end_link(*i);
     open_.erase(open_.begin() + static_cast<ptrdiff_t>(*i));
     style_from(*i);
   }
@@ -725,7 +736,8 @@ private:
       element.drawing = true;
       element.nothing = one_of(tag, k_drawing_notes);
       element.styled.tag = std::move(tag);
-      return push(std::move(element), i);
+      push(std::move(element));
+      return i;
     }
     if (tag == "html" || tag == "body") {
       merge(tag == "html" ? 0 : 1, std::move(attributes));
@@ -740,7 +752,7 @@ private:
     element.styled.tag = tag;
     element.styled.attributes = std::move(attributes);
     set_classes(element.styled);
-    if (!collecting_) {
+    if (!collecting()) {
       if (const int lines = lines_around(tag); lines > 0)
         writer_.end_line(lines);
       if (tag == "br") line_break();
@@ -768,39 +780,40 @@ private:
     if (one_of(tag, k_void)) return i;
     if (tag == "plaintext") i = html_.size(); // nothing ends it
     if (one_of(tag, k_raw)) {
-      const size_t end =
-          after_element(html_.data(), i, html_.size(), tag.data(), tag.size());
-      if (tag == "style" && collecting_ && !failed_) {
+      const size_t content = content_end(tag, i);
+      const size_t end = after_content(tag, content);
+      if (tag == "style" && collecting()) {
         // One in what the webmail leaves out is no style sheet
         const bool counts =
             std::none_of(open_.begin(), open_.end(),
                          [](const Element &e) { return e.nothing; });
-        const size_t text = html_.substr(0, end).rfind("</");
         const std::string *media = element.styled.attribute("media");
         if (counts)
-          failed_ = !sheets_->add(
-              std::string(html_.substr(
-                  i, text == std::string_view::npos || text < i ? end - i
-                                                                : text - i)),
-              media == nullptr ? "" : *media);
+          failed_ = !sheets_->add(std::string(html_.substr(i, content - i)),
+                                  media == nullptr ? "" : *media);
       } else if (tag == "title" || tag == "noembed" || tag == "noframes" ||
                  tag == "xmp") {
         writer_.text(html_.substr(i, end - i), false, false);
       }
       return end;
     }
-    if (tag == "textarea") {
-      const size_t end =
-          after_element(html_.data(), i, html_.size(), tag.data(), tag.size());
-      const size_t text = html_.substr(0, end).rfind("</");
-      i = push(std::move(element), i);
-      if (failed_) return i;
-      add_text(html_.substr(
-          i, (text == std::string_view::npos || text < i ? end : text) - i));
-      close(open_.size() - 1);
-      return end;
-    }
-    return push(std::move(element), i);
+    push(std::move(element));
+    if (tag != "textarea" || failed_) return i;
+    const size_t content = content_end(tag, i);
+    add_text(html_.substr(i, content - i));
+    close(open_.size() - 1);
+    return after_content(tag, content);
+  }
+
+  // Of an element whose content is text
+  size_t content_end(const std::string &tag, size_t i) const {
+    return end_of_content(html_.data(), i, html_.size(), tag.data(),
+                          tag.size());
+  }
+  size_t after_content(const std::string &tag, size_t end) const {
+    return end == html_.size()
+               ? end
+               : after_tag(html_.data(), end + 2 + tag.size(), html_.size());
   }
 
   size_t lists() const {
@@ -811,15 +824,14 @@ private:
         }));
   }
 
-  size_t push(Element element, size_t i) {
+  void push(Element element) {
     if (open_.size() >= k_max_depth) {
       failed_ = true;
-      return i;
+      return;
     }
     open_.push_back(std::move(element));
     style_from(open_.size() - 1);
     if (current().styled.tag == "blockquote") writer_.set_quotes(quotes());
-    return i;
   }
 
   // --- The tags ---
@@ -852,62 +864,32 @@ private:
     return out;
   }
 
-  // Reads the attributes from `i` on, and moves it past the tag's end, as
-  // after_tag does. `ends` is whether the tag ends in "/>".
+  // Reads the attributes from `i` on, and moves it past the tag's end. `ends`
+  // is whether the tag ends in "/>".
   std::vector<Attribute> read_attributes(size_t &i, bool &ends) {
     std::vector<Attribute> out;
-    const size_t size = html_.size();
-    ends = false;
-    while (i < size) {
-      const char c = html_[i];
-      if (c == '>') {
-        ++i;
-        return out;
-      }
-      if (is_html_space(c) || c == '/') {
-        ends = c == '/';
-        ++i;
-        continue;
-      }
-      ends = false;
-      const size_t name = i++;
-      while (i < size && !is_html_space(html_[i]) && html_[i] != '/' &&
-             html_[i] != '>' && html_[i] != '=')
-        ++i;
-      Attribute one{lower(html_.substr(name, i - name)), ""};
-      while (i < size && is_html_space(html_[i]))
-        ++i;
-      if (i < size && html_[i] == '=') {
-        ++i;
-        while (i < size && is_html_space(html_[i]))
-          ++i;
-        size_t from = i;
-        if (i < size && (html_[i] == '"' || html_[i] == '\'')) {
-          const char quote = html_[i];
-          from = ++i;
-          while (i < size && html_[i] != quote)
-            ++i;
-          one.value = decoded(html_.substr(from, i - from), true);
-          if (i < size) ++i;
-        } else {
-          while (i < size && !is_html_space(html_[i]) && html_[i] != '>')
-            ++i;
-          one.value = decoded(html_.substr(from, i - from), true);
-        }
-      }
+    HtmlAttribute at{};
+    int slash = 0;
+    while (work_ > 0 &&
+           next_attribute(html_.data(), &i, html_.size(), &at, &slash) != 0) {
       work_ -= 1 + static_cast<int64_t>(out.size());
+      Attribute one{lower(html_.substr(at.name, at.name_end - at.name)), ""};
       // The first of a name counts
-      if (std::none_of(out.begin(), out.end(),
-                       [&](const Attribute &a) { return a.name == one.name; }))
-        out.push_back(std::move(one));
-      if (work_ <= 0) return out;
+      if (std::any_of(out.begin(), out.end(),
+                      [&](const Attribute &a) { return a.name == one.name; }))
+        continue;
+      // No other value matters to the style sheets
+      if (!collecting() || one.name == "media")
+        one.value =
+            decoded(html_.substr(at.value, at.value_end - at.value), true);
+      out.push_back(std::move(one));
     }
-    // A tag that the mail ends in is none
+    ends = slash != 0;
     return out;
   }
 
   void add_text(std::string_view raw) {
-    if (collecting_ || raw.empty()) return;
+    if (collecting() || raw.empty()) return;
     const bool pre =
         std::any_of(open_.begin(), open_.end(), [](const Element &e) {
           return e.styled.tag == "pre" || e.styled.tag == "listing" ||
@@ -930,7 +912,8 @@ private:
       }
       add_text(html_.substr(start, i - start));
       if (i >= size) return;
-      --work_;
+      // Each tag is held against the elements that are open, more than once
+      work_ -= 1 + static_cast<int64_t>(open_.size() / 8);
       const char next = html[i + 1];
       if (next == '!' || next == '?') {
         i = html_.substr(i, 4) == "<!--" ? after_comment(html, i + 4, size)
@@ -970,12 +953,22 @@ std::string escaped(std::string_view text) {
   return out;
 }
 
+bool has_style_sheet(std::string_view html) {
+  const std::string_view tag = "<style";
+  for (size_t i = html.find('<'); i != std::string_view::npos;
+       i = html.find('<', i + 1))
+    if (html.size() - i >= tag.size() &&
+        strncasecmp(html.data() + i, tag.data(), tag.size()) == 0)
+      return true;
+  return false;
+}
+
 } // namespace
 
 Readable read_html(std::string_view html) {
   StyleSheets sheets;
   int64_t work = k_max_work;
-  if (lower(html).find("<style") != std::string::npos) {
+  if (has_style_sheet(html)) {
     Document first(html);
     if (!first.collect(sheets)) return {"", 0, true};
     work = first.work();
@@ -1032,9 +1025,11 @@ std::string page_of(const std::string &text, size_t bytes, uint64_t number,
     if (end < text.size()) {
       // In the last quarter of the page, or else between any two characters
       const size_t least = from + bytes - bytes / 4;
-      size_t cut = text.rfind('\n', end);
-      if (cut == std::string::npos || cut < least) cut = text.rfind(' ', end);
-      if (cut != std::string::npos && cut >= least) end = cut;
+      const std::string_view last =
+          std::string_view(text).substr(least, end - least + 1);
+      size_t cut = last.rfind('\n');
+      if (cut == std::string_view::npos) cut = last.rfind(' ');
+      if (cut != std::string_view::npos) end = least + cut;
       while (end > from &&
              (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80)
         --end;

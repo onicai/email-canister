@@ -105,6 +105,11 @@ def hostile(size: int) -> bytes:
     return (html + "<p class=c>x</p>" * ((size - len(html)) // 16)).encode()
 
 
+def deep(size: int) -> bytes:
+    """HTML whose every end tag is held against hundreds of open elements"""
+    return b"<span>" * 480 + b"</i>" * (size // 4)
+
+
 def read_as_agent(access: str, html: bytes, subject: str) -> Tuple[int, str]:
     """Delivers the HTML mail to alice, and returns what reading it as the agent
     costs and gives"""
@@ -139,6 +144,7 @@ def test__what_an_agent_reads_costs(capsys: object) -> None:
         ("a newsletter of 100 KB", newsletter(100 * KB), "newsletter100", False),
         ("a newsletter of 500 KB", newsletter(500 * KB), "newsletter500", False),
         ("a hostile mail of 1.9 MB", hostile(1_900 * KB), "hostile1900", True),
+        ("a deep mail of 1.9 MB", deep(1_900 * KB), "deep1900", True),
     ):
         spent, output = read_as_agent(token.group(1), html, subject)
         assert ("cut = true" in output) == cut, output[-500:]

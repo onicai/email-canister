@@ -205,12 +205,13 @@ size_t find_end(std::string_view css, size_t i, std::string_view stops) {
   return css.size();
 }
 
-// The parts of a value between spaces, commas and slashes that are in no
-// bracket
-std::vector<std::string_view> words_of(std::string_view value) {
+// The parts of a value between spaces, commas and slashes, or other `stops`,
+// that are in no bracket
+std::vector<std::string_view> words_of(std::string_view value,
+                                       std::string_view stops = " ,/") {
   std::vector<std::string_view> out;
   for (size_t i = 0; i < value.size();) {
-    const size_t end = find_end(value, i, " ,/");
+    const size_t end = find_end(value, i, stops);
     if (end > i) out.push_back(value.substr(i, end - i));
     i = end + 1;
   }
@@ -740,10 +741,14 @@ struct Reader {
         {"-webkit-filter", Property::Filter}};
 
     std::optional<Property> property;
+    bool length = false;
     for (const auto &[known, one] : others)
       if (name == known) property = one;
-    for (const auto &[known, one] : lengths)
-      if (name == known) property = one;
+    for (const auto &[known, one] : lengths) {
+      if (name != known) continue;
+      property = one;
+      length = true;
+    }
     if (property) {
       const bool unset =
           value == "unset" || value == "revert" || value == "revert-layer";
@@ -754,8 +759,7 @@ struct Reader {
         return add(*property, Kind::Initial);
       }
     }
-    for (const auto &[known, one] : lengths)
-      if (name == known) return add_length(one, value);
+    if (length) return add_length(*property, value);
 
     static constexpr std::string_view hidden[] = {"hidden", "collapse"};
     static constexpr std::string_view moved[] = {"absolute", "fixed",
@@ -869,12 +873,7 @@ Truth feature(std::string_view text) {
 // "only screen and (min-width: 600px) and ...", or the features alone. Any
 // other is unsure
 Truth media_query(std::string_view text) {
-  std::vector<std::string_view> words;
-  for (size_t i = 0; i < text.size();) {
-    const size_t end = find_end(text, i, " ");
-    if (end > i) words.push_back(text.substr(i, end - i));
-    i = end + 1;
-  }
+  const std::vector<std::string_view> words = words_of(text, " ");
   size_t i = 0;
   const bool negated = !words.empty() && words[0] == "not";
   if (negated || (!words.empty() && words[0] == "only")) ++i;
@@ -1099,18 +1098,15 @@ bool StyleSheets::read_block(std::string_view css, bool unsure,
         return false;
       continue;
     }
-    if (parents == nullptr) {
-      const Selectors selectors = read_selectors(head);
-      if (selectors.complex || !read_block(body, unsure, &selectors, depth + 1))
-        return false;
-      continue;
-    }
+    std::string names(head);
     // A rule in a rule: for what it names, wherever that is
-    std::string nested(head);
-    nested.erase(std::remove(nested.begin(), nested.end(), '&'), nested.end());
+    const bool nested = parents != nullptr;
+    if (nested)
+      names.erase(std::remove(names.begin(), names.end(), '&'), names.end());
     const Selectors selectors =
-        trim(nested).empty() ? *parents : read_selectors(nested);
-    if (selectors.complex || !read_block(body, true, &selectors, depth + 1))
+        nested && trim(names).empty() ? *parents : read_selectors(names);
+    if (selectors.complex ||
+        !read_block(body, unsure || nested, &selectors, depth + 1))
       return false;
   }
   if (parents != nullptr && !own.out.empty())
@@ -1304,36 +1300,49 @@ bool StyleSheets::fits(const Compound &compound, const Styled &element,
     if (test.compare == 0) continue;
     work -= static_cast<int64_t>(have->size() / 64);
     const std::string &want = test.value;
-    const size_t at = have->find(want);
-    const bool ends =
-        have->size() >= want.size() &&
-        have->compare(have->size() - want.size(), want.size(), want) == 0;
-    const std::string listed = " " + *have + " ";
-    const bool ok =
-        test.compare == '='   ? *have == want
-        : test.compare == '^' ? !want.empty() && at == 0
-        : test.compare == '$' ? !want.empty() && ends
-        : test.compare == '*' ? !want.empty() && at != std::string::npos
-        : test.compare == '~'
-            ? listed.find(" " + want + " ") != std::string::npos
-        : test.compare == '|' ? *have == want || have->find(want + "-") == 0
-                              : false;
+    bool ok = false;
+    switch (test.compare) {
+    case '=':
+      ok = *have == want;
+      break;
+    case '^':
+      ok = !want.empty() && have->starts_with(want);
+      break;
+    case '$':
+      ok = !want.empty() && have->ends_with(want);
+      break;
+    case '*':
+      ok = !want.empty() && have->find(want) != std::string::npos;
+      break;
+    case '~':
+      ok = (" " + *have + " ").find(" " + want + " ") != std::string::npos;
+      break;
+    case '|':
+      ok = *have == want || have->starts_with(want + "-");
+      break;
+    default:
+      break;
+    }
     if (!ok) return false;
   }
   return true;
 }
 
-// Whether the element at `element` of the path fits the compound, and those
-// before it the compounds before
+// Whether the elements before the one at `element` of the path, which fits the
+// compound, fit the compounds before it
 bool StyleSheets::matches(const Selector &selector, size_t compound,
                           const std::vector<const Styled *> &path,
                           size_t element, int64_t &work) {
-  const Compound &own = selector.compounds[compound];
-  if (work <= 0 || !fits(own, *path[element], work)) return false;
   if (compound == 0) return true;
-  for (size_t i = element; i-- > 0;) {
-    if (matches(selector, compound - 1, path, i, work)) return true;
-    if (own.child || work <= 0) return false;
+  const bool child = selector.compounds[compound].child;
+  const Compound &before = selector.compounds[compound - 1];
+  for (size_t i = element; i-- > 0 && work > 0;) {
+    if (fits(before, *path[i], work)) {
+      if (matches(selector, compound - 1, path, i, work)) return true;
+      // One further out has no more elements around it than this one
+      if (!before.child) return false;
+    }
+    if (child) return false;
   }
   return false;
 }
@@ -1347,8 +1356,9 @@ void StyleSheets::match(const std::vector<const Styled *> &path, Cascade &sure,
     for (const size_t i : found->second) {
       const Rule &rule = rules_[i];
       if (work <= 0) return;
-      if (!matches(rule.selector, rule.selector.compounds.size() - 1, path,
-                   path.size() - 1, work))
+      const size_t last = rule.selector.compounds.size() - 1;
+      if (!fits(rule.selector.compounds[last], element, work) ||
+          !matches(rule.selector, last, path, path.size() - 1, work))
         continue;
       for (size_t d = rule.first; d < rule.last; ++d) {
         --work;

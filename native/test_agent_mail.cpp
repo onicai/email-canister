@@ -93,7 +93,7 @@ void test_rights() {
   {
     const std::string got =
         CALL(on, dev_agent_read, args(access, "Siskin", uid), ANONYMOUS);
-    expect(on, got, "text = \"Dear B\"");
+    expect(on, got, "\"text\" = \"Dear B\"");
     expect(on, got, "hidden = 6");
     expect(on, got, "from = \"Ann <ann@sender.example>\"");
     expect(on, got, "subject = \"Hi a\"");
