@@ -127,7 +127,8 @@ class Front(BaseHTTPRequestHandler):
 
 
 @pytest.fixture(scope="module")
-def origin() -> Iterator[str]:
+def origin(identity: str) -> Iterator[str]:
+    set_webmail(identity, principal_of(USER_B))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Front)
     Front.origin = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()

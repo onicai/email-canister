@@ -115,7 +115,8 @@ void test_json() {
        {"", "[]", "1", "{", "{a:1}", "{'a':1}", R"({"a":1,})",
         R"({"a":1,"a":2})", R"({"a":1,"\u0061":2})", R"({"a":"\ud800"})",
         "{\"a\":\"\xFF\"}", "{\"a\":\"\xC0\x80\"}", "{\"a\":\"\xED\xA0\x80\"}",
-        R"({"a":1} x)", R"({"a":0x10})", R"({"a":/**/1})"})
+        R"({"a\u0000x":1,"a":2})", R"({"a":1} x)", R"({"a":0x10})",
+        R"({"a":/**/1})"})
     check(test, !json::object(bad), "taken: " + bad);
   std::string many = "{";
   for (int i = 0; i < 101; ++i)
@@ -134,6 +135,11 @@ void test_json() {
   check(test, json::object_in(*good, "o").has_value(), "no object in it");
   check(test, !json::object_in(*good, "l") && !json::text_in(*good, "o"),
         "a member is taken for another kind");
+  check(test, !json::object(std::string("{\"a\":1}\0x", 9)),
+        "what comes after a NUL is not looked at");
+  const auto nul = json::object(R"({"t":"a\u0000b"})");
+  check(test, nul && json::text_in(*nul, "t") == std::string("a\0b", 3),
+        "a NUL in a text is refused");
   check(test, json::texts(good->at("l").text, 2)->size() == 2, "no two texts");
   check(test, !json::texts(good->at("l").text, 1), "more texts than the most");
   check(test, !json::texts("[1]", 2), "a number is taken for a text");

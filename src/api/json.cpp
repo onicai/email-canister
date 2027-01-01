@@ -41,7 +41,9 @@ bool is_utf8(std::string_view s) {
 } // namespace
 
 std::optional<Object> object(const std::string &text) {
-  if (!is_utf8(text)) return std::nullopt;
+  // SQLite reads to a NUL, and looks a name up to one
+  if (text.find('\0') != std::string::npos || !is_utf8(text))
+    return std::nullopt;
   {
     db::Stmt valid(db::control(), "SELECT json_valid(?1) AND "
                                   "json_type(?1) = 'object'");
@@ -61,7 +63,9 @@ std::optional<Object> object(const std::string &text) {
     Value value{members.column_text(1), members.column_text(2)};
     // An escape such as \ud800 stands for no character
     if (value.type == "text" && !is_utf8(value.text)) return std::nullopt;
-    if (!out.emplace(members.column_text(0), std::move(value)).second)
+    std::string name = members.column_text(0);
+    if (name.find('\0') != std::string::npos ||
+        !out.emplace(std::move(name), std::move(value)).second)
       return std::nullopt;
   }
   if (members.failed()) return std::nullopt;
