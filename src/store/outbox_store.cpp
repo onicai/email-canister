@@ -210,6 +210,8 @@ const std::string k_waited_too_long = "it had to wait too long: ";
 
 } // namespace
 
+namespace store {
+
 std::string base64(const void *data, size_t size) {
   static const char *const digits =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -234,8 +236,6 @@ std::string base64(const void *data, size_t size) {
   }
   return out;
 }
-
-namespace store {
 
 int64_t payload_bytes(const NewOutbox &m) {
   size_t bytes = m.subject.size() + m.html_body.size() + m.client_id.size();
