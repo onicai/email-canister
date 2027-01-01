@@ -19,7 +19,7 @@ namespace {
 // Elements in one another, as browsers have it
 const size_t k_max_depth = 512;
 // What one mail may take, in steps: tags, attributes and rules looked at
-const int64_t k_max_work = 5'000'000;
+const int64_t k_max_work = 1'500'000;
 const size_t k_max_address = 1000; // of a link, in bytes
 const size_t k_max_quotes = 10;
 

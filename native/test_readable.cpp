@@ -69,6 +69,7 @@ void test_text() {
            {"<pre>a\n  b\n\nc</pre>", "a\n  b\n\nc"},
            {"<h1>Title</h1>Text<hr>More", "Title\n\nText\n\n---\n\nMore"},
            {"<textarea><b>x</b></textarea>", "<b>x</b>"},
+           {"<ul><li hidden>secret<li>seen</ul>", "- seen"},
            {"", ""},
            {"<p>", ""},
            {"<", "<"},
@@ -162,7 +163,6 @@ void test_hidden() {
       "<table><tr><td hidden>secret<td>seen</table>",
       "<table><tr><b style=\"display:none\"><td>x</table>secret</b>seen",
       "<table><tr><td><b style=\"display:none\">secret</td><td>seen</table>",
-      "<ul><li hidden>secret<li>seen</ul>",
       "<div style=\"visibility:hidden\"><td style=\"visibility:visible\">"
       "secret</div>seen",
       "<div style=\"visibility:hidden\"><x-y style=\"visibility:visible\">"
@@ -220,7 +220,7 @@ void test_style_sheets() {
       ".a{display:none}@keyframes x{from{display:block}}",
       ".a{display:none}} .a{display:block}",
       ".a:not(.z){display:none}",
-      "p:first-child{display:none}",
+      ".a:first-child{display:none}",
       "x-y + .a{display:none}",
       "@media screen{@media all{.a{display:none}}}",
       "body{.a{display:none}}",

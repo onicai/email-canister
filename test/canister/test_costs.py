@@ -154,7 +154,7 @@ def test__what_an_agent_reads_costs(capsys: object) -> None:
             for label, spent in rows:
                 out.write(f"\nAn agent reads {label}: {spent:,} instructions\n")
     # An update may use 40B
-    assert max(spent for _, spent in rows) < 15_000_000_000, rows
+    assert max(spent for _, spent in rows) < 10_000_000_000, rows
 
 
 def test__the_costs_of_the_largest_calls(capsys: object) -> None:
