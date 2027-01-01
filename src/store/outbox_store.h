@@ -232,4 +232,7 @@ std::string outbox_keep(const Mailbox &box, int64_t id, bool kept);
 bool outbox_delete_many(const Mailbox &box, const std::vector<uint64_t> &ids,
                         std::vector<uint64_t> &deleted);
 
+// RFC 4648 4, with padding and without line ends
+std::string base64(const void *data, size_t size);
+
 } // namespace store

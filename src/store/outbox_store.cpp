@@ -81,31 +81,6 @@ size_t reply_size(const store::OutboxSummary &s) {
 
 size_t base64_size(size_t bytes) { return (bytes + 2) / 3 * 4; }
 
-std::string base64(const void *data, size_t size) {
-  static const char *const digits =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const auto *in = static_cast<const uint8_t *>(data);
-  std::string out;
-  out.reserve(base64_size(size));
-  size_t i = 0;
-  for (; i + 2 < size; i += 3) {
-    const uint32_t v = in[i] << 16 | in[i + 1] << 8 | in[i + 2];
-    out.push_back(digits[v >> 18]);
-    out.push_back(digits[(v >> 12) & 63]);
-    out.push_back(digits[(v >> 6) & 63]);
-    out.push_back(digits[v & 63]);
-  }
-  if (i < size) {
-    uint32_t v = in[i] << 16;
-    if (i + 1 < size) v |= in[i + 1] << 8;
-    out.push_back(digits[v >> 18]);
-    out.push_back(digits[(v >> 12) & 63]);
-    out.push_back(i + 1 < size ? digits[(v >> 6) & 63] : '=');
-    out.push_back('=');
-  }
-  return out;
-}
-
 bool forget_failures(sqlite3 *file_db, int64_t id) {
   db::Stmt failures(file_db, "DELETE FROM outbox_failures WHERE outbox_id = ?");
   return failures && failures.integer(1, id).done();
@@ -236,6 +211,31 @@ const std::string k_waited_too_long = "it had to wait too long: ";
 } // namespace
 
 namespace store {
+
+std::string base64(const void *data, size_t size) {
+  static const char *const digits =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const auto *in = static_cast<const uint8_t *>(data);
+  std::string out;
+  out.reserve(base64_size(size));
+  size_t i = 0;
+  for (; i + 2 < size; i += 3) {
+    const uint32_t v = in[i] << 16 | in[i + 1] << 8 | in[i + 2];
+    out.push_back(digits[v >> 18]);
+    out.push_back(digits[(v >> 12) & 63]);
+    out.push_back(digits[(v >> 6) & 63]);
+    out.push_back(digits[v & 63]);
+  }
+  if (i < size) {
+    uint32_t v = in[i] << 16;
+    if (i + 1 < size) v |= in[i + 1] << 8;
+    out.push_back(digits[v >> 18]);
+    out.push_back(digits[(v >> 12) & 63]);
+    out.push_back(i + 1 < size ? digits[(v >> 6) & 63] : '=');
+    out.push_back('=');
+  }
+  return out;
+}
 
 int64_t payload_bytes(const NewOutbox &m) {
   size_t bytes = m.subject.size() + m.html_body.size() + m.client_id.size();

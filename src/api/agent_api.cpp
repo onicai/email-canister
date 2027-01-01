@@ -40,8 +40,10 @@ CandidTypeRecord agents_value(const std::optional<std::string> &person) {
   std::vector<CandidType> items;
   for (const store::Agent &agent : *agents)
     items.push_back(agent_value(agent));
+  const std::optional<bool> on = store::agents_on();
+  if (!on) IC_API::trap("the switch of AI agents could not be read");
   CandidTypeRecord r;
-  r.append("on", CandidTypeBool{store::agents_on()});
+  r.append("on", CandidTypeBool{*on});
   r.append("agents", CandidTypeVecOf(agent_value(store::Agent{}), items));
   return r;
 }

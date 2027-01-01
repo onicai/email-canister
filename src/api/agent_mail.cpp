@@ -112,8 +112,11 @@ std::string mail_of_agent(const store::AgentCaller &agent,
   store::Mailbox box{};
   if (std::string why = open_file(entry, box); !why.empty()) return why;
   std::vector<uint8_t> raw;
-  if (!store::get_message(box, static_cast<int64_t>(uid), mail.summary, raw))
-    return "no such message";
+  bool failed = false;
+  if (!store::get_message(box, static_cast<int64_t>(uid), mail.summary, raw,
+                          &failed))
+    return failed ? "the mail cannot be read now, try again"
+                  : "no such message";
   if (mail.summary.state == store::Queued)
     return "the message has just arrived and is not processed yet, try again";
   MimeSummary summary;

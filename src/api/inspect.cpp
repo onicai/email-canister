@@ -65,6 +65,9 @@ std::string refusal(IC_API &ic_api, CandidTypePrincipal principal,
     return store::has_admin_role(caller) ? "" : k_admins_only;
   if (method.starts_with("mail_"))
     return store::is_member(caller) ? "" : k_no_mailbox;
+  // A canister's call is not inspected
+  if (method == "agent_request")
+    return caller == db::setting("webmail") ? "" : k_webmail_only;
   // admin_set_bridge, relay_report, which the bridge calls from its canister,
   // upgrade_health, upgrade_finish, http_request, which gateways send as
   // a query, the *_transform methods, which only the management canister

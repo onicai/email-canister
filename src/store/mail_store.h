@@ -101,14 +101,16 @@ struct Summary {
 struct Page {
   std::vector<Summary> items;
   std::optional<int64_t> cursor;
+  bool failed = false; // a read went wrong, so mail may be missing
 };
 
 Page list_messages(const Mailbox &box, int64_t folder,
                    std::optional<int64_t> cursor, int64_t limit);
 // list_messages' query of the Inbox, so that a test can check its plan
 extern const char *const k_list_inbox;
+// False when there is none or the read failed, which `failed` tells apart
 bool get_message(const Mailbox &box, int64_t uid, Summary &summary,
-                 std::vector<uint8_t> &raw);
+                 std::vector<uint8_t> &raw, bool *failed = nullptr);
 // Sets the flags in `set` and clears those in `clear` on each message, so
 // that members who change different flags at once keep both changes. Setting
 // the seen flag records that `principal` opened the message, at the first
@@ -227,6 +229,8 @@ bool clean_expired(int64_t mailbox, int64_t now_ns);
 // can be short, even empty, with a cursor: the instruction budget ran out.
 Page search(const Mailbox &box, int64_t folder, const std::string &query,
             std::optional<int64_t> cursor, int64_t limit);
+// Whether search() looks for all of the query: 16 words and 512 bytes at most
+bool reads_whole_query(const std::string &query);
 
 // Senders whose mail goes to Spam, by envelope sender or From address. The
 // addresses are in lower case.

@@ -964,7 +964,7 @@ private:
                                   element.styled.attribute("title") != nullptr);
       } else if (tag == "title" || tag == "noembed" || tag == "noframes" ||
                  tag == "xmp") {
-        writer_.text(html_.substr(i, end - i), false, false);
+        writer_.text(html_.substr(i, content - i), false, false);
       }
       return end;
     }
@@ -1232,6 +1232,7 @@ std::string read_line(std::string_view text, size_t bytes) {
 
 std::string page_of(const std::string &text, size_t bytes, uint64_t number,
                     uint64_t &pages) {
+  bytes = std::max<size_t>(bytes, 4); // one character fits
   std::string out;
   pages = 0;
   size_t from = 0;

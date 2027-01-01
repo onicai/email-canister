@@ -9,7 +9,7 @@
 // An agent is connected in two steps, as OAuth 2.1 does it: its person names
 // it and its mailboxes, which gives a one-time code (connect_agent), and the
 // agent's app swaps the code for tokens (redeem_code). No method of the
-// canister leads to either yet.
+// canister leads to the first yet.
 
 #pragma once
 
@@ -39,8 +39,9 @@ const int64_t k_max_agents_each = 20; // of one person
 const int64_t k_max_agents = 1000;    // of the deployment
 const int64_t k_max_agent_mailboxes = 20;
 
-// Whether the deployment takes agents: only once an admin turned it on
-bool agents_on();
+// Whether the deployment takes agents: only once an admin turned it on; nullopt
+// when that cannot be read
+std::optional<bool> agents_on();
 // Off ends every agent: turning it on again brings none back
 bool set_agents_on(bool on);
 
@@ -124,6 +125,11 @@ Grant redeem_code(const std::string &code, const std::string &client_id,
 Grant refresh_agent(const std::string &refresh, const std::string &client_id,
                     const Random &random, int64_t now_ns, Tokens &tokens);
 
+// Whether an agent has the code, or may have the refresh token, now. It changes
+// nothing, so a stranger's guess can be refused before random bytes are paid
+// for; redeem_code and refresh_agent still decide.
+Lookup grant_of(const std::string &secret, int64_t now_ns);
+
 struct AgentCaller {
   int64_t id{0};
   std::string person;
@@ -140,5 +146,10 @@ Lookup agent_of(const std::string &access, int64_t now_ns, AgentCaller &agent);
 // both; a right of members to read only has to be checked here.
 bool agent_mailbox(const AgentCaller &agent, const std::string &local,
                    Entry &entry);
+
+// The local parts of the mailboxes that agent_mailbox finds for the agent, by
+// address; nullopt when they cannot be read
+std::optional<std::vector<std::string>>
+agent_mailboxes(const AgentCaller &agent);
 
 } // namespace store

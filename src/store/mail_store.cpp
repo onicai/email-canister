@@ -93,14 +93,18 @@ std::string searchable(std::string text) {
   return text;
 }
 
-// Every word as a quoted FTS5 string, so that none of it is query syntax
-std::string fts_query(const std::string &text) {
+// Every word as a quoted FTS5 string, so that none of it is query syntax. `cut`
+// says whether some of the text is left out.
+std::string fts_query(const std::string &text, bool &cut) {
   const std::string query = searchable(text);
   std::string out;
   std::string word;
   size_t words = 0;
+  cut = query.size() > k_max_query_bytes;
   const auto end_word = [&]() {
-    if (!word.empty() && words < k_max_query_words) {
+    if (!word.empty() && words == k_max_query_words) {
+      cut = true;
+    } else if (!word.empty()) {
       out += out.empty() ? "\"" : " \"";
       out += word;
       out += '"';
@@ -730,6 +734,7 @@ Page list_messages(const Mailbox &box, int64_t folder,
                    std::optional<int64_t> cursor, int64_t limit) {
   Page page;
   db::Stmt select(box.file, folder == Inbox ? k_list_inbox : k_list_filed);
+  page.failed = !select;
   if (!select) return page;
   select.integer(1, folder)
       .integer(2, cursor.value_or(std::numeric_limits<int64_t>::max()))
@@ -741,18 +746,23 @@ Page list_messages(const Mailbox &box, int64_t folder,
     }
     page.items.push_back(read_summary(select));
   }
+  page.failed = select.failed();
   return page;
 }
 
 bool get_message(const Mailbox &box, int64_t uid, Summary &summary,
-                 std::vector<uint8_t> &raw) {
+                 std::vector<uint8_t> &raw, bool *failed) {
+  const auto missing = [failed](const db::Stmt &read) {
+    if (failed != nullptr) *failed = !read || read.failed();
+    return false;
+  };
   db::Stmt select(box.file,
                   "SELECT " SUMMARY_COLUMNS ", id FROM messages WHERE uid = ?");
-  if (!select || !select.integer(1, uid).row()) return false;
+  if (!select || !select.integer(1, uid).row()) return missing(select);
   summary = read_summary(select);
   db::Stmt body(box.file, "SELECT raw FROM bodies WHERE id = ?");
   if (!body || !body.integer(1, select.column_integer(k_summary_columns)).row())
-    return false;
+    return missing(body);
   const auto *bytes = static_cast<const uint8_t *>(body.column_blob(0));
   raw.assign(bytes, bytes + body.column_bytes(0));
   return true;
@@ -1297,10 +1307,17 @@ bool move_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
          write.commit();
 }
 
+bool reads_whole_query(const std::string &query) {
+  bool cut = false;
+  fts_query(query, cut);
+  return !cut;
+}
+
 Page search(const Mailbox &box, int64_t folder, const std::string &query,
             std::optional<int64_t> cursor, int64_t limit) {
   Page page;
-  const std::string match = fts_query(query);
+  bool cut = false;
+  const std::string match = fts_query(query, cut);
   if (match.empty()) return page;
 
   // One hit at a time, so that a large mailbox cannot overrun the budget unseen
@@ -1309,7 +1326,8 @@ Page search(const Mailbox &box, int64_t folder, const std::string &query,
                 "ORDER BY rowid DESC");
   db::Stmt lookup(box.file, "SELECT " SUMMARY_COLUMNS
                             " FROM messages WHERE id = ? AND folder = ?");
-  if (!hits || !lookup) return page;
+  page.failed = !hits || !lookup;
+  if (page.failed) return page;
   hits.text(1, match).integer(
       2, cursor.value_or(std::numeric_limits<int64_t>::max()));
   bool examined = false; // every call advances, however little budget it has
@@ -1328,7 +1346,9 @@ Page search(const Mailbox &box, int64_t folder, const std::string &query,
         break;
       }
     }
+    page.failed = page.failed || lookup.failed();
   }
+  page.failed = page.failed || hits.failed();
   return page;
 }
 

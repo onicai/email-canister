@@ -793,4 +793,11 @@ service : () -> {
     // refused before it is accepted, and answers 404 to a controller.
     "http_request" : (HttpRequest) -> (HttpResponse) query;
     "http_request_update" : (HttpUpdateRequest) -> (HttpResponse);
+
+    // The HTTP requests of AI agents, which the webmail's canister passes on:
+    // POST /mcp (the Model Context Protocol) and POST /oauth/token. Only the
+    // canister in the setting `webmail` can call it, and no controller either.
+    // The text is the origin that the agent called, such as
+    // https://mail.example.com. Each access token is checked here.
+    "agent_request" : (HttpUpdateRequest, text) -> (HttpResponse);
 }

@@ -587,6 +587,9 @@ void test_characters() {
   cases.equal(
       "tags are counted",
       std::to_string(ingest::read_plain("a\U000E0041\U000E0042").hidden), "2");
+  cases.equal("a title is counted without its end",
+              std::to_string(ingest::read_html("<title>x</title>seen").hidden),
+              "1");
   cases.equal("variation selectors", plain("a\uFE01\uFE02\U000E0100b"), "ab");
   cases.equal("controls", plain(std::string("a\x01\x1b\x7f") + "b"), "ab");
   cases.equal("a joiner alone", plain("a\u200Db\u200D\u200Dc"), "abc");
@@ -629,6 +632,8 @@ void test_pages() {
     return out + "/" + std::to_string(pages);
   };
   cases.equal("empty", page("", 10, 1), "/1");
+  cases.equal("no room for a character", page("\u00e9\u00e9\u00e9", 1, 2),
+              "\u00e9/2");
   cases.equal("whole", page("0123456789", 10, 1), "0123456789/1");
   cases.equal("no such page", page("0123456789", 10, 2), "/1");
   cases.equal("no space near its end", page("0123456 89abc", 10, 1),
