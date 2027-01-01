@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 namespace ingest {
 
@@ -293,7 +294,7 @@ std::optional<double> take_number(std::string_view &s) {
   const std::string number(s.substr(0, i));
   s.remove_prefix(i);
   const double value = std::strtod(number.c_str(), nullptr);
-  return std::isfinite(value) ? value : 1e9;
+  return std::clamp(value, -1e9, 1e9);
 }
 
 struct Length {
@@ -664,7 +665,14 @@ struct Reader {
     if (word == "smaller") return Length{Kind::Em, 0.83};
     if (word == "larger") return Length{Kind::Em, 1.2};
     const std::optional<Length> length = length_of(word, 16);
-    return length && length->number >= 0 ? length : std::nullopt;
+    if (!length || length->number < 0) return std::nullopt;
+    // What a function makes of the font around it is a part of that
+    const size_t em = word.find("em");
+    if (length->kind == Kind::Px && word.find('(') != std::string_view::npos &&
+        (word.find('%') != std::string_view::npos ||
+         (em != std::string_view::npos && em > 0 && word[em - 1] != 'r')))
+      return Length{Kind::Em, length->number / 16};
+    return length;
   }
 
   void font_size(std::string_view word) {
@@ -2039,6 +2047,11 @@ bool StyleSheets::read_block(std::string_view css, Trust trust,
     const std::string_view body = css.substr(end + 1, close - end - 1);
     i = close + 1;
     if (depth == k_max_nesting) return false;
+    // What is declared before a rule in this one comes before it
+    if (parents != nullptr && !own.out.empty()) {
+      add_rules(*parents, std::exchange(own.out, {}), trust);
+      if (rules_.size() > k_max_rules) return false;
+    }
     if (at) {
       std::string rule = lower(unmarked(head));
       std::replace(rule.begin(), rule.end(), '\x02', ' ');
@@ -2301,7 +2314,9 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
         selects = false;
       else if (!element && (name == "link" || name == "any-link"))
         compound.link = true;
-      else if (!element && name == "root") compound.tag = "html";
+      else if (!element && name == "root" &&
+               (compound.tag.empty() || compound.tag == "html"))
+        compound.tag = "html";
       else unsure = true;
       ++b;
     } else if (is_name(next) || next == '\x01') {

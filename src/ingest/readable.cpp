@@ -760,11 +760,15 @@ private:
   // first had none by its name
   void merge(size_t i, std::vector<Attribute> attributes) {
     Styled &styled = open_[i].styled;
+    const size_t had = styled.attributes.size();
     for (Attribute &one : attributes)
       if (std::none_of(
               styled.attributes.begin(), styled.attributes.end(),
               [&](const Attribute &have) { return have.name == one.name; }))
         styled.attributes.push_back(std::move(one));
+    if (styled.attributes.size() == had) return;
+    if (const std::string *classes = styled.attribute("class"))
+      work_ -= static_cast<int64_t>(classes->size());
     set_classes(styled);
     style_from(0);
   }
@@ -1010,6 +1014,7 @@ private:
     out.reserve(s.size());
     for (size_t i = 0; i < s.size();) {
       if (s[i] == '\0') {
+        if (attribute) out += "\xEF\xBF\xBD";
         ++i;
         continue;
       }
@@ -1139,6 +1144,7 @@ private:
       i = name + length;
       bool ends = false;
       std::vector<Attribute> attributes = read_attributes(i, ends);
+      if (i >= size && html[size - 1] != '>') return; // a tag without its end
       if (next == '/') end_tag(tag);
       else i = start_tag(std::move(tag), std::move(attributes), ends, i);
     }
