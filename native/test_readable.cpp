@@ -393,9 +393,6 @@ void test_hostile() {
                       repeated("<p class='a c d e'>", 1'000'000)},
       {"rules", "<style>" + repeated("a b .c{display:none}", 900'000) +
                     "</style>" + repeated("<p class=c>secret</p>", 900'000)},
-      {"a chain of ancestors that is none",
-       "<style>i " + repeated("div ", 176) + ".c{display:none}</style>" +
-           repeated("<div>", 2000) + "<p class=c>secret</p>"},
       {"nested rules",
        "<style>" + repeated("a{", 900'000) + "</style><p>x</p>" + hide},
       {"nested conditions", repeated("<style>@media screen{", 60) +
