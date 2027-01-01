@@ -42,8 +42,8 @@ struct TextPart {
 // document.
 Readable read_parts(const std::vector<TextPart> &parts);
 
-// One line of at most `bytes`, without the characters no reader sees, as for a
-// subject or a file's name
+// One line of at most `bytes`, and "..." where it goes on, without the
+// characters no reader sees, as for a subject or a file's name
 std::string read_line(std::string_view text, size_t bytes);
 
 // The page `number`, from 1, of a text that is cut in pages of at most `bytes`,
