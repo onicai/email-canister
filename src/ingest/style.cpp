@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 namespace ingest {
 
@@ -30,6 +31,7 @@ const double k_far_ahead = k_page_width;
 
 // In one selector, which each of its rules has a copy of
 const size_t k_max_selector_bytes = 2000;
+const size_t k_max_name_bytes = 200; // in a selector
 
 const uint64_t k_important_weight = 1ULL << 62;
 const uint64_t k_most_specific = 0xFFFFFF; // of a selector
@@ -292,7 +294,7 @@ std::optional<double> take_number(std::string_view &s) {
   const std::string number(s.substr(0, i));
   s.remove_prefix(i);
   const double value = std::strtod(number.c_str(), nullptr);
-  return std::isfinite(value) ? value : 1e9;
+  return std::isfinite(value) ? value : std::copysign(1e9, value);
 }
 
 struct Length {
@@ -300,13 +302,14 @@ struct Length {
   double number;
 };
 
-std::optional<Length> length_of(std::string_view word, double whole);
+std::optional<Length> length_of(std::string_view word, double whole, double em);
 
 // Works out a calc(), min(), max() or clamp(), in px
 class Sum {
 public:
-  // `whole` is what 100% is
-  Sum(std::string_view text, double whole) : text_(text), whole_(whole) {}
+  // `whole` is what 100% is, and `em` the size of the font
+  Sum(std::string_view text, double whole, double em)
+      : text_(text), whole_(whole), em_(em) {}
 
   // nullopt when a browser takes none of the declaration. Unknown when that, or
   // what it comes to, can't be told.
@@ -325,6 +328,7 @@ private:
   };
   std::string_view text_;
   double whole_;
+  double em_;
   size_t at_{0};
   int depth_{0};
   bool failed_{false};
@@ -351,9 +355,9 @@ private:
       std::string_view rest = word;
       const std::optional<double> number = take_number(rest);
       if (number && rest.empty()) return {*number, false};
-      const std::optional<Length> length = length_of(word, whole_);
+      const std::optional<Length> length = length_of(word, whole_, em_);
       if (!length || length->kind == Kind::Unknown) return fail();
-      return {length->number * (length->kind == Kind::Em        ? 16
+      return {length->number * (length->kind == Kind::Em        ? em_
                                 : length->kind == Kind::Percent ? whole_ / 100
                                                                 : 1),
               true};
@@ -421,9 +425,9 @@ private:
 // Of `word`, in lower case; nullopt when it is no length, and a browser would
 // take none of the declaration
 std::optional<Length> length_of(std::string_view word,
-                                double whole = k_page_width) {
+                                double whole = k_page_width, double em = 16) {
   if (word.find('(') != std::string_view::npos)
-    return Sum(word, whole).result();
+    return Sum(word, whole, em).result();
   std::string_view unit = word;
   const std::optional<double> number = take_number(unit);
   if (!number) return std::nullopt;
@@ -663,7 +667,17 @@ struct Reader {
     if (word == "smaller") return Length{Kind::Em, 0.83};
     if (word == "larger") return Length{Kind::Em, 1.2};
     const std::optional<Length> length = length_of(word, 16);
-    return length && length->number >= 0 ? length : std::nullopt;
+    if (!length || length->number < 0) return std::nullopt;
+    // A function that is a part of the font around it, as "calc(1em)"
+    if (length->kind == Kind::Px && length->number > 0 &&
+        word.find('(') != std::string_view::npos) {
+      const std::optional<Length> none = length_of(word, 0, 0);
+      const std::optional<Length> twice = length_of(word, 32, 32);
+      if (none && none->kind == Kind::Px && none->number == 0 && twice &&
+          std::abs(twice->number / length->number - 2) < 1e-6)
+        return Length{Kind::Em, length->number / 16};
+    }
+    return length;
   }
 
   void font_size(std::string_view word) {
@@ -2038,6 +2052,11 @@ bool StyleSheets::read_block(std::string_view css, Trust trust,
     const std::string_view body = css.substr(end + 1, close - end - 1);
     i = close + 1;
     if (depth == k_max_nesting) return false;
+    // What is declared before a rule in this one comes before it
+    if (parents != nullptr && !own.out.empty()) {
+      add_rules(*parents, std::exchange(own.out, {}), trust);
+      if (rules_.size() > k_max_rules) return false;
+    }
     if (at) {
       std::string rule = lower(unmarked(head));
       std::replace(rule.begin(), rule.end(), '\x02', ' ');
@@ -2188,6 +2207,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
       end += text[end] == '\x01' ? 2 : 1;
     end = std::min(end, text.size());
     i = end;
+    if (end - from > k_max_name_bytes) list.complex = true;
     return plain(text.substr(from, end - from));
   };
   while (i < text.size()) {
@@ -2270,6 +2290,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
         out_test.value = plain(value);
         test = trim(test.substr(0, plain_equals ? equals : equals - 1));
       }
+      if (test.size() > k_max_name_bytes) list.complex = true;
       out_test.name = lower(plain(test));
       out_test.fold = out_test.fold || (folds && one_of(out_test.name, either));
       if (out_test.fold) out_test.value = lower(out_test.value);
@@ -2298,7 +2319,9 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
         selects = false;
       else if (!element && (name == "link" || name == "any-link"))
         compound.link = true;
-      else if (!element && name == "root") compound.tag = "html";
+      else if (!element && name == "root" &&
+               (compound.tag.empty() || compound.tag == "html"))
+        compound.tag = "html";
       else unsure = true;
       ++b;
     } else if (is_name(next) || next == '\x01') {

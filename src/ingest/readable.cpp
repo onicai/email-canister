@@ -563,7 +563,8 @@ private:
 
   bool shows_text() const {
     const Element &in = open_.back();
-    return in.look.shows_text() && !in.closed;
+    // With no work left, its style may not have been read to the end
+    return work_ > 0 && in.look.shows_text() && !in.closed;
   }
 
   // --- Opening and closing ---
@@ -759,11 +760,16 @@ private:
   // first had none by its name
   void merge(size_t i, std::vector<Attribute> attributes) {
     Styled &styled = open_[i].styled;
+    const size_t had = styled.attributes.size();
+    work_ -= static_cast<int64_t>(had * attributes.size());
     for (Attribute &one : attributes)
       if (std::none_of(
               styled.attributes.begin(), styled.attributes.end(),
               [&](const Attribute &have) { return have.name == one.name; }))
         styled.attributes.push_back(std::move(one));
+    if (styled.attributes.size() == had) return;
+    if (const std::string *classes = styled.attribute("class"))
+      work_ -= static_cast<int64_t>(classes->size());
     set_classes(styled);
     style_from(0);
   }
@@ -1070,12 +1076,14 @@ private:
 
   // Reads the attributes from `i` on, and moves it past the tag's end. `ends`
   // is whether the tag ends in "/>".
-  std::vector<Attribute> read_attributes(size_t &i, bool &ends) {
+  // Of the tag, or nullopt when the mail ends before it does
+  std::optional<std::vector<Attribute>> read_attributes(size_t &i, bool &ends) {
     std::vector<Attribute> out;
     HtmlAttribute at{};
     int slash = 0;
     while (work_ > 0 &&
            next_attribute(html_.data(), &i, html_.size(), &at, &slash) != 0) {
+      if (at.value_end == html_.size()) return std::nullopt;
       work_ -= 1 + static_cast<int64_t>(out.size());
       Attribute one{lower(html_.substr(at.name, at.name_end - at.name)), ""};
       // The first of a name counts
@@ -1089,6 +1097,7 @@ private:
       one.refused = is_refused(one);
       out.push_back(std::move(one));
     }
+    if (i >= html_.size() && html_.back() != '>') return std::nullopt;
     ends = slash != 0;
     return out;
   }
@@ -1137,9 +1146,11 @@ private:
       std::string tag = lower(html_.substr(name, length));
       i = name + length;
       bool ends = false;
-      std::vector<Attribute> attributes = read_attributes(i, ends);
+      std::optional<std::vector<Attribute>> attributes =
+          read_attributes(i, ends);
+      if (!attributes) return;
       if (next == '/') end_tag(tag);
-      else i = start_tag(std::move(tag), std::move(attributes), ends, i);
+      else i = start_tag(std::move(tag), std::move(*attributes), ends, i);
     }
   }
 };
