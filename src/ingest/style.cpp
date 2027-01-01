@@ -294,7 +294,8 @@ std::optional<double> take_number(std::string_view &s) {
   const std::string number(s.substr(0, i));
   s.remove_prefix(i);
   const double value = std::strtod(number.c_str(), nullptr);
-  return std::isfinite(value) ? value : std::copysign(1e9, value);
+  // So that what is worked out with a few of them is a number too
+  return std::clamp(value, -1e30, 1e30);
 }
 
 struct Length {
@@ -378,7 +379,8 @@ private:
       return fail();
     Value out = values[0];
     for (const Value &value : values) {
-      if (value.length != out.length) return fail();
+      if (value.length != out.length || !std::isfinite(value.number))
+        return fail();
       if (word == "min") out.number = std::min(out.number, value.number);
       if (word == "max") out.number = std::max(out.number, value.number);
     }
@@ -1991,7 +1993,8 @@ Look look_of(const Look &parent, const Cascade &cascade, bool grows) {
       break;
     }
   }
-  out.font_px = font;
+  // Bounded, so that a part of it is a number too
+  out.font_px = std::min(font, 1e4);
   out.opacity *= std::min(opacity, 1.0) * std::min(filter, 1.0);
   for (const double scale : scales)
     out.scale *= std::min(scale, 1.0);

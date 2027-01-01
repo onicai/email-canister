@@ -205,6 +205,11 @@ void test_hidden() {
       "<div style=\"font-size:160px\"><p style=\"font-size:min(1px,100%)\">"
       "secret</p></div>seen",
       "<p style=\"font-size:calc(16px*1e9/1e11)\">secret</p>seen",
+      "<p style=\"transform:matrix(1e200,1e200,1e200,1e200,0,0)\">secret</p>"
+      "seen",
+      "<p style=\"font-size:min(20px,1e308in - 1e308in)\">secret</p>seen",
+      "<div style=\"font-size:1e308em\"><p style=\"font-size:0em\">secret</p>"
+      "</div>seen",
       // What only seems to be a link
       "<div style=\"color:#fff\"><a href=\"https://a b/\">secret</a></div>seen",
       "<div style=\"color:#fff\"><a href=\"https://a%20b/\">secret</a></div>"
