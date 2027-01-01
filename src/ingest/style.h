@@ -75,6 +75,7 @@ enum class Property : uint8_t {
   Bottom,
   MarginLeft,
   MarginTop,
+  MarginRight,
   TextIndent,
   Count
 };
@@ -148,7 +149,8 @@ struct Palette {
   std::optional<Color> fill;
   std::vector<Color> behind{{255, 255, 255, 1}}; // any of these
 
-  bool shows() const;
+  // `part` is how much of the text's color is seen, from 0 to 1
+  bool shows(double part) const;
   bool operator==(const Palette &) const = default;
 };
 
@@ -159,6 +161,7 @@ struct Look {
   bool cut{false};       // what does not fit in a box around it is not shown
   bool flat{false};      // its lines have no height
   bool pre{false};       // its spaces and line ends are kept
+  bool tiny{false};      // the element itself, and not what is in it
   double opacity{1};
   double scale{1}; // of its size
   double font_px{16};
@@ -167,7 +170,8 @@ struct Look {
   bool shows_text() const;
 };
 
-Look look_of(const Look &parent, const Cascade &cascade);
+// `grows` is for a part of a table, which is never smaller than what is in it
+Look look_of(const Look &parent, const Cascade &cascade, bool grows);
 
 // The style sheets of a mail. A rule whose selector or condition is not
 // understood is unsure.
@@ -224,7 +228,7 @@ private:
                   int depth);
   void add_rules(const Selectors &selectors,
                  std::vector<Declaration> declarations, Trust trust);
-  static Selectors read_selectors(std::string_view text);
+  static Selectors read_selectors(std::string_view css);
   static bool read_selector(std::string_view text, Selector &out,
                             Selectors &list);
   static bool fits(const Compound &compound, const Styled &element,

@@ -328,8 +328,7 @@ static int is_attachment(const struct mailmime *mime) {
   return 0;
 }
 
-// Whether the webmail shows the part with the text, and not as an attachment:
-// it is inline, or nothing is said of it
+// Whether it is inline, or nothing is said of it
 static int is_inline(const struct mailmime *mime) {
   if (mime->mm_mime_fields == NULL) return 1;
   for (clistiter *it = clist_begin(mime->mm_mime_fields->fld_list); it != NULL;
@@ -403,7 +402,15 @@ typedef struct Walk {
   int report;               // the message reports on another, which it has
 } Walk;
 
+// A multipart that names no boundary has no parts, and is a text
+static int is_multipart(const struct mailmime_type *type) {
+  return type->tp_type == MAILMIME_TYPE_COMPOSITE_TYPE &&
+         type->tp_data.tp_composite_type->ct_type ==
+             MAILMIME_COMPOSITE_TYPE_MULTIPART;
+}
+
 static const char *type_name(const struct mailmime_type *type) {
+  if (is_multipart(type)) return "multipart";
   if (type->tp_type != MAILMIME_TYPE_DISCRETE_TYPE) return "message";
   switch (type->tp_data.tp_discrete_type->dt_type) {
   case MAILMIME_DISCRETE_TYPE_TEXT:
@@ -474,13 +481,72 @@ static void read_attachment(struct mailmime *mime, const Walk *walk) {
   free(name);
 }
 
+static void append_utf8(Text *text, unsigned int cp) {
+  char c[4];
+  size_t n = 0;
+  if (cp < 0x80) {
+    c[n++] = (char)cp;
+  } else if (cp < 0x800) {
+    c[n++] = (char)(0xC0 | (cp >> 6));
+  } else if (cp < 0x10000) {
+    c[n++] = (char)(0xE0 | (cp >> 12));
+    c[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+  } else {
+    c[n++] = (char)(0xF0 | (cp >> 18));
+    c[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    c[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+  }
+  if (cp >= 0x80) c[n++] = (char)(0x80 | (cp & 0x3F));
+  text_append(text, c, n);
+}
+
+// Decodes, for the reader, the charsets that charconv_buffer() lacks and the
+// webmail has: UTF-16, and those that browsers refuse and show as one U+FFFD.
+// Returns whether it is one of them
+static int decode_other(const char *charset, const char *bytes, size_t length,
+                        Text *out) {
+  static const char *const refused[] = {"iso-2022-kr", "csiso2022kr",
+                                        "iso-2022-cn", "iso-2022-cn-ext",
+                                        "hz-gb-2312",  "replacement"};
+  for (size_t i = 0; i < sizeof refused / sizeof *refused; i++)
+    if (strcasecmp(charset, refused[i]) == 0) {
+      if (length > 0) append_utf8(out, 0xFFFD);
+      return 1;
+    }
+  const int any = strcasecmp(charset, "utf-16") == 0 ||
+                  strcasecmp(charset, "utf16") == 0 ||
+                  strcasecmp(charset, "utf_16") == 0;
+  int big = strcasecmp(charset, "utf-16be") == 0;
+  if (!any && !big && strcasecmp(charset, "utf-16le") != 0) return 0;
+  const unsigned char *s = (const unsigned char *)bytes;
+  if (any) big = length >= 2 && s[0] == 0xFE && s[1] == 0xFF;
+  unsigned int high = 0; // the first half of a pair
+  for (size_t i = 0; i + 1 < length; i += 2) {
+    const unsigned int unit = (unsigned int)s[i + !big] << 8 | s[i + big];
+    if (i == 0 && unit == 0xFEFF) continue; // it tells the order of the bytes
+    if (high != 0 && unit >= 0xDC00 && unit < 0xE000) {
+      append_utf8(out, 0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00));
+      high = 0;
+      continue;
+    }
+    if (high != 0) append_utf8(out, 0xFFFD);
+    high = unit >= 0xD800 && unit < 0xDC00 ? unit : 0;
+    if (high == 0)
+      append_utf8(out, unit >= 0xDC00 && unit < 0xE000 ? 0xFFFD : unit);
+  }
+  if (high != 0 || length % 2 != 0) append_utf8(out, 0xFFFD);
+  return 1;
+}
+
 // `group` is the alternative that the part is in, or 0
 static void read_single(struct mailmime *mime, int group, Walk *walk) {
   Text *plain = &walk->plain, *html = &walk->html;
   MimeSummary *out = walk->out;
   int kind = text_kind(mime->mm_content_type);
-  const int file =
-      walk->reader != NULL ? !is_inline(mime) : is_attachment(mime);
+  if (walk->reader != NULL && mime->mm_content_type != NULL &&
+      is_multipart(mime->mm_content_type->ct_type))
+    kind = 1;
+  const int file = is_attachment(mime);
   if (file || kind == 0 || kind == 3) read_attachment(mime, walk);
   if (kind == 3 && walk->forwarded) return; // not to this one's reader
   if (file) {
@@ -525,10 +591,17 @@ static void read_single(struct mailmime *mime, int group, Walk *walk) {
   // 2.4)
   const char *charset = type_parameter(mime->mm_content_type, "charset",
                                        kind == 3 ? "utf-8" : "us-ascii");
-  if (charconv_buffer("utf-8", charset, bytes, length, &utf8, &utf8_length) ==
-          MAIL_CHARCONV_NO_ERROR ||
-      charconv_buffer("utf-8", "iso-8859-1", bytes, length, &utf8,
-                      &utf8_length) == MAIL_CHARCONV_NO_ERROR) {
+  Text other = {NULL, 0, 0};
+  if (walk->reader != NULL && kind != 3 &&
+      decode_other(charset, bytes, length, &other)) {
+    walk->reader->text(walk->reader->context,
+                       group != 0 ? group : ++walk->groups, kind == 2,
+                       other.data != NULL ? other.data : "", other.length);
+    free(other.data);
+  } else if (charconv_buffer("utf-8", charset, bytes, length, &utf8,
+                             &utf8_length) == MAIL_CHARCONV_NO_ERROR ||
+             charconv_buffer("utf-8", "iso-8859-1", bytes, length, &utf8,
+                             &utf8_length) == MAIL_CHARCONV_NO_ERROR) {
     if (kind == 3) {
       // Nothing after a NUL is read: no calendar has one
       if (utf8_length <= MAX_CALENDAR) out->calendar = copy_text(utf8);
