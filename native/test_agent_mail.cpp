@@ -214,7 +214,7 @@ void test_rights() {
            read("text/plain; charset=utf-16be",
                 std::string("\xD8\x3D\xDE\x00\xD8\x3D\0A", 8)),
            "\"text\" = \"\u{1F600}\uFFFDA\"");
-    for (const std::string charset : {"iso-2022-kr", "\" iso-2022-kr \""})
+    for (const std::string charset : {"iso-2022-kr", R"(\" iso-2022-kr \")"})
       expect_not(test, read("text/plain; charset=" + charset, "secret"),
                  "secret");
     // A long one is read to its end, by pages
