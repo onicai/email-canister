@@ -751,14 +751,18 @@ Page list_messages(const Mailbox &box, int64_t folder,
 }
 
 bool get_message(const Mailbox &box, int64_t uid, Summary &summary,
-                 std::vector<uint8_t> &raw) {
+                 std::vector<uint8_t> &raw, bool *failed) {
+  const auto missing = [failed](const db::Stmt &read) {
+    if (failed != nullptr) *failed = !read || read.failed();
+    return false;
+  };
   db::Stmt select(box.file,
                   "SELECT " SUMMARY_COLUMNS ", id FROM messages WHERE uid = ?");
-  if (!select || !select.integer(1, uid).row()) return false;
+  if (!select || !select.integer(1, uid).row()) return missing(select);
   summary = read_summary(select);
   db::Stmt body(box.file, "SELECT raw FROM bodies WHERE id = ?");
   if (!body || !body.integer(1, select.column_integer(k_summary_columns)).row())
-    return false;
+    return missing(body);
   const auto *bytes = static_cast<const uint8_t *>(body.column_blob(0));
   raw.assign(bytes, bytes + body.column_bytes(0));
   return true;

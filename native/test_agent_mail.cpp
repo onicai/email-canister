@@ -4,6 +4,7 @@
 #include <string>
 
 #include "api.h"
+#include "db.h"
 #include "ic_api.h"
 #include "support.h"
 
@@ -127,6 +128,12 @@ void test_rights() {
             "no such agent");
     refused(args(access, "siskin", "999"), "no such message");
     refused(args(access, "siskin", "18446744073709551615"), "no such message");
+    for (const char *const read :
+         {"FROM messages WHERE uid", "SELECT raw FROM bodies"}) {
+      db::fail_statements(read);
+      refused(args(access, "siskin", uid), "cannot be read now, try again");
+      check(test, db::fail_statements("") > 0, "the read was not tried");
+    }
     refused(args(access, "siskin", uid, 0), "the message has 1");
     refused(args(access, "siskin", uid, 2), "the message has 1");
     const std::string queued = deliver(test, "text/plain", "later", false);
@@ -243,10 +250,11 @@ void test_rights() {
           "<meta http-equiv=Content-Type content=\"text/html; "
           "charset=windows-1251\">"})
       expect(test, read("text/html", meta + cyrillic), "\"\u041F\u0440\u0438");
-    expect_not(test,
-               read("text/html; charset=iso-8859-1",
-                    "<meta charset=windows-1251>" + cyrillic),
-               "\u041F\u0440");
+    // The header's counts first
+    expect(test,
+           read("text/html; charset=iso-8859-1",
+                "<meta charset=windows-1251>" + cyrillic),
+           "\u00CF\u00F0\u00E8\u00E2\u00E5\u00F2");
     for (const std::string meta :
          {"<meta charset=utf-16>", "<meta charset=UTF_16>",
           "<meta charset=nonsense>", "<meta charset=>", "<meta charset=gbk)>",

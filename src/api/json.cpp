@@ -64,7 +64,7 @@ std::optional<Object> object(const std::string &text) {
     // An escape such as \ud800 stands for no character
     if (value.type == "text" && !is_utf8(value.text)) return std::nullopt;
     std::string name = members.column_text(0);
-    if (name.find('\0') != std::string::npos ||
+    if (name.find('\0') != std::string::npos || !is_utf8(name) ||
         !out.emplace(std::move(name), std::move(value)).second)
       return std::nullopt;
   }

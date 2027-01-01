@@ -111,12 +111,26 @@ std::string tool(const std::string &test, const std::string &access,
 
 void test_json() {
   const std::string test = "JSON is read strictly";
-  for (const std::string bad :
-       {"", "[]", "1", "{", "{a:1}", "{'a':1}", R"({"a":1,})",
-        R"({"a":1,"a":2})", R"({"a":1,"\u0061":2})", R"({"a":"\ud800"})",
-        "{\"a\":\"\xFF\"}", "{\"a\":\"\xC0\x80\"}", "{\"a\":\"\xED\xA0\x80\"}",
-        "{\"\xFF\":1}", "{\"a\":[\"\xFF\"]}", R"({"a\u0000x":1,"a":2})",
-        R"({"a":1} x)", R"({"a":0x10})", R"({"a":/**/1})"})
+  for (const std::string bad : {"",
+                                "[]",
+                                "1",
+                                "{",
+                                "{a:1}",
+                                "{'a':1}",
+                                R"({"a":1,})",
+                                R"({"a":1,"a":2})",
+                                R"({"a":1,"\u0061":2})",
+                                R"({"a":"\ud800"})",
+                                R"({"\ud800":1})",
+                                "{\"a\":\"\xFF\"}",
+                                "{\"a\":\"\xC0\x80\"}",
+                                "{\"a\":\"\xED\xA0\x80\"}",
+                                "{\"\xFF\":1}",
+                                "{\"a\":[\"\xFF\"]}",
+                                R"({"a\u0000x":1,"a":2})",
+                                R"({"a":1} x)",
+                                R"({"a":0x10})",
+                                R"({"a":/**/1})"})
     check(test, !json::object(bad), "taken: " + bad);
   std::string many = "{";
   for (int i = 0; i < 101; ++i)
@@ -328,6 +342,8 @@ void test_tools(const std::string &access) {
              {"list_mails", R"("limit":51)", "1 to 50"},
              {"list_mails", R"("limit":-1)", "whole number"},
              {"list_mails", R"("cursor":1.5)", "whole number"},
+             {"list_mails", R"("limit":1e1)", "whole number"},
+             {"list_mails", R"("limit":51.0)", "1 to 50"},
              {"list_mails", R"("query":"x")", "there is no argument"},
              {"search_mails", R"("limit":5)", "query is missing"},
              {"search_mails", R"("query":7)", "query is a text"},
@@ -352,6 +368,10 @@ void test_tools(const std::string &access) {
       expect(test, got, R"("isError":true)");
       expect(test, got, why);
     }
+    expect(test,
+           tool(test, access, "list_mails",
+                R"({"mailbox":"godwit","limit":20.0})"),
+           R"("isError":false)");
     // At the limits it searches
     for (const std::string query :
          {std::string("a b c d e f g h i j k l m n o p"),

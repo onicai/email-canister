@@ -78,14 +78,20 @@ public:
     return value->text;
   }
 
-  // An agent may write a number as a text too
+  // An agent may write a number as a text too, and some programs 20 as 20.0
   std::optional<uint64_t> number(const std::string &name, bool required) {
     const json::Value *value = find(name, required);
     if (value == nullptr) return std::nullopt;
     uint64_t number = 0;
-    const char *const end = value->text.data() + value->text.size();
-    const auto read = std::from_chars(value->text.data(), end, number);
-    if ((value->type != "integer" && value->type != "text") ||
+    std::string_view digits = value->text;
+    const size_t dot = digits.find('.');
+    if (value->type == "real" && dot != std::string_view::npos &&
+        digits.find_first_not_of('0', dot + 1) == std::string_view::npos)
+      digits = digits.substr(0, dot);
+    const char *const end = digits.data() + digits.size();
+    const auto read = std::from_chars(digits.data(), end, number);
+    if ((value->type != "integer" && value->type != "real" &&
+         value->type != "text") ||
         read.ec != std::errc() || read.ptr != end ||
         number > static_cast<uint64_t>(INT64_MAX)) {
       wrong(name + " is a whole number");
