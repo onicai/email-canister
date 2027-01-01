@@ -69,6 +69,8 @@ void test_text() {
            {"<pre>a\n  b\n\nc</pre>", "a\n  b\n\nc"},
            {"<h1>Title</h1>Text<hr>More", "Title\n\nText\n\n---\n\nMore"},
            {"<textarea><b>x</b></textarea>", "<b>x</b>"},
+           {"<textarea>a</b", "a</b"},
+           {"<img alt=a/><img alt='b>'/>", "[Image: a/][Image: b>]"},
            {"<ul><li hidden>secret<li>seen</ul>", "- seen"},
            {"", ""},
            {"<p>", ""},
@@ -407,6 +409,8 @@ void test_hostile() {
       {"references", repeated("&amp;", size)},
       {"line ends", repeated("<br>", size)},
       {"quotes", repeated("<blockquote>x", size)},
+      {"end tags of nothing in a deep mail",
+       repeated("<span>", 480 * 6) + repeated("</i>", size)},
       {"lists", repeated("<ul><li>x", size)},
       {"open tags", repeated("<", size)},
       {"comments", repeated("<!--", size)},
@@ -419,6 +423,15 @@ void test_hostile() {
     const ingest::Readable read = ingest::read_html(html);
     expect_not(test, read.text, "secret");
     check(test, read.text.size() < 4 * size, "the text is too long");
+  }
+  {
+    // Each rule asks about every two of the boxes around the text, unless the
+    // search ends at the first that cannot do
+    const std::string test = "rules about boxes in boxes are read to the end";
+    const ingest::Readable read = ingest::read_html(
+        "<style>" + repeated("i div div .c{color:#fff}", 2'000) + "</style>" +
+        repeated("<div>", 1'000) + "<p class=c>seen</p>");
+    check(test, read.text == "seen" && !read.cut, read.text);
   }
   const std::string test = "a mail cut short says so";
   check(test, ingest::read_html(repeated("<div>", size)).cut, "it does not");
