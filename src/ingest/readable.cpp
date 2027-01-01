@@ -289,11 +289,13 @@ private:
           out.pop_back();
         for (int i = 0; i < lines_; ++i) {
           out += '\n';
-          if (i + 1 < lines_) out.append(quotes_, '>');
+          // An empty line between two quotes is in what both are in
+          if (i + 1 < lines_) out.append(std::min(quotes_, last_quotes_), '>');
         }
       }
       for (size_t i = 0; i < quotes_; ++i)
         out += "> ";
+      last_quotes_ = quotes_;
       out += item_;
       out += indent_.substr(0, 200);
     } else if (cell_) {
@@ -313,6 +315,7 @@ private:
   bool cell_{false};
   bool joins_{false}; // whether a joiner here would shape what is before it
   size_t quotes_{0};
+  size_t last_quotes_{0}; // of the line before
   std::string item_;
   std::string indent_;
 };

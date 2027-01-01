@@ -13,6 +13,7 @@ int main() {
   mock_ic.run_test("init", canister_init, "4449444c0000", "", false,
                    native::CONTROLLER);
   test_mime();
+  test_readable();
   test_vfs();
   test_setup(); // before any mailbox: a new link works only until then
   test_admin(mock_ic);
@@ -29,7 +30,7 @@ int main() {
   test_meetings(mock_ic);
   test_agents(mock_ic);
   test_drafts(mock_ic);
-  test_readable(mock_ic);
+  test_agent_mail(mock_ic);
   test_calendar(mock_ic);
   test_check(mock_ic); // last: it leaves every mailbox held
 
