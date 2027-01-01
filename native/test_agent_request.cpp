@@ -362,6 +362,22 @@ void test_tools(const std::string &access) {
              R"("isError":false)");
   }
   {
+    const std::string test = "a fault is not told as a mailbox without mail";
+    for (const auto &[name, query, read] :
+         std::vector<std::array<std::string, 3>>{
+             {"list_mails", "", "FROM messages WHERE folder = 0"},
+             {"search_mails", R"(,"query":"x")", "FROM fts WHERE fts MATCH"},
+             {"search_mails", R"(,"query":"x")", "FROM messages WHERE id"}}) {
+      const std::string arguments = R"({"mailbox":"godwit")" + query + "}";
+      db::fail_statements(read);
+      const std::string got = tool(test, access, name, arguments);
+      check(test, db::fail_statements("") > 0, "the read was not tried");
+      expect(test, got, R"("isError":true)");
+      expect(test, got, "try again");
+      expect(test, tool(test, access, name, arguments), R"("isError":false)");
+    }
+  }
+  {
     const std::string test = "an agent leaves a draft, and sends nothing";
     const std::string got = tool(
         test, access, "write_draft",

@@ -101,6 +101,7 @@ struct Summary {
 struct Page {
   std::vector<Summary> items;
   std::optional<int64_t> cursor;
+  bool failed = false; // a read went wrong, so mail may be missing
 };
 
 Page list_messages(const Mailbox &box, int64_t folder,

@@ -734,6 +734,7 @@ Page list_messages(const Mailbox &box, int64_t folder,
                    std::optional<int64_t> cursor, int64_t limit) {
   Page page;
   db::Stmt select(box.file, folder == Inbox ? k_list_inbox : k_list_filed);
+  page.failed = !select;
   if (!select) return page;
   select.integer(1, folder)
       .integer(2, cursor.value_or(std::numeric_limits<int64_t>::max()))
@@ -745,6 +746,7 @@ Page list_messages(const Mailbox &box, int64_t folder,
     }
     page.items.push_back(read_summary(select));
   }
+  page.failed = select.failed();
   return page;
 }
 
@@ -1320,7 +1322,8 @@ Page search(const Mailbox &box, int64_t folder, const std::string &query,
                 "ORDER BY rowid DESC");
   db::Stmt lookup(box.file, "SELECT " SUMMARY_COLUMNS
                             " FROM messages WHERE id = ? AND folder = ?");
-  if (!hits || !lookup) return page;
+  page.failed = !hits || !lookup;
+  if (page.failed) return page;
   hits.text(1, match).integer(
       2, cursor.value_or(std::numeric_limits<int64_t>::max()));
   bool examined = false; // every call advances, however little budget it has
@@ -1339,7 +1342,9 @@ Page search(const Mailbox &box, int64_t folder, const std::string &query,
         break;
       }
     }
+    page.failed = page.failed || lookup.failed();
   }
+  page.failed = page.failed || hits.failed();
   return page;
 }
 

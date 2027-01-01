@@ -220,6 +220,8 @@ Answer mails(const store::AgentCaller &agent, const std::string &domain,
                                static_cast<int64_t>(limit))
                : store::list_messages(box, number_of_folder, cursor,
                                       static_cast<int64_t>(limit));
+  // Not told as a mailbox without such mail
+  if (page.failed) return refusal("the mail cannot be read now, try again");
   std::vector<std::string> items;
   items.reserve(page.items.size());
   for (const store::Summary &mail : page.items)
