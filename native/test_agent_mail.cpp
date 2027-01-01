@@ -162,6 +162,24 @@ void test_rights() {
       expect_not(test, got, "inner");
       expect(test, got, "message/rfc822");
     }
+    // A file with such a name is no report
+    expect(test,
+           forwarded("", "--b\r\nContent-Type: application/delivery-status\r\n"
+                         "\r\nAction: failed\r\n"),
+           "inner");
+    // In ten others at most
+    const auto nested = [&](int times) {
+      std::string mail = "Content-Type: text/plain\r\n\r\nbottom\r\n";
+      for (int i = 0; i < times; ++i)
+        mail.insert(0, "Content-Type: message/rfc822\r\n\r\n");
+      const std::string id = deliver(test, "multipart/mixed; boundary=b",
+                                     "--b\r\n" + mail + "--b--\r\n");
+      return CALL(test, dev_agent_read, args(access, "siskin", id), ANONYMOUS);
+    };
+    expect(test, nested(10), "bottom");
+    const std::string deeper = nested(11);
+    expect_not(test, deeper, "bottom");
+    expect(test, deeper, "message/rfc822");
   }
   {
     const std::string test = "a part is read as the webmail reads it";
@@ -217,6 +235,23 @@ void test_rights() {
     for (const std::string charset : {"iso-2022-kr", R"(\" iso-2022-kr \")"})
       expect_not(test, read("text/plain; charset=" + charset, "secret"),
                  "secret");
+    // HTML can name its charset itself, when its header names none
+    const std::string cyrillic = "\xCF\xF0\xE8\xE2\xE5\xF2";
+    for (const std::string meta :
+         {"<meta charset=windows-1251>",
+          "<META name=a><meta charset = 'CP1251'>",
+          "<meta http-equiv=Content-Type content=\"text/html; "
+          "charset=windows-1251\">"})
+      expect(test, read("text/html", meta + cyrillic), "\"\u041F\u0440\u0438");
+    expect_not(test,
+               read("text/html; charset=iso-8859-1",
+                    "<meta charset=windows-1251>" + cyrillic),
+               "\u041F\u0440");
+    for (const std::string meta :
+         {"<meta charset=utf-16>", "<meta charset=nonsense>", "<meta charset=>",
+          "<p title=charset=windows-1251>"})
+      expect(test, read("text/html", meta + "<p>Gr\u00fc\u00dfe"),
+             "Gr\u00fc\u00dfe");
     // A long one is read to its end, by pages
     const std::string rows = "<p class=a>secret</p>" +
                              std::string(300'000, 'x') +
