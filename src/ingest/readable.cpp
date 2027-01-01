@@ -793,7 +793,9 @@ private:
     const std::string start = lower(address.substr(from, 8));
     if (start.compare(0, 7, "http://") != 0 && start != "https://")
       return false;
-    from += start == "https://" ? 8 : 7;
+    from =
+        std::min(address.find_first_not_of("/\\", address.find(':', from) + 1),
+                 address.size());
     std::string host =
         address.substr(from, address.find_first_of("/?#\\", from) - from);
     host.erase(0, host.rfind('@') + 1); // a name to sign in with
@@ -810,7 +812,7 @@ private:
       }
       if (c <= ' ' || c == 0x7f ||
           (c < 0x80 &&
-           std::strchr("\"#%/<>?@\\^`{|}", static_cast<int>(c)) != nullptr))
+           std::strchr("#%/<>?@\\^|", static_cast<int>(c)) != nullptr))
         return false;
     }
     return !host.empty() && host.front() != ':';

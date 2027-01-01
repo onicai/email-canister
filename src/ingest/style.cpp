@@ -619,7 +619,7 @@ struct Reader {
   std::vector<Declaration> out;
   bool important{false};
   bool unsure{false};  // what is added is
-  bool escaped{false}; // the value has escapes that may make it none
+  bool doubted{false}; // a browser may take none of the declaration
 
   void add(Property property, Kind kind, double number = 0,
            std::vector<Color> colors = {}) {
@@ -629,7 +629,7 @@ struct Reader {
     d.number = number;
     d.colors = std::move(colors);
     d.important = important;
-    d.unsure = unsure || escaped;
+    d.unsure = unsure || doubted;
     out.push_back(std::move(d));
   }
 
@@ -764,7 +764,9 @@ struct Reader {
         height = rest.substr(0, line);
         rest = trim(rest.substr(line));
       }
-      if (!font_length(word) || !flat(height) || !is_families(rest)) return;
+      if (!font_length(word) || !flat(height) ||
+          !(doubted ? !rest.empty() : is_families(rest)))
+        return;
       font_size(word);
       line_height(height);
       return;
@@ -1165,7 +1167,7 @@ struct Reader {
       }
     });
     if (hides || turned > 45 || is_far({Kind::Px, across}) ||
-        is_far({Kind::Px, down}) || (turns && all_moves >= -k_far_back))
+        is_far({Kind::Px, down}) || (turns && all_moves >= k_far_ahead))
       return add(Property::Transform, Kind::Hides);
     // Whether a browser takes it is not checked, so it undoes none before it
     unsure = true;
@@ -1534,7 +1536,11 @@ void read_declaration(std::string_view text, Reader &reader) {
   if (colon == std::string_view::npos) return;
   const std::string name = lower(trim(unmarked(text.substr(0, colon))));
   std::string value = lower(trim(text.substr(colon + 1)));
-  reader.escaped = std::erase(value, '\x03') > 0;
+  // An escape in a number makes it none, and old names are of some browsers only
+  reader.doubted = std::erase(value, '\x03') > 0 || name == "-webkit-opacity" ||
+                   name.starts_with("-webkit-margin-") ||
+                   name.starts_with("-webkit-logical-") ||
+                   name.starts_with("-webkit-max-logical-");
   std::replace(value.begin(), value.end(), '\x02', ' ');
   reader.important = false;
   static constexpr std::string_view important = "important";
@@ -2023,7 +2029,7 @@ bool StyleSheets::read_block(std::string_view css, Trust trust,
     if (end == css.size() || css[end] == ';') {
       if (!at && parents != nullptr) read_declaration(head, own);
       // The rules are for the elements of another language then
-      if (at && lower(head.substr(0, 10)) == "@namespace")
+      if (at && lower(unmarked(head)).starts_with("@namespace"))
         trust = std::max(trust, Trust::Unsure);
       i = end + 1;
       continue;
@@ -2077,7 +2083,7 @@ bool StyleSheets::read_block(std::string_view css, Trust trust,
       if (!names.empty()) names += ',';
       names += one;
     }
-    std::erase(names, '&');
+    std::replace(names.begin(), names.end(), '&', '*');
     // Each of the two reads the block
     if (within && !names.empty() && depth > 2) return false;
     if (within && !read_block(body, Trust::Ahead, parents, depth + 1))

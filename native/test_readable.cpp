@@ -185,11 +185,16 @@ void test_hidden() {
       "<p style=\"transform:skew(0,89deg)\">secret</p>seen",
       "<p style=\"color:#999;filter:brightness(1.2) brightness(1.2) "
       "brightness(1.2)\">secret</p>seen",
-      "<p style=\"transform:translateX(-150px) rotate(180deg) translateX(150px) "
+      "<p style=\"transform:translateX(-199px) rotate(180deg) translateX(250px) "
+      "rotate(180deg) translateX(-199px) rotate(180deg) translateX(250px) "
       "rotate(180deg)\">secret</p>seen",
       "<p style=\"filter:brightness(calc(0)) brightness(calc(0))\">secret</p>"
       "seen",
       "<p style=\"filter:brightness(1000) brightness(.001)\">secret</p>seen",
+      "<p style=\"opacity:0;-webkit-opacity:1\">secret</p>seen",
+      "<p style=\"font:0/0 \\31 a\">secret</p>seen",
+      "<div style=\"background:#0000ee;color:#fff\"><a "
+      "href=\"https:///a.example\">secret</a></div>seen",
       // What only seems to be a link
       "<div style=\"color:#fff\"><a href=\"https://a b/\">secret</a></div>seen",
       "<div style=\"color:#fff\"><a href=\"https://a%20b/\">secret</a></div>"
@@ -405,6 +410,8 @@ void test_style_sheets() {
       ".a:not(#x){display:none}p.a.b{display:block}",
       "@layer x{.a{display:none!important}}p.a.b{display:block!important}",
       "@namespace url(x);.a{display:none}",
+      ".a{display:none}@nam\\65space url(x);.a{display:block}",
+
       ".a{display:none}@namespace url(x);.a{display:block}",
       ".a::first-line{color:#fff}",
       "p.a.b{color:#000}.a::first-letter{display:none}",
@@ -416,7 +423,7 @@ void test_style_sheets() {
       ".a{display:none}.a,[class=]{display:block}",
       ".a{display:none}@media only (min-width:1px){.a{display:block}}",
       ".a{.x + &{display:none}}",
-      ".x{body & .a{color:#fff}}",
+
       ".x{& + .a:not(&){display:none}}",
       ".a{&,.y{display:none}}",
       ".y{&,.a{display:none}}",
@@ -454,6 +461,12 @@ void test_style_sheets() {
     cases.equal("a sheet with " + attribute,
                 text_of("<style>.a{display:none}</style><style " + attribute +
                         ">.a{display:block!important}</style>" + body),
+                "seen");
+  for (const std::string sheet :
+       {".x{body > & > .a{display:none}}", ".x{body & .a{color:#fff}}"})
+    cases.equal("a rule around a rule: " + sheet,
+                text_of("<style>" + sheet +
+                        "</style><div class=x><p class=a>secret</p></div>seen"),
                 "seen");
   cases.equal("an attribute in capitals",
               text_of("<style>[align=center]{display:none}</style>"
@@ -520,6 +533,8 @@ void test_shown() {
           "<style>.card{& h1, & h2{color:red}}</style>seen",
           "<style>.card{&:hover, .dark &{color:red}}</style>seen",
           "<p style=\"font:oblique 10deg 16px a\">seen</p>",
+          "<p style=\"transform:translate(-50%,-50%) scale(1)\">seen</p>",
+          "<p style=\"transform:matrix(1,0,0,1,100,100)\">seen</p>",
           "<div style=\"overflow:hidden\"><table><tr><td style=\"height:1px;"
           "background:#06c;color:#fff\">seen</td></tr></table></div>",
           "<td width=1 style=\"width:1px\">seen</td>",
