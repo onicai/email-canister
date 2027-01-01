@@ -78,6 +78,14 @@ void test_text() {
           {"<p><a href=\"https://evil.example\"></p><p>https://bank.example</p>"
            "</a>",
            "https://bank.example <https://evil.example>"},
+          {"<a href=\"ht&#10;tps://evil.example\">https://bank.example</a>",
+           "https://bank.example <https://evil.example>"},
+          {"<a href=\"https://evil%2Eexample\">https://bank.example</a>",
+           "https://bank.example <https://evil%2Eexample>"},
+          {"<td style=\"height:1px\"><img src=x alt=\"Code 1\"></td>",
+           "[Image: Code 1]"},
+          {"<img alt=a width=1e5 height=\"100%\">", ""},
+          {"<img alt=a width=\"1%\" height=200>", "[Image: a]"},
           {"<img alt=a/><img alt='b>'/>", "[Image: a/][Image: b>]"},
           {"<ul><li hidden>secret<li>seen</ul>", "- seen"},
           {"", ""},
@@ -146,6 +154,84 @@ void test_hidden() {
       "<p style=\"transform:scale(0)\">secret</p>seen",
       "<p style=\"transform:translateX(-200vw)\">secret</p>seen",
       "<p style=\"filter:opacity(0%)\">secret</p>seen",
+      // An image of no size
+      "<img src=x alt=secret style=\"width:1px;height:1px\">seen",
+      "<img src=x alt=secret width=1px>seen",
+      "<img src=x alt=secret width=\" 01\">seen",
+      // A box without a height, in one that cuts
+      "<div style=\"overflow:hidden\"><div style=\"height:0\">secret</div>"
+      "</div>seen",
+      "<p style=\"height:0;background:#000;color:#fff\">secret</p>seen",
+      "<p style=\"height:4px;overflow:hidden\">secret</p>seen",
+      // Old names
+      "<p style=\"-webkit-opacity:0\">secret</p>seen",
+      "<p style=\"-webkit-margin-start:-9999px\">secret</p>seen",
+      "<p style=\"-webkit-logical-height:0;overflow:hidden\">secret</p>seen",
+      // Escapes and comments in a word
+      "<p style=\"color:#f\\39 f9f9\">secret</p>seen",
+      "<p style=\"font-size:0;font-size:16\\65 0px\">secret</p>seen",
+      "<p style=\"lin\\65-height:0;overflow:hidden\">secret</p>seen",
+      "<p style=\"color:#fff;color:rgb/**/(0,0,0)\">secret</p>seen",
+      "<p style=\"font-size:0;font-size:16/**/\\70x\">secret</p>seen",
+      "<p style=\"color:#fff;x:#url(a ');color:#000;y:')\">secret</p>seen",
+      "<p style=\"font-size:0;font:oblique 10deg/16px a\">secret</p>seen",
+      "<p style=\"font-size:0;font:oblique 0 16px a\">secret</p>seen",
+      "<p style=\"font-size:0;font:oblique 100deg 16px a\">secret</p>seen",
+      // Many small steps
+      "<p style=\"transform:translateX(-199px) translateX(-199px)\">secret</p>"
+      "seen",
+      "<p style=\"transform:translateX(-199px) matrix(1,0,0,1,-199,0)\">secret"
+      "</p>seen",
+      "<p style=\"transform:skew(0,89deg)\">secret</p>seen",
+      "<p style=\"color:#999;filter:brightness(1.2) brightness(1.2) "
+      "brightness(1.2)\">secret</p>seen",
+      "<p style=\"transform:translateX(-199px) rotate(180deg) translateX(250px) "
+      "rotate(180deg) translateX(-199px) rotate(180deg) translateX(250px) "
+      "rotate(180deg)\">secret</p>seen",
+      "<p style=\"filter:brightness(calc(0)) brightness(calc(0))\">secret</p>"
+      "seen",
+      "<p style=\"filter:brightness(1000) brightness(.001)\">secret</p>seen",
+      "<p style=\"opacity:0;-webkit-opacity:1\">secret</p>seen",
+      "<p style=\"font:0/0 \\31 a\">secret</p>seen",
+      "<div style=\"background:#0000ee;color:#fff\"><a "
+      "href=\"https:///a.example\">secret</a></div>seen",
+      // What only seems to be a link
+      "<div style=\"color:#fff\"><a href=\"https://a b/\">secret</a></div>seen",
+      "<div style=\"color:#fff\"><a href=\"https://a%20b/\">secret</a></div>"
+      "seen",
+      "<div style=\"color:#fff\"><a href=\"https://@/\">secret</a></div>seen",
+      // The first of a name counts, also when it is left out
+      "<div style=\"color:#fff\"><font color=\"a:0\" color=\"#000\">secret"
+      "</font></div>seen",
+      "<details open=\"a:b\" open>secret</details>seen",
+      "<details open=\"data:x\">secret</details>seen",
+      "<details open=\"&nbsp;a:b\">secret</details>seen",
+      // Both pale and nearly transparent
+      "<p style=\"color:#e0e0e0;opacity:.2\">secret</p>seen",
+      "<p style=\"color:#aaa;filter:brightness(1.5)\">secret</p>seen",
+      // Just off the page
+      "<p style=\"position:absolute;left:100vw\">secret</p>seen",
+      "<p style=\"font-size:40px;position:absolute;left:-12em\">secret</p>seen",
+      "<p style=\"float:right;margin-right:-9999px\">secret</p>seen",
+      "<p style=\"float:right;margin:0 -9999px 0 0\">secret</p>seen",
+      "<p style=\"position:absolute;left:-9999vi\">secret</p>seen",
+      "<p style=\"font-size:0dvmin\">secret</p>seen",
+      "<p style=\"font-size:0cqw\">secret</p>seen",
+      // A comment and an escape are no part of a word
+      "<p style=\"color:#fff;color:#/**/000\">secret</p>seen",
+      "<p style=\"opacity:0;opacity:1/**/.0\">secret</p>seen",
+      "<p style=\"font-size:0;font-size:\\31 6px\">secret</p>seen",
+      "<p style=\"color:#fff;x:'\\\r\n;color:#000;y:'\">secret</p>seen",
+      "<p style=\"color:#fff;x:xurl(a ');color:#000;y:')\">secret</p>seen",
+      "<p style=\"overflow:hidden;line-height:calc(0)\">secret</p>seen",
+      "<p style=\"font:0/calc(1) a\">secret</p>seen",
+      "<p style=\"font:oblique 10deg 0px a\">secret</p>seen",
+      "<p style=\"font-size:0;font:16px inherit\">secret</p>seen",
+      "<p style=\"transform:matrix(100,0,0,.01,0,0)\">secret</p>seen",
+      "<p style=\"transform:rotateX(45deg) rotateX(45deg)\">secret</p>seen",
+      // An attribute that the sanitizer leaves out
+      "<div style=\"color:#fff\"><font color=\"a:0\">secret</font></div>seen",
+      "<details open=\"a:b\">secret</details>seen",
       // What a browser takes none of undoes nothing
       "<p style=\"display:none;display:block-->\">secret</p>seen",
       "<p style=\"color:#fff;color:rgb(0/0/0)\">secret</p>seen",
@@ -324,10 +410,28 @@ void test_style_sheets() {
       ".a:not(#x){display:none}p.a.b{display:block}",
       "@layer x{.a{display:none!important}}p.a.b{display:block!important}",
       "@namespace url(x);.a{display:none}",
+      ".a{display:none}@nam\\65space url(x);.a{display:block}",
+
       ".a{display:none}@namespace url(x);.a{display:block}",
       ".a::first-line{color:#fff}",
       "p.a.b{color:#000}.a::first-letter{display:none}",
       "[class='A B' i]{display:none}",
+      ".a{display:none}.a,1{display:block}",
+      ".a{display:none}[class]p{display:block}",
+      ".a{display:none}.a,:marker{display:block}",
+      ".a{display:none}.a,:link(x){display:block}",
+      ".a{display:none}.a,[class=]{display:block}",
+      ".a{display:none}@media only (min-width:1px){.a{display:block}}",
+      ".a{.x + &{display:none}}",
+
+      ".x{& + .a:not(&){display:none}}",
+      ".a{&,.y{display:none}}",
+      ".y{&,.a{display:none}}",
+      ".a{.y &,& .z{display:none}}",
+      ".a{display:none}.a,p/**/q{display:block}",
+      ".a{display:none}.a,::link{display:block}",
+      ".a{display:none}.a,[class=1]{display:block}",
+      ".a{color:#000;.x &{color:#fff}}",
       "[class~='b']{display:none}",
   };
   Cases cases("a style sheet hides text");
@@ -343,7 +447,9 @@ void test_style_sheets() {
            "@media (max-width:480px){.a{display:none}}",
            "@media (prefers-color-scheme:dark){.a{color:#fff}}",
            ".a{display:none}.a.b{display:block}",
-           "*::-webkit-scrollbar{display:none}", "[class='A B']{display:none}",
+           "@media only screen and (min-width:1px){.a{color:#000}}",
+           ".a/**/.b{color:#000}", "*::-webkit-scrollbar{display:none}",
+           "[class='A B']{display:none}",
            ".a{font-size:0}p.a{font-size:clamp(12px,2vw,20px)}",
            "/* .a{display:none} */", "td .a{display:none}"})
     cases.equal("shows: " + css, text_of("<style>" + css + "</style>" + body),
@@ -355,6 +461,12 @@ void test_style_sheets() {
     cases.equal("a sheet with " + attribute,
                 text_of("<style>.a{display:none}</style><style " + attribute +
                         ">.a{display:block!important}</style>" + body),
+                "seen");
+  for (const std::string sheet :
+       {".x{body > & > .a{display:none}}", ".x{body & .a{color:#fff}}"})
+    cases.equal("a rule around a rule: " + sheet,
+                text_of("<style>" + sheet +
+                        "</style><div class=x><p class=a>secret</p></div>seen"),
                 "seen");
   cases.equal("an attribute in capitals",
               text_of("<style>[align=center]{display:none}</style>"
@@ -415,6 +527,21 @@ void test_shown() {
           "<style>:root{color-scheme:light dark}a[x-apple-data-detectors]"
           "{color:inherit!important}</style>seen",
           "<mark>seen</mark>",
+          // As newsletters have it
+          "<div style=\"overflow:hidden\"><table style=\"height:1px;"
+          "background:#06c;color:#fff\"><tr><td>seen</td></tr></table></div>",
+          "<style>.card{& h1, & h2{color:red}}</style>seen",
+          "<style>.card{&:hover, .dark &{color:red}}</style>seen",
+          "<p style=\"font:oblique 10deg 16px a\">seen</p>",
+          "<p style=\"transform:translate(-50%,-50%) scale(1)\">seen</p>",
+          "<p style=\"transform:matrix(1,0,0,1,100,100)\">seen</p>",
+          "<div style=\"overflow:hidden\"><table><tr><td style=\"height:1px;"
+          "background:#06c;color:#fff\">seen</td></tr></table></div>",
+          "<td width=1 style=\"width:1px\">seen</td>",
+          "<p style=\"opacity:.6;color:#666\">seen</p>",
+          "<p style=\"margin:0 -20px;transform:translate(-50%,-50%)\">seen</p>",
+          "<p style=\"font:16px/1.5 -apple-system,'Segoe UI',sans-serif\">seen",
+          "<p style=\"color:/* brand */#06c/**/;margin:0/**/ auto\">seen</p>",
           "<form><input name=q>seen</form>",
           "<a href=x style=\"color:#fff;background:#06c\">seen</a>",
       }) {
@@ -535,6 +662,22 @@ void test_hostile() {
       {"nested rules for many elements", "<style>" + repeated("a,", 10'000) +
                                              "a{" + repeated("&{}", size) +
                                              "}</style>" + hide},
+      {"an address at the end of many blocks",
+       repeated(repeated("<div>", 500) + "<a href=\"https://a.example/" +
+                    std::string(950, 'a') + "\">x" + repeated("</div>", 600),
+                size)},
+      {"nested rules that each count twice", "<style>" + repeated("&,c{", 20) +
+                                                 repeated("x:y;", size) +
+                                                 "</style>" + hide},
+      {"a long selector for many elements",
+       "<style>[lang=\"" + repeated("a", 1'000'000) + "\"]{color:red}</style>" +
+           repeated("<p lang>", 800'000) + hide},
+      {"a long part of a long attribute",
+       "<style>[title*=\"" + repeated("a", 1900) + "b\"]{color:red}</style>" +
+           "<p title=\"" + repeated("a", 1'700'000) + "\">" + hide},
+      {"a long selector with many rules in it",
+       "<style>." + repeated("a", 1'000'000) + "{" +
+           repeated("&{color:red}", 800'000) + "}</style>" + hide},
       {"many unsure colors",
        [&] {
          std::string out = "<style>";

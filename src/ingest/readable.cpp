@@ -1,6 +1,7 @@
 #include "readable.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <cstring>
 #include <iterator>
@@ -457,6 +458,7 @@ private:
       parent = parent_of(i);
       const Element &before = open_[i - 1];
       element.look = open_[parent].look;
+      element.look.tiny = false;
       element.drawn = element.drawing || before.drawn;
       element.look.gone = element.look.gone || before.look.gone ||
                           (open_[parent].closed && !element.summary);
@@ -487,7 +489,9 @@ private:
     for (const Declaration &d : own)
       cascade.offer(d, StyleSheets::k_inline_weight);
     const Look around = element.look;
-    element.look = look_of(around, cascade);
+    const std::string &tag = element.styled.tag;
+    element.look =
+        look_of(around, cascade, tag == "table" || one_of(tag, k_table_parts));
   }
 
   void style_from(size_t i) {
@@ -573,6 +577,8 @@ private:
     if (text.empty() || text == address || "https://" + text == address ||
         "http://" + text == address || text + "/" == address)
       return;
+    // A link in many blocks is written at the end of each
+    work_ -= static_cast<int64_t>(address.size());
     writer_.out += " <" + address + ">";
   }
 
@@ -754,7 +760,9 @@ private:
   void merge(size_t i, std::vector<Attribute> attributes) {
     Styled &styled = open_[i].styled;
     for (Attribute &one : attributes)
-      if (styled.attribute(one.name) == nullptr)
+      if (std::none_of(
+              styled.attributes.begin(), styled.attributes.end(),
+              [&](const Attribute &have) { return have.name == one.name; }))
         styled.attributes.push_back(std::move(one));
     set_classes(styled);
     style_from(0);
@@ -773,19 +781,41 @@ private:
     }
   }
 
-  // Whether the webmail keeps it as a link's: one over http or https, with a
-  // name of a host that a browser takes
-  static bool is_web_address(std::string_view address) {
-    while (!address.empty() && static_cast<unsigned char>(address[0]) <= ' ')
-      address.remove_prefix(1);
-    const std::string start = lower(address.substr(0, 8));
+  // Whether a link goes there: to an address over http or https with a name of a
+  // host, where a browser leaves out line ends and tabs
+  static bool is_web_address(std::string address) {
+    std::erase_if(address,
+                  [](char c) { return c == '\t' || c == '\n' || c == '\r'; });
+    size_t from = 0;
+    while (from < address.size() &&
+           static_cast<unsigned char>(address[from]) <= ' ')
+      ++from;
+    const std::string start = lower(address.substr(from, 8));
     if (start.compare(0, 7, "http://") != 0 && start != "https://")
       return false;
-    const size_t from = start == "https://" ? 8 : 7;
-    const std::string_view host =
+    from =
+        std::min(address.find_first_not_of("/\\", address.find(':', from) + 1),
+                 address.size());
+    std::string host =
         address.substr(from, address.find_first_of("/?#\\", from) - from);
-    return !host.empty() &&
-           host.find_first_of(" \"<>^`{|}%") == std::string_view::npos;
+    host.erase(0, host.rfind('@') + 1); // a name to sign in with
+    for (size_t i = 0; i < host.size(); ++i) {
+      unsigned int c = static_cast<unsigned char>(host[i]);
+      if (c == '%') {
+        const std::string code = host.substr(i + 1, 2);
+        if (code.size() < 2 ||
+            code.find_first_not_of("0123456789abcdefABCDEF") !=
+                std::string::npos)
+          return false;
+        c = static_cast<unsigned int>(std::strtoul(code.c_str(), nullptr, 16));
+        i += 2;
+      }
+      if (c <= ' ' || c == 0x7f ||
+          (c < 0x80 &&
+           std::strchr("#%/<>?@\\^|", static_cast<int>(c)) != nullptr))
+        return false;
+    }
+    return !host.empty() && host.front() != ':';
   }
 
   void image(const Styled &styled) {
@@ -798,7 +828,7 @@ private:
     element.styled = styled;
     open_.push_back(std::move(element));
     style(open_.size() - 1);
-    const bool shows = shows_text() && !is_dot(styled);
+    const bool shows = shows_text() && !current().look.tiny && !is_dot(styled);
     open_.pop_back();
     if (shows) writer_.words("[Image: " + line + "]");
     else writer_.text(line, false, false);
@@ -808,7 +838,22 @@ private:
   static bool is_dot(const Styled &styled) {
     for (const char *name : {"width", "height"}) {
       const std::string *value = styled.attribute(name);
-      if (value != nullptr && (*value == "0" || *value == "1")) return true;
+      if (value == nullptr) continue;
+      // As HTML reads it: a number, and "%" or anything else after it
+      size_t i = 0;
+      while (i < value->size() && is_html_space((*value)[i]))
+        ++i;
+      const auto is_number = [&] {
+        return i < value->size() && (*value)[i] >= '0' && (*value)[i] <= '9';
+      };
+      if (!is_number()) continue;
+      int whole = 0;
+      for (; is_number(); ++i)
+        whole = std::min(whole * 10 + ((*value)[i] - '0'), 1000);
+      if (i < value->size() && (*value)[i] == '.')
+        for (++i; is_number();)
+          ++i;
+      if (whole <= 2 && (i == value->size() || (*value)[i] != '%')) return true;
     }
     return false;
   }
@@ -884,7 +929,7 @@ private:
                                                 c == ' ';
                                        }),
                         address.end());
-          element.address = std::move(address);
+          if (is_web_address(*href)) element.address = std::move(address);
         }
         element.from = writer_.out.size();
       }
@@ -981,6 +1026,45 @@ private:
     return out;
   }
 
+  // Whether the webmail's sanitizer leaves the attribute out for its value,
+  // which reads as an address of a kind that a mail may not have
+  static bool is_refused(const Attribute &one) {
+    static constexpr Names any[] = {
+        "alt",         "class", "for",   "id",      "label", "name",  "pattern",
+        "placeholder", "role",  "style", "summary", "title", "value", "xmlns"};
+    if (one_of(one.name, any) || one.name.compare(0, 5, "data-") == 0 ||
+        one.name.compare(0, 5, "aria-") == 0)
+      return false;
+    static constexpr std::string_view spaces[] = {
+        "\xC2\xA0", "\xE1\x9A\x80", "\xE1\xA0\x8E", "\xE2\x81\x9F",
+        "\xE3\x80\x80"};
+    std::string value;
+    for (size_t i = 0; i < one.value.size();) {
+      const std::string_view rest = std::string_view(one.value).substr(i);
+      size_t skip = static_cast<unsigned char>(rest[0]) <= ' ' ? 1 : 0;
+      for (const std::string_view space : spaces)
+        if (rest.starts_with(space)) skip = space.size();
+      if (rest.size() > 2 && rest.starts_with("\xE2\x80") &&
+          static_cast<unsigned char>(rest[2]) <= 0xA9)
+        skip = 3;
+      if (skip == 0) value += one.value[i];
+      i += std::max<size_t>(skip, 1);
+    }
+    if (value.empty() || !is_letter(value[0])) return false;
+    const auto end = std::find_if(value.begin(), value.end(), [](char c) {
+      return !is_letter(c) && c != '+' && c != '.' && c != '-';
+    });
+    if (end == value.end() || *end != ':') return false;
+    value =
+        lower(value.substr(0, std::max<size_t>(end - value.begin() + 1, 30)));
+    for (const char *kind :
+         {"http:", "https:", "cid:", "data:image/png;base64,",
+          "data:image/jpg;base64,", "data:image/jpeg;base64,",
+          "data:image/gif;base64,", "data:image/webp;base64,"})
+      if (value.starts_with(kind)) return false;
+    return true;
+  }
+
   // Reads the attributes from `i` on, and moves it past the tag's end. `ends`
   // is whether the tag ends in "/>".
   std::vector<Attribute> read_attributes(size_t &i, bool &ends) {
@@ -999,6 +1083,7 @@ private:
       if (!collecting() || one_of(one.name, k_collected))
         one.value =
             decoded(html_.substr(at.value, at.value_end - at.value), true);
+      one.refused = is_refused(one);
       out.push_back(std::move(one));
     }
     ends = slash != 0;
@@ -1097,15 +1182,17 @@ Readable read_plain(std::string_view text) {
 }
 
 Readable read_parts(const std::vector<TextPart> &parts) {
-  // Whether each group has HTML. A part without any text is none.
+  // Whether each group has HTML. When the mail has no text then, none counts.
   std::map<int, bool> has_html;
-  bool html = false;
-  for (const TextPart &part : parts) {
-    bool &has = has_html[part.group];
-    const bool counts = part.html && !part.text.empty();
-    has = has || counts;
-    html = html || counts;
-  }
+  for (const TextPart &part : parts)
+    has_html[part.group] = has_html[part.group] || part.html;
+  const bool html =
+      std::any_of(parts.begin(), parts.end(),
+                  [](const TextPart &part) { return part.html; }) &&
+      std::any_of(parts.begin(), parts.end(), [&](const TextPart &part) {
+        return part.html == has_html[part.group] && !part.text.empty();
+      });
+  if (!html) has_html.clear();
   std::string all;
   for (const TextPart &part : parts) {
     if (part.html != has_html[part.group]) continue;

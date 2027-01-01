@@ -26,7 +26,10 @@ const double k_page_width = 800;
 const double k_screen_width = 1280;
 // A box moved this far is off the page
 const double k_far_back = -200;
-const double k_far_ahead = 1000;
+const double k_far_ahead = k_page_width;
+
+// In one selector, which each of its rules has a copy of
+const size_t k_max_selector_bytes = 2000;
 
 const uint64_t k_important_weight = 1ULL << 62;
 const uint64_t k_most_specific = 0xFFFFFF; // of a selector
@@ -106,10 +109,31 @@ std::string plain(std::string_view s) {
   return out;
 }
 
+// The same for one that an escape gives. In a number or a unit it is not what it
+// is without the escape, which 0x03 before a digit or an "e" tells
+void put_escaped(std::string &out, char c) {
+  if (is_digit(c) || lower(c) == 'e') out += '\x03';
+  put_plain(out, c);
+}
+
+// The text without those marks, and with a digit after one as in a name
+std::string unmarked(std::string_view s) {
+  std::string out;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] != '\x03') {
+      out += s[i];
+    } else if (i + 1 < s.size() && is_digit(s[i + 1])) {
+      out += '\x01';
+      out += static_cast<char>(s[++i] | 0x80);
+    }
+  }
+  return out;
+}
+
 void put_utf8(std::string &out, uint32_t cp) {
   if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) cp = 0xFFFD;
   if (cp < 0x80) {
-    put_plain(out, static_cast<char>(cp));
+    put_escaped(out, static_cast<char>(cp));
     return;
   }
   const int more = cp < 0x800 ? 1 : cp < 0x10000 ? 2 : 3;
@@ -128,17 +152,22 @@ size_t read_escape(std::string_view css, size_t i, std::string &out) {
     cp = cp * 16 + static_cast<uint32_t>(hex_digit(css[i++]));
   if (digits > 0) {
     put_utf8(out, cp);
-    if (css.substr(i, 2) == "\r\n") return i + 2;
     return i < css.size() && is_space(css[i]) ? i + 1 : i;
   }
-  put_plain(out, css[i]);
+  put_escaped(out, css[i]);
   return i + 1;
 }
 
 // The CSS without comments, its white space as single spaces, and its strings,
 // addresses and escapes such that no character in them reads as a part of CSS.
 // The value of a string stays, between double quotes
-std::string normalize(std::string_view css) {
+std::string normalize(std::string_view text) {
+  std::string css;
+  css.reserve(text.size());
+  for (size_t n = 0; n < text.size(); ++n) {
+    if (text[n] == '\r' && n + 1 < text.size() && text[n + 1] == '\n') continue;
+    css += text[n] == '\r' || text[n] == '\f' ? '\n' : text[n];
+  }
   std::string out;
   out.reserve(css.size());
   size_t i = 0;
@@ -147,13 +176,16 @@ std::string normalize(std::string_view css) {
   };
   while (i < css.size()) {
     const char c = css[i];
-    if (c == '/' && css.substr(i, 2) == "/*") {
-      // A name ends at a comment, so that it is no part of one word
+    if (c == '/' && css.compare(i, 2, "/*") == 0) {
+      // What is on its two sides is no one word: 0x02 is between them
       const size_t end = css.find("*/", i + 2);
       i = end == std::string_view::npos ? css.size() : end + 2;
-      if (!out.empty() && is_name(out.back()) && i < css.size() &&
-          is_name(css[i]))
-        out += ' ';
+      const auto joins = [](char one) {
+        return is_name(one) || one == '#' || one == '.' || one == '%';
+      };
+      if (!out.empty() && joins(out.back()) && i < css.size() &&
+          (joins(css[i]) || css[i] == '(' || css[i] == '+' || css[i] == '\\'))
+        out += '\x02';
     } else if (c == '"' || c == '\'') {
       out += '"';
       for (++i; i < css.size() && css[i] != c;) {
@@ -174,7 +206,10 @@ std::string normalize(std::string_view css) {
       space();
       ++i;
     } else if (c == '(' && out.size() >= 3 &&
-               lower(std::string_view(out).substr(out.size() - 3)) == "url") {
+               lower(std::string_view(out).substr(out.size() - 3)) == "url" &&
+               (out.size() == 3 ||
+                (!is_name(out[out.size() - 4]) && out[out.size() - 4] != '#' &&
+                 out[out.size() - 4] != '@'))) {
       // An address without quotes may hold any character but these; with one
       // that it may not hold it is none, and has a "!" in the place of that
       out += '(';
@@ -397,14 +432,24 @@ std::optional<Length> length_of(std::string_view word,
   if (unit == "%") return Length{Kind::Percent, *number};
   if (unit == "em") return Length{Kind::Em, *number};
   if (unit == "ex" || unit == "ch") return Length{Kind::Em, *number / 2};
-  const std::pair<std::string_view, double> units[] = {
-      {"px", 1},    {"pt", 4.0 / 3}, {"pc", 16},  {"in", 96}, {"cm", 37.8},
-      {"mm", 3.78}, {"q", 0.945},    {"rem", 16}, {"vw", 8},  {"vh", 6},
-      {"vmin", 6},  {"vmax", 8},     {"dvw", 8},  {"dvh", 6}, {"svw", 8},
-      {"svh", 6},   {"lvw", 8},      {"lvh", 6},
-  };
+  static constexpr std::pair<std::string_view, double> units[] = {
+      {"px", 1},    {"pt", 4.0 / 3}, {"pc", 16},   {"in", 96},  {"cm", 37.8},
+      {"mm", 3.78}, {"q", 0.945},    {"rem", 16},  {"vw", 8},   {"vh", 6},
+      {"vi", 8},    {"vb", 6},       {"vmin", 6},  {"vmax", 8}, {"lh", 19},
+      {"rlh", 19},  {"cap", 11},     {"rcap", 11}, {"ic", 16},  {"ric", 16},
+      {"rex", 8},   {"rch", 8}};
+  // Of the page at its smallest, its largest or as it is now
+  const std::string_view page =
+      unit.size() > 2 && unit[1] == 'v' &&
+              (unit[0] == 's' || unit[0] == 'l' || unit[0] == 'd')
+          ? unit.substr(1)
+          : unit;
   for (const auto &[name, px] : units)
-    if (unit == name) return Length{Kind::Px, *number * px};
+    if (unit == name || (page == name && name.front() == 'v'))
+      return Length{Kind::Px, *number * px};
+  // Of a container
+  if (unit.size() >= 3 && unit.substr(0, 2) == "cq")
+    return Length{Kind::Unknown, 0};
   return std::nullopt;
 }
 
@@ -553,10 +598,11 @@ Color blend(const Color &over, const Color &under) {
           part(over.blue, under.blue), 1};
 }
 
-bool same_color(const Color &a, const Color &b) {
-  return std::abs(a.red - b.red) <= k_same_color &&
-         std::abs(a.green - b.green) <= k_same_color &&
-         std::abs(a.blue - b.blue) <= k_same_color;
+// Whether nobody tells them apart, when `part` of the difference is seen
+bool same_color(const Color &a, const Color &b, double part) {
+  return std::abs(a.red - b.red) * part <= k_same_color &&
+         std::abs(a.green - b.green) * part <= k_same_color &&
+         std::abs(a.blue - b.blue) * part <= k_same_color;
 }
 
 // --- Declarations ---
@@ -572,7 +618,8 @@ bool is_inherited(Property property) {
 struct Reader {
   std::vector<Declaration> out;
   bool important{false};
-  bool unsure{false}; // what is added is
+  bool unsure{false};  // what is added is
+  bool doubted{false}; // a browser may take none of the declaration
 
   void add(Property property, Kind kind, double number = 0,
            std::vector<Color> colors = {}) {
@@ -582,7 +629,7 @@ struct Reader {
     d.number = number;
     d.colors = std::move(colors);
     d.important = important;
-    d.unsure = unsure;
+    d.unsure = unsure || doubted;
     out.push_back(std::move(d));
   }
 
@@ -633,6 +680,8 @@ struct Reader {
     if (number && rest.empty())
       return *number < 0 ? std::nullopt : std::optional(*number < 0.2);
     const std::optional<Length> length = length_of(word, 16);
+    // A plain number may come out of a function too
+    if (!length && word.find('(') != std::string_view::npos) return true;
     if (!length || length->number < 0) return std::nullopt;
     return length->kind == Kind::Unknown ||
            length->number < (length->kind == Kind::Percent ? 20
@@ -656,6 +705,9 @@ struct Reader {
         if (one.find('"', 1) != one.size() - 1) return false;
         continue;
       }
+      static constexpr std::string_view wide[] = {
+          "inherit", "initial", "unset", "revert", "revert-layer", "default"};
+      if (one_of(one, wide)) return false;
       for (const std::string_view word : words_of(one, " ")) {
         if (is_digit(word.front())) return false;
         for (size_t n = 0; n < word.size(); ++n) {
@@ -693,6 +745,16 @@ struct Reader {
         kinds |= 1 << kind;
         if (!rest.empty() && rest.front() == '/') return;
         i = value.size() - rest.size();
+        // "oblique 10deg"
+        const size_t next = find_end(value, i, " /");
+        const std::string_view tilt = value.substr(i, next - i);
+        const auto angle = degrees(tilt);
+        if (word == "oblique" && angle && !is_digit(tilt.back())) {
+          if (std::abs(*angle) > 90 || next == value.size() ||
+              value[next] == '/')
+            return;
+          i = next + 1;
+        }
         continue;
       }
       std::string_view height = "normal";
@@ -702,7 +764,9 @@ struct Reader {
         height = rest.substr(0, line);
         rest = trim(rest.substr(line));
       }
-      if (!font_length(word) || !flat(height) || !is_families(rest)) return;
+      if (!font_length(word) || !flat(height) ||
+          !(doubted ? !rest.empty() : is_families(rest)))
+        return;
       font_size(word);
       line_height(height);
       return;
@@ -1047,32 +1111,64 @@ struct Reader {
   void transform(std::string_view value) {
     if (value == "none") return add(Property::Transform, Kind::Shows);
     double scale = 1;
+    double turned = 0; // all its angles, of those out of the page
+    double across = 0;
+    double down = 0;
+    double all_moves = 0; // whatever their direction
+    bool turns = false;   // with which that may change
     bool hides = false;
     functions(value, [&](std::string_view name,
                          const std::vector<std::string_view> &words) {
       const double angle =
           words.empty() ? 0 : std::abs(degrees(words[0]).value_or(90));
+      turns = turns || !name.starts_with("translate");
       if (name.starts_with("translate")) {
         hides = hides || is_moved_off(words);
+        const auto px = [&words](size_t n) {
+          const auto length =
+              n < words.size() ? length_of(words[n]) : std::optional<Length>();
+          if (!length) return 0.0;
+          return length->number * (length->kind == Kind::Em        ? 16
+                                   : length->kind == Kind::Percent ? 2
+                                                                   : 1);
+        };
+        all_moves += std::abs(px(0)) + std::abs(px(1));
+        if (name == "translatey") {
+          down += px(0);
+        } else if (name != "translatez") {
+          across += px(0);
+          down += px(1);
+        }
       } else if (name.starts_with("scale")) {
         scale *= least(words);
       } else if (name == "matrix") {
         double m[6] = {0, 0, 0, 0, 0, 0};
         for (size_t i = 0; i < 6 && i < words.size(); ++i)
           m[i] = ratio(words[i]).value_or(0);
-        scale *= std::min(1.0, std::sqrt(std::abs(m[0] * m[3] - m[1] * m[2])));
-        hides = hides || words.size() != 6 || is_far({Kind::Px, m[4]}) ||
-                is_far({Kind::Px, m[5]});
+        // The smaller of the two scales it comes to
+        const double all =
+            m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[3] * m[3];
+        const double area = std::abs(m[0] * m[3] - m[1] * m[2]);
+        const double most = std::sqrt(
+            (all + std::sqrt(std::max(0.0, all * all - 4 * area * area))) / 2);
+        scale *= most > 0 ? std::min(1.0, area / most) : 0;
+        all_moves += std::abs(m[4]) + std::abs(m[5]);
+        across += m[4];
+        down += m[5];
+        hides = hides || words.size() != 6;
       } else if (name.starts_with("skew")) {
-        hides = hides || angle > 45;
+        for (const std::string_view word : words)
+          turned += std::abs(degrees(word).value_or(90));
       } else if (name == "rotatex" || name == "rotatey") {
-        hides = hides || angle > 45;
+        turned += angle;
       } else if (name != "rotate" && name != "rotatez" &&
                  name != "perspective") {
         hides = true;
       }
     });
-    if (hides) return add(Property::Transform, Kind::Hides);
+    if (hides || turned > 45 || is_far({Kind::Px, across}) ||
+        is_far({Kind::Px, down}) || (turns && all_moves >= k_far_ahead))
+      return add(Property::Transform, Kind::Hides);
     // Whether a browser takes it is not checked, so it undoes none before it
     unsure = true;
     add(Property::Transform, Kind::Px, scale);
@@ -1084,14 +1180,20 @@ struct Reader {
     static constexpr std::string_view harmless[] = {
         "grayscale", "sepia", "saturate", "hue-rotate", "drop-shadow"};
     double opacity = 1;
+    double brightness = 1;
+    double contrast = 1;
     bool hides = false;
     functions(value, [&](std::string_view name,
                          const std::vector<std::string_view> &words) {
       const double amount = words.empty() ? 1 : ratio(words[0]).value_or(-1);
       if (name == "opacity") {
         opacity *= std::clamp(amount, 0.0, 1.0);
-      } else if (name == "brightness" || name == "contrast") {
-        hides = hides || amount < 0.5 || amount > 1.5;
+      } else if (name == "brightness") {
+        brightness *= amount;
+        hides = hides || amount < 0.8 || amount > 1.2;
+      } else if (name == "contrast") {
+        contrast *= amount;
+        hides = hides || amount < 0.8 || amount > 1.2;
       } else if (name == "invert") {
         hides = hides || amount < 0 || amount > 0.2;
       } else if (name == "blur") {
@@ -1103,15 +1205,17 @@ struct Reader {
         hides = true;
       }
     });
+    for (const double amount : {brightness, contrast})
+      hides = hides || amount < 0.8 || amount > 1.2;
     if (hides) return add(Property::Filter, Kind::Hides);
     unsure = true;
     add(Property::Filter, Kind::Px, opacity);
     unsure = false;
   }
 
-  static bool is_far(const Length &length) {
+  static bool is_far(const Length &length, double em = 16) {
     if (length.kind == Kind::Percent) return std::abs(length.number) >= 100;
-    const double px = length.number * (length.kind == Kind::Em ? 16 : 1);
+    const double px = length.number * (length.kind == Kind::Em ? em : 1);
     return px <= k_far_back || px >= k_far_ahead;
   }
 
@@ -1177,14 +1281,24 @@ struct Reader {
         {"inset-block-end", Property::Bottom},
         {"margin-left", Property::MarginLeft},
         {"margin-top", Property::MarginTop},
+        {"margin-right", Property::MarginRight},
+        {"margin-inline-end", Property::MarginRight},
         {"margin-inline-start", Property::MarginLeft},
         {"margin-block-start", Property::MarginTop},
-        {"text-indent", Property::TextIndent}};
+        {"text-indent", Property::TextIndent},
+        {"-webkit-logical-width", Property::Width},
+        {"-webkit-logical-height", Property::Height},
+        {"-webkit-max-logical-width", Property::MaxWidth},
+        {"-webkit-max-logical-height", Property::MaxHeight},
+        {"-webkit-margin-start", Property::MarginLeft},
+        {"-webkit-margin-end", Property::MarginRight},
+        {"-webkit-margin-before", Property::MarginTop}};
     static constexpr std::pair<std::string_view, Property> others[] = {
         {"display", Property::Display},
         {"content-visibility", Property::ContentVisibility},
         {"visibility", Property::Visibility},
         {"opacity", Property::Opacity},
+        {"-webkit-opacity", Property::Opacity},
         {"zoom", Property::Zoom},
         {"font-size", Property::FontSize},
         {"font", Property::FontSize},
@@ -1369,8 +1483,9 @@ struct Reader {
       return sides(value, Property::Top, Property::Bottom, {}, {});
     case Property::MarginLeft:
       if (name == "margin")
-        return sides(value, Property::MarginTop, {}, {}, Property::MarginLeft);
-      return sides(value, Property::MarginLeft, {}, {}, {});
+        return sides(value, Property::MarginTop, Property::MarginRight, {},
+                     Property::MarginLeft);
+      return sides(value, Property::MarginLeft, Property::MarginRight, {}, {});
     case Property::MarginTop:
       return sides(value, Property::MarginTop, {}, {}, {});
     case Property::Clip:
@@ -1419,8 +1534,14 @@ struct Reader {
 void read_declaration(std::string_view text, Reader &reader) {
   const size_t colon = text.find(':');
   if (colon == std::string_view::npos) return;
-  const std::string name = lower(trim(text.substr(0, colon)));
+  const std::string name = lower(trim(unmarked(text.substr(0, colon))));
   std::string value = lower(trim(text.substr(colon + 1)));
+  // An escape in a number makes it none, and old names are of some browsers only
+  reader.doubted = std::erase(value, '\x03') > 0 || name == "-webkit-opacity" ||
+                   name.starts_with("-webkit-margin-") ||
+                   name.starts_with("-webkit-logical-") ||
+                   name.starts_with("-webkit-max-logical-");
+  std::replace(value.begin(), value.end(), '\x02', ' ');
   reader.important = false;
   static constexpr std::string_view important = "important";
   if (value.size() > important.size() &&
@@ -1471,7 +1592,8 @@ Truth media_query(std::string_view text) {
   size_t i = 0;
   const bool negated = !words.empty() && words[0] == "not";
   if (negated || (!words.empty() && words[0] == "only")) ++i;
-  if (i == words.size()) return Truth::Unsure;
+  if (i == words.size() || (words[0] == "only" && words[1][0] == '('))
+    return Truth::Unsure;
   Truth out = Truth::Yes;
   for (bool first = true; i < words.size(); first = false) {
     if (!first && (words[i++] != "and" || i == words.size()))
@@ -1550,7 +1672,7 @@ std::optional<Color> attribute_color(std::string_view text) {
 
 const std::string *Styled::attribute(std::string_view name) const {
   for (const Attribute &one : attributes)
-    if (one.name == name) return &one.value;
+    if (one.name == name) return one.refused ? nullptr : &one.value;
   return nullptr;
 }
 
@@ -1586,10 +1708,10 @@ std::vector<Cascade::Offer> Cascade::candidates() const {
 
 // --- How it looks ---
 
-bool Palette::shows() const {
+bool Palette::shows(double part) const {
   const Color &ink = fill ? *fill : color;
   return std::any_of(behind.begin(), behind.end(), [&](const Color &under) {
-    return !same_color(blend(ink, under), under);
+    return !same_color(blend(ink, under), under, part);
   });
 }
 
@@ -1597,7 +1719,7 @@ bool Look::shows_text() const {
   return !gone && !invisible && !(cut && flat) && opacity >= k_min_opacity &&
          font_px * scale >= k_min_font_px &&
          std::all_of(palettes.begin(), palettes.end(),
-                     [](const Palette &one) { return one.shows(); });
+                     [&](const Palette &one) { return one.shows(opacity); });
 }
 
 namespace {
@@ -1714,8 +1836,9 @@ void color_in(Look &look, const std::vector<Cascade::Offer> &candidates,
 
 } // namespace
 
-Look look_of(const Look &parent, const Cascade &cascade) {
+Look look_of(const Look &parent, const Cascade &cascade, bool grows) {
   Look out = parent;
+  out.tiny = false;
   if (out.gone) return out; // nothing in it shows again
   const std::vector<Cascade::Offer> candidates = cascade.candidates();
   if (candidates.empty()) return out;
@@ -1741,12 +1864,22 @@ Look look_of(const Look &parent, const Cascade &cascade) {
     }
   }
   double font = has_font ? none : parent.font_px;
+  double em = parent.font_px;
+  for (const Cascade::Offer &offer : candidates) {
+    const Declaration &d = *offer.declaration;
+    if (d.property != Property::FontSize) continue;
+    if (d.kind == Kind::Px) em = std::max(em, d.number);
+    else if (d.kind == Kind::Em) em = std::max(em, parent.font_px * d.number);
+    else if (d.kind == Kind::Percent)
+      em = std::max(em, parent.font_px * d.number / 100);
+  }
   double opacity = none;
   double scales[3] = {none, none, none};
   double filter = none;
   bool overflow = false;
   bool moved = false;
   bool small = false;
+  bool low = false;
   bool far = false;
   bool drawn = true;
   bool whole = true;
@@ -1813,9 +1946,13 @@ Look look_of(const Look &parent, const Cascade &cascade) {
     case Property::Height:
     case Property::MaxWidth:
     case Property::MaxHeight:
-      small = small || inherits || (d.kind == Kind::Px && d.number <= 2) ||
-              (d.kind == Kind::Em && d.number <= 0.12) ||
-              (d.kind == Kind::Percent && d.number <= 0.5);
+      if (!inherits && !(d.kind == Kind::Px && d.number <= 5) &&
+          !(d.kind == Kind::Em && d.number <= 0.3) &&
+          !(d.kind == Kind::Percent && d.number <= 0.5))
+        break;
+      small = true;
+      low = low || d.property == Property::Height ||
+            d.property == Property::MaxHeight;
       break;
     case Property::Overflow:
       overflow = overflow || hides || inherits;
@@ -1827,12 +1964,14 @@ Look look_of(const Look &parent, const Cascade &cascade) {
     case Property::Top:
     case Property::Right:
     case Property::Bottom:
-      far = far || inherits || (measured && Reader::is_far({d.kind, d.number}));
+      far = far || inherits ||
+            (measured && Reader::is_far({d.kind, d.number}, em));
       break;
     case Property::MarginLeft:
     case Property::MarginTop:
+    case Property::MarginRight:
     case Property::TextIndent:
-      if (measured && Reader::is_far({d.kind, d.number})) out.gone = true;
+      if (measured && Reader::is_far({d.kind, d.number}, em)) out.gone = true;
       break;
     default:
       break;
@@ -1843,7 +1982,10 @@ Look look_of(const Look &parent, const Cascade &cascade) {
   for (const double scale : scales)
     out.scale *= std::min(scale, 1.0);
   out.cut = out.cut || overflow;
-  out.gone = out.gone || (overflow && small) || (moved && far);
+  out.tiny = small;
+  out.gone = out.gone || (overflow && small) || (moved && far) ||
+             (parent.cut && low && !grows);
+  drawn = drawn && (grows || !small);
   // An element that is not visible draws nothing behind one in it that is
   color_in(out, candidates, drawn && !out.invisible, whole);
   return out;
@@ -1887,7 +2029,7 @@ bool StyleSheets::read_block(std::string_view css, Trust trust,
     if (end == css.size() || css[end] == ';') {
       if (!at && parents != nullptr) read_declaration(head, own);
       // The rules are for the elements of another language then
-      if (at && lower(head.substr(0, 10)) == "@namespace")
+      if (at && lower(unmarked(head)).starts_with("@namespace"))
         trust = std::max(trust, Trust::Unsure);
       i = end + 1;
       continue;
@@ -1897,7 +2039,8 @@ bool StyleSheets::read_block(std::string_view css, Trust trust,
     i = close + 1;
     if (depth == k_max_nesting) return false;
     if (at) {
-      const std::string rule = lower(head);
+      std::string rule = lower(unmarked(head));
+      std::replace(rule.begin(), rule.end(), '\x02', ' ');
       const std::string name = rule.substr(0, rule.find_first_of(" (\""));
       Trust inner = trust;
       if (name == "@media") {
@@ -1916,16 +2059,38 @@ bool StyleSheets::read_block(std::string_view css, Trust trust,
       if (!read_block(body, inner, parents, depth + 1)) return false;
       continue;
     }
-    std::string names(head);
-    // A rule in a rule: for what it names, wherever that is
-    const bool nested = parents != nullptr;
-    if (nested)
-      names.erase(std::remove(names.begin(), names.end(), '&'), names.end());
-    Selectors read;
-    const bool same = nested && trim(names).empty();
-    if (!same) read = read_selectors(names);
-    if (read.complex || !read_block(body, nested ? Trust::Ahead : trust,
-                                    same ? parents : &read, depth + 1))
+    if (parents == nullptr) {
+      const Selectors read = read_selectors(head);
+      if (read.complex || !read_block(body, trust, &read, depth + 1))
+        return false;
+      continue;
+    }
+    // A rule in a rule: in "b &", for the elements of the rule around it, when
+    // they are somewhere, and else for what it names, wherever that is
+    bool within = false;
+    std::string names;
+    for (size_t from = 0; from <= head.size();) {
+      const size_t to = find_end(head, from, ",");
+      const std::string_view one = trim(head.substr(from, to - from));
+      from = to + 1;
+      const size_t place = one.rfind('&');
+      if (one == "&" ||
+          (place != std::string_view::npos && place > 0 &&
+           one.find_first_of(" >+~)]", place) == std::string_view::npos)) {
+        within = true;
+        continue;
+      }
+      if (!names.empty()) names += ',';
+      names += one;
+    }
+    std::replace(names.begin(), names.end(), '&', '*');
+    // Each of the two reads the block
+    if (within && !names.empty() && depth > 2) return false;
+    if (within && !read_block(body, Trust::Ahead, parents, depth + 1))
+      return false;
+    if (names.empty()) continue;
+    const Selectors read = read_selectors(names);
+    if (read.complex || !read_block(body, Trust::Ahead, &read, depth + 1))
       return false;
   }
   if (parents != nullptr && !own.out.empty())
@@ -1957,12 +2122,26 @@ void StyleSheets::add_rules(const Selectors &selectors,
 
 // One selector that a browser does not know takes the others of its list with
 // it, so the whole list is unsure then
-StyleSheets::Selectors StyleSheets::read_selectors(std::string_view text) {
+StyleSheets::Selectors StyleSheets::read_selectors(std::string_view css) {
+  std::string text = unmarked(css);
   Selectors out;
+  // Two names with a comment between them are not one
+  for (size_t i = text.find('\x02'); i != std::string::npos;
+       i = text.find('\x02', i + 1))
+    out.unsure =
+        out.unsure ||
+        (i > 0 && i + 1 < text.size() && is_name(text[i - 1]) &&
+         (is_name(text[i + 1]) || text[i + 1] == '\x01' || text[i + 1] == '('));
+  std::erase(text, '\x02');
   for (size_t i = 0; i <= text.size();) {
     const size_t end = find_end(text, i, ",");
+    if (end - i > k_max_selector_bytes) {
+      out.complex = true;
+      break;
+    }
     Selector one;
-    if (read_selector(trim(text.substr(i, end - i)), one, out))
+    if (read_selector(trim(std::string_view(text).substr(i, end - i)), one,
+                      out))
       out.list.push_back(std::move(one));
     out.complex = out.complex || out.list.size() > k_max_rules;
     if (out.complex) break;
@@ -1997,6 +2176,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
   bool selects = true;
   bool fresh = true; // whether the next piece begins a compound
   bool child = false;
+  bool named = false; // whether the compound has a piece
   bool ahead = false; // may be more specific than it seems
   uint64_t a = 0;
   uint64_t b = 0;
@@ -2031,7 +2211,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
     if (fresh) {
       out.compounds.emplace_back();
       out.compounds.back().child = child;
-      fresh = child = false;
+      fresh = child = named = false;
     }
     Compound &compound = out.compounds.back();
     if (out.compounds.size() > k_max_compounds ||
@@ -2039,6 +2219,11 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
       list.complex = true;
       return false;
     }
+    // The name of an element comes first, and begins with no digit
+    if ((next == '*' || is_name(next) || next == '\x01') &&
+        (named || is_digit(next)))
+      unsure = true;
+    named = true;
     if (next == '*') {
       ++i;
     } else if (next == '.') {
@@ -2068,6 +2253,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
                                 : find_end(value, 0, " ") - 1;
         std::string_view flag;
         if (!value.empty()) {
+          unsure = unsure || is_digit(value.front());
           flag = trim(value.substr(last + 1));
           value = value.substr(0, last + 1);
           if (value.front() == '"')
@@ -2080,6 +2266,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
                   flag != "S");
         out_test.fold = flag == "i" || flag == "I";
         folds = flag.empty();
+        unsure = unsure || trim(test.substr(equals + 1)).empty();
         out_test.value = plain(value);
         test = trim(test.substr(0, plain_equals ? equals : equals - 1));
       }
@@ -2098,14 +2285,19 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
       // line or letter has its style whatever the element's is
       const bool first = name == "first-line" || name == "first-letter";
       if (call || first) ahead = true;
+      // With one colon these are none, and a link has no argument
+      if (call || (!element && one_of(name, pieces) && name != "before" &&
+                   name != "after"))
+        unsure = true;
       if (element && name.starts_with('-')) {
         // As a scroll bar in one browser, and in any other no selector
         selects = false;
         unsure = true;
       } else if (one_of(name, pieces) || (!element && one_of(name, never)))
         selects = false;
-      else if (name == "link" || name == "any-link") compound.link = true;
-      else if (name == "root") compound.tag = "html";
+      else if (!element && (name == "link" || name == "any-link"))
+        compound.link = true;
+      else if (!element && name == "root") compound.tag = "html";
       else unsure = true;
       ++b;
     } else if (is_name(next) || next == '\x01') {
@@ -2168,6 +2360,7 @@ bool StyleSheets::fits(const Compound &compound, const Styled &element,
       ok = !want.empty() && have->ends_with(want);
       break;
     case '*':
+      work -= static_cast<int64_t>(have->size() * want.size() / 64);
       ok = !want.empty() && have->find(want) != std::string::npos;
       break;
     case '~':

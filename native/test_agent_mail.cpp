@@ -164,6 +164,85 @@ void test_rights() {
     }
   }
   {
+    const std::string test = "a part is read as the webmail reads it";
+    const auto read = [&](const std::string &type, const std::string &body) {
+      return CALL(test, dev_agent_read,
+                  args(access, "siskin", deliver(test, type, body)), ANONYMOUS);
+    };
+    const auto wide = [](const std::string &text, bool big) {
+      std::string out;
+      for (const char c : text)
+        out += big ? std::string{'\0', c} : std::string{c, '\0'};
+      return out;
+    };
+    const auto choice = [](const std::string &fields, const std::string &html) {
+      return "--b\r\nContent-Type: text/plain\r\n\r\nplain\r\n"
+             "--b\r\nContent-Type: text/html\r\n" +
+             fields + "\r\n" + html + "\r\n--b--\r\n";
+    };
+    const std::string none = read("multipart/mixed", "It moved to 3 pm\r\n");
+    expect(test, none, "\"text\" = \"It moved to 3 pm\"");
+    expect(test, none, "attachments = vec {}");
+    expect(test,
+           read("multipart/alternative; boundary=b",
+                choice("Content-Disposition: x\r\n", "<p>Hello</p>")),
+           "\"text\" = \"Hello\"");
+    // An empty HTML counts as one, when there is another
+    expect(
+        test,
+        read("multipart/mixed; boundary=a",
+             "--a\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n" +
+                 choice("", "") +
+                 "--a\r\nContent-Type: text/html\r\n\r\n<p>Hello</p>\r\n"
+                 "--a--\r\n"),
+        "\"text\" = \"Hello\"");
+    expect(test, read("multipart/alternative; boundary=b", choice("", "")),
+           "\"text\" = \"plain\"");
+    const std::string html = "<p hidden>secret</p>Hi";
+    for (const auto &[charset, body] :
+         std::vector<std::pair<std::string, std::string>>{
+             {"utf-16le", wide(html, false)},
+             {"UTF-16BE", wide(html, true)},
+             {"utf-16", wide(html, false)},
+             {"utf-16", "\xFE\xFF" + wide(html, true)},
+             {"utf-16", "\xFF\xFE" + wide(html, false)}}) {
+      const std::string got = read("text/html; charset=" + charset, body);
+      expect(test, got, "\"text\" = \"Hi\"");
+      expect(test, got, "hidden = 6");
+    }
+    expect(test,
+           read("text/plain; charset=utf-16be",
+                std::string("\xD8\x3D\xDE\x00\xD8\x3D\0A", 8)),
+           "\"text\" = \"\u{1F600}\uFFFDA\"");
+    for (const std::string charset : {"iso-2022-kr", "\" iso-2022-kr \""})
+      expect_not(test, read("text/plain; charset=" + charset, "secret"),
+                 "secret");
+    // A long one is read to its end, by pages
+    const std::string rows = "<p class=a>secret</p>" +
+                             std::string(300'000, 'x') +
+                             "<style>.a{display:none}</style>";
+    const std::string id =
+        deliver(test, "text/html; charset=utf-16le", wide(rows, false));
+    expect_not(
+        test, CALL(test, dev_agent_read, args(access, "siskin", id), ANONYMOUS),
+        "secret");
+    std::string han;
+    for (int i = 0; i < 100'000; ++i)
+      han += "N\x2D"; // U+4E2D
+    const std::string last = deliver(test, "text/plain; charset=utf-16be", han);
+    expect(test,
+           CALL(test, dev_agent_read, args(access, "siskin", last), ANONYMOUS),
+           "pages = 8");
+    // An empty HTML counts beside a plain part
+    expect(
+        test,
+        read("multipart/mixed; boundary=a",
+             "--a\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n" +
+                 choice("", "") +
+                 "--a\r\nContent-Type: text/plain\r\n\r\nHello\r\n--a--\r\n"),
+        "\"text\" = \"Hello\"");
+  }
+  {
     const std::string test = "what an invitation says";
     const auto says = [&](const std::string &method, const std::string &lines) {
       const std::string id =
@@ -179,7 +258,7 @@ void test_rights() {
            says("REQUEST", "DTSTART:20270102T090000Z\r\nDURATION:PT1H\r\n"
                            "SUMMARY:Tea\r\n"),
            "\"Tea |  | ann@sender.example | 20270102T090000Z |  | "
-           "lasts P0DT3600S\"");
+           "lasts PT3600S\"");
     expect(test,
            says("CANCEL", "RECURRENCE-ID:20270109T090000Z\r\n"
                           "DTSTART:20270109T090000Z\r\nSUMMARY:Tea\r\n"
