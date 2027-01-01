@@ -10,6 +10,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "agent_store.h"
 #include "api.h"
@@ -42,18 +44,17 @@ std::map<int64_t, Work> g_work;
 
 // How many seconds the agent has to wait, 0 for none
 int64_t wait_of(int64_t agent, int64_t now) {
-  const auto found = g_work.find(agent);
-  if (found == g_work.end() || found->second.instructions < k_max_work)
-    return 0;
-  const int64_t left = found->second.since_ns + k_hour_ns - now;
-  return left <= 0 ? 0 : left / store::k_second_ns + 1;
-}
-
-void count_work(int64_t agent, int64_t now) {
   // The hours that are over, so that agents that are gone leave nothing
   std::erase_if(g_work, [now](const auto &one) {
     return one.second.since_ns + k_hour_ns <= now;
   });
+  const auto found = g_work.find(agent);
+  if (found == g_work.end() || found->second.instructions < k_max_work)
+    return 0;
+  return (found->second.since_ns + k_hour_ns - now) / store::k_second_ns + 1;
+}
+
+void count_work(int64_t agent, int64_t now) {
   Work &work = g_work.try_emplace(agent, Work{now, 0}).first->second;
   work.instructions += IC_API::performance_counter();
 }
@@ -78,6 +79,18 @@ IC_HttpResponse oauth_error(uint16_t status, const std::string &error,
                        {"error_description", json::quoted(description)}}));
 }
 
+IC_HttpResponse oauth_later(const std::string &seconds) {
+  return with_header(
+      oauth_error(503, "temporarily_unavailable", "try again later"),
+      "Retry-After", seconds);
+}
+
+// An error outside OAuth and the protocol
+IC_HttpResponse plain_error(uint16_t status, const std::string &error) {
+  return mcp::json_response(status,
+                            json::object_of({{"error", json::quoted(error)}}));
+}
+
 // A web page of someone else has no business here. An app sends no Origin, or
 // that of its own https page, or of one on the person's computer.
 bool origin_allowed(const std::string &origin) {
@@ -95,16 +108,14 @@ bool origin_allowed(const std::string &origin) {
 IC_HttpResponse answer_mcp(const IC_HttpUpdateRequest &request,
                            const std::string &origin,
                            const std::string &domain) {
-  if (!store::agents_on())
-    return mcp::json_response(404, "{\"error\":\"not found\"}");
+  if (!store::agents_on()) return plain_error(404, "not found");
   if (request.method != "POST")
-    return with_header(
-        mcp::json_response(405, "{\"error\":\"only POST is answered\"}"),
-        "Allow", "POST");
+    return with_header(plain_error(405, "only POST is answered"), "Allow",
+                       "POST");
   if (!origin_allowed(mcp::header(request.headers, "origin")))
-    return mcp::json_response(403, "{\"error\":\"this origin is refused\"}");
+    return plain_error(403, "this origin is refused");
   if (request.body.size() > k_max_request)
-    return mcp::json_response(413, "{\"error\":\"the request is too large\"}");
+    return plain_error(413, "the request is too large");
 
   const std::string authorization =
       mcp::header(request.headers, "authorization");
@@ -116,21 +127,18 @@ IC_HttpResponse answer_mcp(const IC_HttpUpdateRequest &request,
           ? store::agent_of(authorization.substr(scheme.size()), now, agent)
           : store::Lookup::Missing;
   if (found == store::Lookup::Failed)
-    return with_header(
-        mcp::json_response(503, "{\"error\":\"try again later\"}"),
-        "Retry-After", "10");
+    return with_header(plain_error(503, "try again later"), "Retry-After",
+                       "10");
   if (found == store::Lookup::Missing) {
     std::string challenge = "Bearer resource_metadata=\"" + origin +
                             "/.well-known/oauth-protected-resource/mcp\"";
     if (!authorization.empty()) challenge += ", error=\"invalid_token\"";
-    return with_header(
-        mcp::json_response(401, "{\"error\":\"no agent has this token\"}"),
-        "WWW-Authenticate", challenge);
+    return with_header(plain_error(401, "no agent has this token"),
+                       "WWW-Authenticate", challenge);
   }
   if (const int64_t seconds = wait_of(agent.id, now); seconds > 0)
     return with_header(
-        mcp::json_response(
-            429, "{\"error\":\"this agent asked for too much in an hour\"}"),
+        plain_error(429, "this agent asked for too much in an hour"),
         "Retry-After", std::to_string(seconds));
   IC_HttpResponse response = mcp::answer(agent, domain, request);
   count_work(agent.id, now);
@@ -150,8 +158,9 @@ std::optional<std::string> form_decoded(std::string_view text) {
   std::string out;
   for (size_t i = 0; i < text.size(); ++i) {
     if (text[i] == '%') {
-      const int high = i + 2 < text.size() ? hex_digit(text[i + 1]) : -1;
-      const int low = i + 2 < text.size() ? hex_digit(text[i + 2]) : -1;
+      if (i + 2 >= text.size()) return std::nullopt;
+      const int high = hex_digit(text[i + 1]);
+      const int low = hex_digit(text[i + 2]);
       if (high < 0 || low < 0) return std::nullopt;
       out += static_cast<char>(high * 16 + low);
       i += 2;
@@ -216,10 +225,7 @@ std::optional<IC_HttpResponse> refuse_form(const IC_HttpUpdateRequest &request,
       resource != form.end() && resource->second != origin + "/mcp")
     return oauth_error(400, "invalid_target", "there is no such resource");
   // An app keeps its token through this, as nothing is wrong with it
-  if (hold::active())
-    return with_header(
-        oauth_error(503, "temporarily_unavailable", "try again later"),
-        "Retry-After", "60");
+  if (hold::active()) return oauth_later("60");
   // Turning AI access off ended every agent
   if (!store::agents_on())
     return oauth_error(400, "invalid_grant", "AI agents are turned off");
@@ -241,10 +247,7 @@ IC_HttpResponse give_tokens(Form &form, const store::Random &random) {
     return oauth_error(400, "invalid_grant",
                        "the code or token is not valid any more: connect the "
                        "agent again");
-  if (grant == store::Grant::Failed)
-    return with_header(
-        oauth_error(503, "temporarily_unavailable", "try again later"),
-        "Retry-After", "10");
+  if (grant == store::Grant::Failed) return oauth_later("10");
   return mcp::json_response(
       200, json::object_of(
                {{"access_token", json::quoted(tokens.access)},
@@ -295,7 +298,7 @@ IC_Async agent_request_async() {
     co_return;
   }
   if (path != "/oauth/token") {
-    ic_api.to_wire(mcp::json_response(404, "{\"error\":\"not found\"}"));
+    ic_api.to_wire(plain_error(404, "not found"));
     co_return;
   }
   Form form;
@@ -308,9 +311,7 @@ IC_Async agent_request_async() {
   // The call let others run: nothing was looked up before it but the switch,
   // which the store asks again
   if (!bytes || bytes->size() < random.size() || hold::active()) {
-    ic_api.to_wire(with_header(
-        oauth_error(503, "temporarily_unavailable", "try again later"),
-        "Retry-After", "10"));
+    ic_api.to_wire(oauth_later("10"));
     co_return;
   }
   std::copy_n(bytes->begin(), random.size(), random.begin());

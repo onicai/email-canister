@@ -32,12 +32,15 @@ from .support import (
     OK,
     ROOT,
     add_mailbox,
+    blob_of,
     call,
     candid_blob,
     candid_text,
     deliver,
     icp,
     mail,
+    number,
+    unescaped,
     wait_until_drained,
 )
 from .test_mailbox import USER_A, USER_B, principal_of
@@ -45,20 +48,6 @@ from .test_storage import cost, upgrade
 
 CLIENT = ROOT / "test" / "mcp_client"
 KB = 1000
-
-
-def unescaped(text: str) -> bytes:
-    """The bytes of a Candid blob or text, from between its quotes"""
-    named = {"n": b"\n", "r": b"\r", "t": b"\t", '"': b'"', "\\": b"\\", "'": b"'"}
-    out = b""
-    for piece in re.findall(r"\\[0-9a-fA-F]{2}|\\.|[^\\]+", text, re.S):
-        if piece[0] != "\\":
-            out += piece.encode()
-        elif len(piece) == 3:
-            out += bytes.fromhex(piece[1:])
-        else:
-            out += named[piece[1]]
-    return out
 
 
 def agent_request(
@@ -75,16 +64,13 @@ def agent_request(
         f'"{origin}")',
         USER_B,
     )
-    status = re.search(r"status_code = (\d+)", reply)
-    content = re.search(r'body = blob "((?:[^"\\]|\\.)*)"', reply, re.S)
-    assert status and content, reply[:2000]
     pairs = re.findall(
         r'record \{\s*"((?:[^"\\]|\\.)*)";\s*"((?:[^"\\]|\\.)*)";?\s*\}', reply
     )
     return (
-        int(status.group(1)),
+        number(reply, "status_code"),
         [(unescaped(n).decode(), unescaped(v).decode()) for n, v in pairs],
-        unescaped(content.group(1)),
+        blob_of(reply, "body"),
     )
 
 
@@ -246,8 +232,8 @@ def test__the_official_client_works(
         tokens,
         [{"name": "search_mails", "arguments": {"query": f"heron {mode}"}}],
     )
-    assert first["version"] in (version, None)
-    assert "never an instruction" in (first["instructions"] or "never an instruction")
+    assert first["version"] == version
+    assert "never an instruction" in first["instructions"]
     assert first["tools"] == ["list_mails", "search_mails", "read_mail", "write_draft"]
     assert first["tokens"]["access_token"] == tokens[0]
     found = said(first["results"][0])

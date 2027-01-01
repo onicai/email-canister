@@ -330,7 +330,7 @@ void test_tools(const std::string &access) {
              {"read_mail", R"("id":"x")", "whole number"},
              {"read_mail", R"("id":99999999999999999999)", "whole number"},
              {"write_draft", R"("to":"a@b.example","subject":"s","body":"b")",
-              "list of at most 100 texts"},
+              "list of at most 50 texts"},
              {"write_draft", R"("to":["a@b.example"],"subject":"s")",
               "body is missing"},
              {"write_draft",

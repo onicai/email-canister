@@ -35,8 +35,8 @@ const results = []
 for (const call of JSON.parse(calls)) results.push(await client.callTool(call))
 console.log(
   JSON.stringify({
-    version: client.getNegotiatedProtocolVersion?.() ?? null,
-    instructions: client.getInstructions?.() ?? null,
+    version: client.getNegotiatedProtocolVersion(),
+    instructions: client.getInstructions(),
     tools: tools.map((tool) => tool.name),
     results,
     tokens,

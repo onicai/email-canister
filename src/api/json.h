@@ -4,8 +4,7 @@
 
 #pragma once
 
-#include <cstdint>
-#include <initializer_list>
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
@@ -44,9 +43,10 @@ std::optional<Object> object_in(const Object &object, const std::string &name);
 // U+FFFD.
 std::string quoted(std::string_view text);
 
-// {"name":value,...}, of values that are JSON already
-std::string
-object_of(std::initializer_list<std::pair<std::string_view, std::string>> list);
+// Names and their values, which are JSON already
+using Members = std::vector<std::pair<std::string_view, std::string>>;
+// {"name":value,...}
+std::string object_of(const Members &members);
 // [item,...], of items that are JSON already
 std::string array_of(const std::vector<std::string> &items);
 // ["text",...]

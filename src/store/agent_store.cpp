@@ -408,10 +408,10 @@ std::optional<std::vector<std::string>>
 agent_mailboxes(const AgentCaller &agent) {
   db::Stmt select(
       db::control(),
-      "SELECT b.local FROM agent_mailboxes g "
-      "JOIN mailboxes b ON b.id = g.mailbox_id AND b.vacant = 0 "
-      "AND b.disabled = 0 JOIN members m ON m.mailbox_id = b.id "
-      "AND m.principal = ?1 WHERE g.agent_id = ?2 ORDER BY b.local");
+      "SELECT own.local FROM agent_mailboxes g "
+      "JOIN mailboxes own ON own.id = g.mailbox_id "
+      "WHERE g.agent_id = ?2 AND EXISTS (" CAN_OPEN
+      "WHERE m.principal = ?1 AND m.mailbox_id = own.id) ORDER BY own.local");
   if (!select) return std::nullopt;
   select.text(1, agent.person).integer(2, agent.id);
   std::vector<std::string> found;

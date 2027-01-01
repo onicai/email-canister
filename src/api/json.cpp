@@ -130,10 +130,9 @@ std::string quoted(std::string_view text) {
   return out;
 }
 
-std::string object_of(
-    std::initializer_list<std::pair<std::string_view, std::string>> list) {
+std::string object_of(const Members &members) {
   std::string out = "{";
-  for (const auto &[name, value] : list) {
+  for (const auto &[name, value] : members) {
     if (out.size() > 1) out += ',';
     out += quoted(name) + ':' + value;
   }
