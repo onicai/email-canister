@@ -185,6 +185,11 @@ void test_hidden() {
       "<p style=\"transform:skew(0,89deg)\">secret</p>seen",
       "<p style=\"color:#999;filter:brightness(1.2) brightness(1.2) "
       "brightness(1.2)\">secret</p>seen",
+      "<p style=\"transform:translateX(-150px) rotate(180deg) translateX(150px) "
+      "rotate(180deg)\">secret</p>seen",
+      "<p style=\"filter:brightness(calc(0)) brightness(calc(0))\">secret</p>"
+      "seen",
+      "<p style=\"filter:brightness(1000) brightness(.001)\">secret</p>seen",
       // What only seems to be a link
       "<div style=\"color:#fff\"><a href=\"https://a b/\">secret</a></div>seen",
       "<div style=\"color:#fff\"><a href=\"https://a%20b/\">secret</a></div>"
@@ -649,6 +654,15 @@ void test_hostile() {
       {"nested rules that each count twice", "<style>" + repeated("&,c{", 20) +
                                                  repeated("x:y;", size) +
                                                  "</style>" + hide},
+      {"a long selector for many elements",
+       "<style>[lang=\"" + repeated("a", 1'000'000) + "\"]{color:red}</style>" +
+           repeated("<p lang>", 800'000) + hide},
+      {"a long part of a long attribute",
+       "<style>[title*=\"" + repeated("a", 1900) + "b\"]{color:red}</style>" +
+           "<p title=\"" + repeated("a", 1'700'000) + "\">" + hide},
+      {"a long selector with many rules in it",
+       "<style>." + repeated("a", 1'000'000) + "{" +
+           repeated("&{color:red}", 800'000) + "}</style>" + hide},
       {"many unsure colors",
        [&] {
          std::string out = "<style>";

@@ -28,6 +28,9 @@ const double k_screen_width = 1280;
 const double k_far_back = -200;
 const double k_far_ahead = k_page_width;
 
+// In one selector, which each of its rules has a copy of
+const size_t k_max_selector_bytes = 2000;
+
 const uint64_t k_important_weight = 1ULL << 62;
 const uint64_t k_most_specific = 0xFFFFFF; // of a selector
 
@@ -1109,11 +1112,14 @@ struct Reader {
     double turned = 0; // all its angles, of those out of the page
     double across = 0;
     double down = 0;
+    double all_moves = 0; // whatever their direction
+    bool turns = false;   // with which that may change
     bool hides = false;
     functions(value, [&](std::string_view name,
                          const std::vector<std::string_view> &words) {
       const double angle =
           words.empty() ? 0 : std::abs(degrees(words[0]).value_or(90));
+      turns = turns || !name.starts_with("translate");
       if (name.starts_with("translate")) {
         hides = hides || is_moved_off(words);
         const auto px = [&words](size_t n) {
@@ -1124,6 +1130,7 @@ struct Reader {
                                    : length->kind == Kind::Percent ? 2
                                                                    : 1);
         };
+        all_moves += std::abs(px(0)) + std::abs(px(1));
         if (name == "translatey") {
           down += px(0);
         } else if (name != "translatez") {
@@ -1143,6 +1150,7 @@ struct Reader {
         const double most = std::sqrt(
             (all + std::sqrt(std::max(0.0, all * all - 4 * area * area))) / 2);
         scale *= most > 0 ? std::min(1.0, area / most) : 0;
+        all_moves += std::abs(m[4]) + std::abs(m[5]);
         across += m[4];
         down += m[5];
         hides = hides || words.size() != 6;
@@ -1157,7 +1165,7 @@ struct Reader {
       }
     });
     if (hides || turned > 45 || is_far({Kind::Px, across}) ||
-        is_far({Kind::Px, down}))
+        is_far({Kind::Px, down}) || (turns && all_moves >= -k_far_back))
       return add(Property::Transform, Kind::Hides);
     // Whether a browser takes it is not checked, so it undoes none before it
     unsure = true;
@@ -1180,8 +1188,10 @@ struct Reader {
         opacity *= std::clamp(amount, 0.0, 1.0);
       } else if (name == "brightness") {
         brightness *= amount;
+        hides = hides || amount < 0.8 || amount > 1.2;
       } else if (name == "contrast") {
         contrast *= amount;
+        hides = hides || amount < 0.8 || amount > 1.2;
       } else if (name == "invert") {
         hides = hides || amount < 0 || amount > 0.2;
       } else if (name == "blur") {
@@ -2119,6 +2129,10 @@ StyleSheets::Selectors StyleSheets::read_selectors(std::string_view css) {
   std::erase(text, '\x02');
   for (size_t i = 0; i <= text.size();) {
     const size_t end = find_end(text, i, ",");
+    if (end - i > k_max_selector_bytes) {
+      out.complex = true;
+      break;
+    }
     Selector one;
     if (read_selector(trim(std::string_view(text).substr(i, end - i)), one,
                       out))
@@ -2340,6 +2354,7 @@ bool StyleSheets::fits(const Compound &compound, const Styled &element,
       ok = !want.empty() && have->ends_with(want);
       break;
     case '*':
+      work -= static_cast<int64_t>(have->size() * want.size() / 64);
       ok = !want.empty() && have->find(want) != std::string::npos;
       break;
     case '~':
