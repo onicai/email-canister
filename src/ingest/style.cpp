@@ -30,6 +30,7 @@ const double k_far_ahead = k_page_width;
 
 // In one selector, which each of its rules has a copy of
 const size_t k_max_selector_bytes = 2000;
+const size_t k_max_name_bytes = 200; // in a selector
 
 const uint64_t k_important_weight = 1ULL << 62;
 const uint64_t k_most_specific = 0xFFFFFF; // of a selector
@@ -2188,6 +2189,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
       end += text[end] == '\x01' ? 2 : 1;
     end = std::min(end, text.size());
     i = end;
+    if (end - from > k_max_name_bytes) list.complex = true;
     return plain(text.substr(from, end - from));
   };
   while (i < text.size()) {
@@ -2270,6 +2272,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
         out_test.value = plain(value);
         test = trim(test.substr(0, plain_equals ? equals : equals - 1));
       }
+      if (test.size() > k_max_name_bytes) list.complex = true;
       out_test.name = lower(plain(test));
       out_test.fold = out_test.fold || (folds && one_of(out_test.name, either));
       if (out_test.fold) out_test.value = lower(out_test.value);

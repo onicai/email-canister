@@ -680,6 +680,25 @@ void test_hostile() {
       {"a long selector with many rules in it",
        "<style>." + repeated("a", 1'000'000) + "{" +
            repeated("&{color:red}", 800'000) + "}</style>" + hide},
+      {"a text whose style takes the last of the work",
+       "<style>[title*=\"" + repeated("a", 1900) +
+           "\"]{display:none}</style><p>Hi</p><textarea title=\"" +
+           repeated("a", 60'000) + "\">secret</textarea>"},
+      {"an image whose style takes the last of the work",
+       "<style>[title*=\"" + repeated("a", 1900) +
+           "\"]{color:red}img{display:none}</style><img alt=secret title=\"" +
+           repeated("a", 60'000) + "\">"},
+      {"an image with many attributes",
+       [&] {
+         std::string out = "<img alt=secret";
+         for (int i = 0; i < 1800; ++i)
+           out += " a" + std::to_string(i);
+         return out + " style=\"display:none\">";
+       }()},
+      {"long names", "<style>[" + repeated("a", 1900) +
+                         "b] b{color:red}"
+                         "</style>" +
+                         hide},
       {"many unsure colors",
        [&] {
          std::string out = "<style>";

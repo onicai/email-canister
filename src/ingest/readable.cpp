@@ -563,7 +563,8 @@ private:
 
   bool shows_text() const {
     const Element &in = open_.back();
-    return in.look.shows_text() && !in.closed;
+    // With no work left, its style may not have been read to the end
+    return work_ > 0 && in.look.shows_text() && !in.closed;
   }
 
   // --- Opening and closing ---
