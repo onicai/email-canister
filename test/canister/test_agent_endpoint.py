@@ -150,7 +150,8 @@ def origin() -> Iterator[str]:
 
 
 def set_webmail(identity: str, principal: str) -> None:
-    argument = f'(record {{ hold_seconds = 0 : nat64; webmail = opt principal "{principal}" }})'
+    webmail = f'webmail = opt principal "{principal}"'
+    argument = f"(record {{ hold_seconds = 0 : nat64; {webmail} }})"
     assert upgrade(identity, args=argument, args_format="candid") == ""
 
 
