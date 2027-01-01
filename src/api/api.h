@@ -182,6 +182,7 @@ void mail_retention_set()
 void http_request() WASM_SYMBOL_EXPORTED("canister_query http_request");
 void http_request_update()
     WASM_SYMBOL_EXPORTED("canister_update http_request_update");
+void agent_request() WASM_SYMBOL_EXPORTED("canister_update agent_request");
 
 #ifdef EMAIL_CANISTER_TEST_HOOKS
 void dev_agent_connect()

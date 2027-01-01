@@ -404,4 +404,21 @@ bool agent_mailbox(const AgentCaller &agent, const std::string &local,
   return select && select.integer(1, agent.id).integer(2, entry.id).row();
 }
 
+std::optional<std::vector<std::string>>
+agent_mailboxes(const AgentCaller &agent) {
+  db::Stmt select(
+      db::control(),
+      "SELECT b.local FROM agent_mailboxes g "
+      "JOIN mailboxes b ON b.id = g.mailbox_id AND b.vacant = 0 "
+      "AND b.disabled = 0 JOIN members m ON m.mailbox_id = b.id "
+      "AND m.principal = ?1 WHERE g.agent_id = ?2 ORDER BY b.local");
+  if (!select) return std::nullopt;
+  select.text(1, agent.person).integer(2, agent.id);
+  std::vector<std::string> found;
+  while (select.row())
+    found.push_back(select.column_text(0));
+  if (select.failed()) return std::nullopt;
+  return found;
+}
+
 } // namespace store

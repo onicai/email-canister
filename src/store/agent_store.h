@@ -9,7 +9,7 @@
 // An agent is connected in two steps, as OAuth 2.1 does it: its person names
 // it and its mailboxes, which gives a one-time code (connect_agent), and the
 // agent's app swaps the code for tokens (redeem_code). No method of the
-// canister leads to either yet.
+// canister leads to the first yet.
 
 #pragma once
 
@@ -140,5 +140,10 @@ Lookup agent_of(const std::string &access, int64_t now_ns, AgentCaller &agent);
 // both; a right of members to read only has to be checked here.
 bool agent_mailbox(const AgentCaller &agent, const std::string &local,
                    Entry &entry);
+
+// The local parts of the mailboxes that agent_mailbox finds for the agent, by
+// address; nullopt when they cannot be read
+std::optional<std::vector<std::string>>
+agent_mailboxes(const AgentCaller &agent);
 
 } // namespace store

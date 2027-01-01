@@ -93,6 +93,8 @@ RULES = {
     # Sent as a query; the update call after it is refused for what it asks
     "http_request": CONTROLLERS,
     "http_request_update": "",
+    # Called by the webmail's canister, whose calls are not inspected
+    "agent_request": "only the webmail's canister can call this method",
     # Refused for a code that does not work
     "claim_admin": "",
 }

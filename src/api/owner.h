@@ -25,6 +25,8 @@
 // update call before it is accepted (inspect.cpp)
 inline const char *const k_controllers_only = "controllers only";
 inline const char *const k_admins_only = "admins only";
+inline const char *const k_webmail_only =
+    "only the webmail's canister can call this method";
 inline const char *const k_no_mailbox = "no such mailbox for this principal";
 
 inline int64_t now_ns() { return static_cast<int64_t>(IC_API::time()); }
