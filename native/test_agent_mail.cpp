@@ -260,9 +260,9 @@ void test_rights() {
                                 "5";
     for (const std::string type :
          {"text/plain", "text/plain; charset=us-ascii",
-          "text/plain; charset=iso-8859-1", "text/plain; charset=\" Latin1 \"",
-          "text/plain; charset=nonsense", "text/html",
-          "text/html; charset=ISO-8859-1"})
+          "text/plain; charset=iso-8859-1",
+          R"(text/plain; charset=\" Latin1 \")", "text/plain; charset=nonsense",
+          "text/html", "text/html; charset=ISO-8859-1"})
       expect(test, read(type, windows), "\u201CGr\u00FC\u00DFe\u201D \u20AC5");
     for (const std::string type : {"text/plain", "text/plain; charset=us-ascii",
                                    "text/plain; charset=nonsense"})
