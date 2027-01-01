@@ -1,0 +1,9 @@
+{
+  "name": "mcp-client-test",
+  "private": true,
+  "type": "module",
+  "description": "The official MCP client, for test/canister/test_agent_endpoint.py",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0"
+  }
+}
