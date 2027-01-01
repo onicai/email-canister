@@ -110,6 +110,20 @@ def deep(size: int) -> bytes:
     return b"<span>" * 480 + b"</i>" * (size // 4)
 
 
+def searched(size: int) -> bytes:
+    """HTML with one long attribute, in which each rule searches a long text"""
+    rule = '[title*="' + "a" * 1900 + 'b"]{color:red}'
+    html = f"<style>{rule * 40}</style><p title='"
+    return (html + "a" * (size - len(html)) + "'>x</p>").encode()
+
+
+def compared(size: int) -> bytes:
+    """HTML whose every element is held against hundreds of long texts"""
+    rule = '[lang="' + "a" * 1900 + '"]{color:red}'
+    html = f"<style>{rule * 450}</style>"
+    return (html + "<p lang>" * ((size - len(html)) // 8)).encode()
+
+
 def read_as_agent(access: str, html: bytes, subject: str) -> Tuple[int, str]:
     """Delivers the HTML mail to alice, and returns what reading it as the agent
     costs and gives"""
@@ -145,6 +159,8 @@ def test__what_an_agent_reads_costs(capsys: object) -> None:
         ("a newsletter of 500 KB", newsletter(500 * KB), "newsletter500", False),
         ("a hostile mail of 1.9 MB", hostile(1_900 * KB), "hostile1900", True),
         ("a deep mail of 1.9 MB", deep(1_900 * KB), "deep1900", True),
+        ("a searched mail of 1.9 MB", searched(1_900 * KB), "searched1900", True),
+        ("a compared mail of 1.9 MB", compared(1_900 * KB), "compared1900", True),
     ):
         spent, output = read_as_agent(token.group(1), html, subject)
         assert ("cut = true" in output) == cut, output[-500:]

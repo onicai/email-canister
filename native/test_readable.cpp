@@ -63,6 +63,8 @@ void test_text() {
           {"<a href=\"https://a.example\">a.example</a>", "a.example"},
           {"<a href=\"https://evil.example\">https://bank.example</a>",
            "https://bank.example <https://evil.example>"},
+          {"<a href=\"https://a.example \">Here</a>",
+           "Here <https://a.example>"},
           {"<a href=\"javascript:x\">Here</a>", "Here"},
           {"<a href=\"https://a.example\"></a>x", "x"},
           {"<img src=x alt=\"A cat\"><img width=1 height=1 alt=spy>",

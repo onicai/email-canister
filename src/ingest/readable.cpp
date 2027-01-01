@@ -786,6 +786,9 @@ private:
   static bool is_web_address(std::string address) {
     std::erase_if(address,
                   [](char c) { return c == '\t' || c == '\n' || c == '\r'; });
+    while (!address.empty() &&
+           static_cast<unsigned char>(address.back()) <= ' ')
+      address.pop_back();
     size_t from = 0;
     while (from < address.size() &&
            static_cast<unsigned char>(address[from]) <= ' ')

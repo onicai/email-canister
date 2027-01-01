@@ -2272,6 +2272,7 @@ bool StyleSheets::read_selector(std::string_view text, Selector &out,
       }
       out_test.name = lower(plain(test));
       out_test.fold = out_test.fold || (folds && one_of(out_test.name, either));
+      if (out_test.fold) out_test.value = lower(out_test.value);
       unsure = unsure || (!one_of(out_test.name, kept) &&
                           out_test.name.compare(0, 5, "data-") != 0);
       compound.tests.push_back(std::move(out_test));
@@ -2340,11 +2341,10 @@ bool StyleSheets::fits(const Compound &compound, const Styled &element,
       continue;
     if (have == nullptr) return false;
     if (test.compare == 0) continue;
-    work -= static_cast<int64_t>(have->size() / 64);
-    std::string want = test.value;
+    work -= static_cast<int64_t>((have->size() + test.value.size()) / 64);
+    const std::string &want = test.value;
     std::string folded;
     if (test.fold) {
-      want = lower(want);
       folded = lower(*have);
       have = &folded;
     }
@@ -2360,7 +2360,10 @@ bool StyleSheets::fits(const Compound &compound, const Styled &element,
       ok = !want.empty() && have->ends_with(want);
       break;
     case '*':
-      work -= static_cast<int64_t>(have->size() * want.size() / 64);
+      // In 64 bits: a size has 32 in a canister
+      work -= static_cast<int64_t>(have->size()) *
+              static_cast<int64_t>(want.size()) / 64;
+      if (work <= 0) return false;
       ok = !want.empty() && have->find(want) != std::string::npos;
       break;
     case '~':
