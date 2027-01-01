@@ -124,6 +124,7 @@ struct Send {
 
 // The test groups, one per file
 void test_mime();
+void test_readable();
 void test_vfs();
 void test_smtp(MockIC &mock_ic);
 void test_admin(MockIC &mock_ic);
@@ -140,7 +141,7 @@ void test_swipes(MockIC &mock_ic);
 void test_meetings(MockIC &mock_ic);
 void test_agents(MockIC &mock_ic);
 void test_drafts(MockIC &mock_ic);
-void test_readable(MockIC &mock_ic);
+void test_agent_mail(MockIC &mock_ic);
 void test_agent_request(MockIC &mock_ic);
 void test_calendar(MockIC &mock_ic);
 void test_check(MockIC &mock_ic);

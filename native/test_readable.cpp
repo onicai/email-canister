@@ -1,13 +1,10 @@
 // A mail as an agent reads it: the text that a reader of the webmail sees, and
-// nothing that a sender hides from them (src/ingest/readable.h), and who may
-// read it (mail_of_agent).
+// nothing that a sender hides from them (src/ingest/readable.h).
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
-#include "api.h"
-#include "ic_api.h"
 #include "readable.h"
 #include "support.h"
 
@@ -15,21 +12,21 @@ using namespace native;
 
 namespace {
 
-// Lists every case that fails, and then ends the run
+// The cases that failed, of all groups: test_readable ends the run with them
+std::string g_failed;
+
 class Cases {
 public:
   explicit Cases(std::string test) : test_(std::move(test)) {}
   void equal(const std::string &what, const std::string &got,
              const std::string &wanted) {
     if (got != wanted)
-      failed_ +=
-          "\n--- " + what + "\ngot:    [" + got + "]\nwanted: [" + wanted + "]";
+      g_failed += "\n--- " + test_ + ": " + what + "\ngot:    [" + got +
+                  "]\nwanted: [" + wanted + "]";
   }
-  void done() const { check(test_, failed_.empty(), failed_); }
 
 private:
   std::string test_;
-  std::string failed_;
 };
 
 std::string text_of(const std::string &html) {
@@ -72,6 +69,7 @@ void test_text() {
            {"<pre>a\n  b\n\nc</pre>", "a\n  b\n\nc"},
            {"<h1>Title</h1>Text<hr>More", "Title\n\nText\n\n---\n\nMore"},
            {"<textarea><b>x</b></textarea>", "<b>x</b>"},
+           {"<ul><li hidden>secret<li>seen</ul>", "- seen"},
            {"", ""},
            {"<p>", ""},
            {"<", "<"},
@@ -79,7 +77,6 @@ void test_text() {
            {"a<b", "a"},
        })
     cases.equal(html, text_of(html), text);
-  cases.done();
 }
 
 // Each shows "seen" and hides "secret"
@@ -166,7 +163,6 @@ void test_hidden() {
       "<table><tr><td hidden>secret<td>seen</table>",
       "<table><tr><b style=\"display:none\"><td>x</table>secret</b>seen",
       "<table><tr><td><b style=\"display:none\">secret</td><td>seen</table>",
-      "<ul><li hidden>secret<li>seen</ul>",
       "<div style=\"visibility:hidden\"><td style=\"visibility:visible\">"
       "secret</div>seen",
       "<div style=\"visibility:hidden\"><x-y style=\"visibility:visible\">"
@@ -188,7 +184,6 @@ void test_hidden() {
       "hidden characters are counted, spaces not",
       std::to_string(ingest::read_html("<p hidden>a b\u00e9c</p>d").hidden),
       "4");
-  cases.done();
 }
 
 // The same by a style sheet: "seen" and "secret" are the classes
@@ -225,7 +220,7 @@ void test_style_sheets() {
       ".a{display:none}@keyframes x{from{display:block}}",
       ".a{display:none}} .a{display:block}",
       ".a:not(.z){display:none}",
-      "p:first-child{display:none}",
+      ".a:first-child{display:none}",
       "x-y + .a{display:none}",
       "@media screen{@media all{.a{display:none}}}",
       "body{.a{display:none}}",
@@ -258,7 +253,6 @@ void test_style_sheets() {
                       ".a{display:block!important}</style></template>" +
                       body),
               "seen");
-  cases.done();
 }
 
 // What senders do that hides nothing
@@ -288,7 +282,6 @@ void test_shown() {
     const ingest::Readable read = ingest::read_html(html);
     cases.equal(html, read.text + " " + std::to_string(read.hidden), "seen 0");
   }
-  cases.done();
 }
 
 void test_characters() {
@@ -314,7 +307,6 @@ void test_characters() {
               "a\nb\n\n\nc\n  d");
   cases.equal("one line", ingest::read_line("a\r\n b\u202E\tc", 100), "a b c");
   cases.equal("a long line", ingest::read_line("abcd\u00e9f", 5), "abcd...");
-  cases.done();
 }
 
 void test_parts() {
@@ -335,7 +327,6 @@ void test_parts() {
               text({{1, false, "plain"}, {1, true, ""}}), "plain");
   cases.equal("one part hides in another",
               text({{1, true, "<div hidden>"}, {2, true, "secret"}}), "");
-  cases.done();
 }
 
 void test_pages() {
@@ -368,7 +359,6 @@ void test_pages() {
     if (c == '\n') c = ' ';
   cases.equal("all pages", all.substr(0, text.size() - 1),
               text.substr(0, text.size() - 1));
-  cases.done();
 }
 
 std::string repeated(const std::string &item, size_t bytes) {
@@ -436,161 +426,9 @@ void test_hostile() {
         "an ordinary long one is cut");
 }
 
-// --- Who may read what ---
-
-std::string blob(const std::string &bytes) {
-  static const char *const digits = "0123456789abcdef";
-  std::string out;
-  for (const char c : bytes) {
-    const auto byte = static_cast<unsigned char>(c);
-    out += '\\';
-    out += digits[byte >> 4];
-    out += digits[byte & 15];
-  }
-  return "blob \"" + out + "\"";
-}
-
-// Delivers the message with these header fields and this body to siskin, and
-// returns its uid
-std::string deliver(const std::string &test, const std::string &type,
-                    const std::string &body, bool process = true) {
-  static int count = 0;
-  const std::string args =
-      "(record { envelope = opt record { from = record { user = \"ann\"; "
-      "domain = \"sender.example\" }; to = vec { record { user = \"siskin\""
-      "; domain = \"mail.example\" } } }; message = opt record { headers = vec "
-      "{ record { name = \"From\"; value = \"Ann <ann@sender.example>\" }; "
-      "record { name = \"To\"; value = \"b@mail.example, C <c@mail.example>\" }"
-      "; record { name = \"Reply-To\"; value = \"other@else.example\" }; "
-      "record { name = \"Subject\"; value = \"Hi =?utf-8?B?4oCuYQ==?=\" }; "
-      "record { name = \"Message-ID\"; value = \"<m" +
-      std::to_string(++count) +
-      "@sender.example>\" }; "
-      "record { name = \"Content-Type\"; value = \"" +
-      type + "\" } }; body = " + blob(body) +
-      " }; gateway_flags = null; message_id = opt \"gateway-1\" })";
-  expect(test, CALL(test, smtp_request, args, CONTROLLER), "variant { Ok");
-  const std::string box = std::to_string(
-      control_integer("SELECT id FROM mailboxes WHERE local = 'siskin'"));
-  const std::string row = std::to_string(
-      control_integer("SELECT max(id) FROM queue WHERE mailbox_id = " + box));
-  CALL(test, ingest_move, "(" + row + ")", SELF);
-  const std::string list =
-      CALL(test, mail_list, in("siskin", list_args("1")), USER_C);
-  const std::string uid = field(list, "uid");
-  // Its ids are its uids: nothing was deleted from it
-  if (process) CALL(test, ingest_process, "(" + box + ", " + uid + ")", SELF);
-  return uid;
-}
-
-void test_rights() {
-  const std::string on = "an agent reads a mail";
-  add_mailbox(on, USER_C, "siskin");
-  add_mailbox(on, USER_C, "whimbrel");
-  add_mailbox(on, USER_B, "brambling");
-  CALL(on, admin_set_agents, "(true)", CONTROLLER);
-  const auto connect = [&](const std::string &seed) {
-    const std::string tokens =
-        CALL(on, dev_agent_connect,
-             "(\"Helper\", vec { \"siskin\" }, " + seed + ")", USER_C);
-    return tokens.substr(tokens.find("eca_"), 68);
-  };
-  const std::string access = connect("911");
-  const auto args = [](const std::string &token, const std::string &local,
-                       const std::string &uid, int page = 1) {
-    return "(\"" + token + "\", \"" + local + "\", " + uid + ", " +
-           std::to_string(page) + ")";
-  };
-  const std::string uid = deliver(
-      on, "multipart/mixed; boundary=b",
-      "--b\r\nContent-Type: multipart/alternative; boundary=c\r\n\r\n"
-      "--c\r\nContent-Type: text/plain\r\n\r\nother text\r\n"
-      "--c\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
-      "<p hidden>secret</p><p>Dear B</p>\r\n--c--\r\n"
-      "--b\r\nContent-Type: image/png; name*0*=utf-8''bild-%C3%A4;"
-      "\r\n name*1=.png\r\nContent-Transfer-Encoding: base64\r\n"
-      "Content-Disposition: attachment\r\n\r\nAAAA\r\nAAAA\r\n"
-      "--b\r\nContent-Type: message/rfc822\r\n\r\nSubject: old\r\n\r\ninner\r\n"
-      "--b\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\n"
-      "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:e1\r\n"
-      "DTSTAMP:20270101T000000Z\r\nORGANIZER:mailto:ann@sender.example\r\n"
-      "DTSTART:20270102T090000Z\r\nDTEND:20270102T100000Z\r\n"
-      "SUMMARY:Tea\\, and cake\r\nLOCATION:Room 1\r\nEND:VEVENT\r\n"
-      "END:VCALENDAR\r\n--b--\r\n");
-  {
-    const std::string got =
-        CALL(on, dev_agent_read, args(access, "Siskin", uid), ANONYMOUS);
-    expect(on, got, "text = \"Dear B\"");
-    expect(on, got, "hidden = 6");
-    expect(on, got, "from = \"Ann <ann@sender.example>\"");
-    expect(on, got, "subject = \"Hi a\"");
-    expect(on, got, "\"b@mail.example\"");
-    expect(on, got, "\"C <c@mail.example>\"");
-    expect(on, got, "reply_to = vec { \"other@else.example\" }");
-    expect(on, got, "bild-\u00e4.png, image/png, 6\"");
-    expect(on, got, "message/rfc822");
-    expect(on, got, "text/calendar");
-    expect(on, got,
-           "Tea, and cake | Room 1 | ann@sender.example | 20270102T090000Z | "
-           "20270102T100000Z");
-    expect(on, got, "pages = 1");
-    expect_not(on, got, "inner");
-    expect_not(on, got, "other text");
-    // Reading as an agent opens nothing for its person
-    expect(on, CALL(on, mail_list, in("siskin", list_args("1")), USER_C),
-           "flags = 0");
-  }
-  {
-    const std::string test = "where an agent reads no mail";
-    const auto refused = [&](const std::string &a, const std::string &why) {
-      TRAPS(test, dev_agent_read, a, ANONYMOUS, why);
-    };
-    const std::string none = "no such mailbox for this agent";
-    refused(args(access, "whimbrel", uid), none);  // its person's, not given
-    refused(args(access, "brambling", uid), none); // another person's
-    refused(args(access, "nobody", uid), none);
-    refused(args("eca_" + std::string(64, '0'), "siskin", uid),
-            "no such agent");
-    refused(args(access, "siskin", "999"), "no such message");
-    refused(args(access, "siskin", "18446744073709551615"), "no such message");
-    refused(args(access, "siskin", uid, 0), "the message has 1");
-    refused(args(access, "siskin", uid, 2), "the message has 1");
-    const std::string queued = deliver(test, "text/plain", "later", false);
-    refused(args(access, "siskin", queued), "not processed yet");
-  }
-  {
-    const std::string test = "a mail longer than a page";
-    std::string body;
-    for (int i = 0; i < 9000; ++i)
-      body += "line " + std::to_string(i) + "\r\n";
-    const std::string id = deliver(test, "text/plain", body);
-    const auto page = [&](int n) {
-      return CALL(test, dev_agent_read, args(access, "siskin", id, n),
-                  ANONYMOUS);
-    };
-    expect(test, page(1), "pages = 3");
-    expect(test, page(1), "\"line 0\\n");
-    expect(test, page(3), "line 8999\"");
-  }
-  {
-    const std::string test = "an agent reads until its access ends";
-    const std::string first = args(access, "siskin", uid);
-    const std::string member = "(\"siskin\", principal \"" + USER_C + "\"";
-    CALL(test, admin_remove_member, member + ")", CONTROLLER);
-    TRAPS(test, dev_agent_read, first, ANONYMOUS, "no such mailbox");
-    CALL(test, admin_add_member, member + ", null)", CONTROLLER);
-    TRAPS(test, dev_agent_read, first, ANONYMOUS, "no such mailbox");
-    const std::string second = args(connect("912"), "siskin", uid);
-    CALL(test, dev_agent_read, second, ANONYMOUS);
-    CALL(test, admin_set_agents, "(false)", CONTROLLER);
-    TRAPS(test, dev_agent_read, second, ANONYMOUS, "no such agent");
-  }
-}
-
 } // namespace
 
-void test_readable(MockIC &mock_ic) {
-  (void)mock_ic;
+void test_readable() {
   test_text();
   test_hidden();
   test_style_sheets();
@@ -599,5 +437,5 @@ void test_readable(MockIC &mock_ic) {
   test_parts();
   test_pages();
   test_hostile();
-  test_rights();
+  check("a mail as text", g_failed.empty(), g_failed);
 }
