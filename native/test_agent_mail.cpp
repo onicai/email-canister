@@ -179,7 +179,7 @@ void test_rights() {
            says("REQUEST", "DTSTART:20270102T090000Z\r\nDURATION:PT1H\r\n"
                            "SUMMARY:Tea\r\n"),
            "\"Tea |  | ann@sender.example | 20270102T090000Z |  | "
-           "lasts P0DT3600S\"");
+           "lasts PT3600S\"");
     expect(test,
            says("CANCEL", "RECURRENCE-ID:20270109T090000Z\r\n"
                           "DTSTART:20270109T090000Z\r\nSUMMARY:Tea\r\n"
