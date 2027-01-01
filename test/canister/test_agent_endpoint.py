@@ -162,6 +162,7 @@ def canister(network: str, identity: str) -> None:
     call("admin_set_domain", f'("{DOMAIN}")')
     assert "error" not in add_mailbox("alice", principal_of(USER_A)).lower()
     assert call("admin_set_agents", "(true)") == "()"
+    principal_of(USER_B)  # makes the identity, for the calls with it
     if not (CLIENT / "node_modules").exists():
         # No links in .bin: some file systems have none
         subprocess.run(
@@ -194,12 +195,14 @@ def run_client(
         check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    return json.loads(done.stdout)
+    told: Dict[str, Any] = json.loads(done.stdout)
+    return told
 
 
 def said(result: Dict[str, Any]) -> Dict[str, Any]:
     assert not result.get("isError"), result
-    return json.loads(result["content"][0]["text"])
+    answer: Dict[str, Any] = json.loads(result["content"][0]["text"])
+    return answer
 
 
 def test__nobody_but_the_webmail_calls_it(identity: str) -> None:
