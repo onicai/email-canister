@@ -107,17 +107,43 @@ static inline size_t tag_name_length(const char *html, size_t i,
   return i - start;
 }
 
+// Whether the tag at `i`, or the end tag with `slash`, is of the element `name`
+static inline int is_tag(const char *html, size_t i, size_t length,
+                         const char *name, size_t name_length, size_t slash) {
+  const size_t at = i + 1 + slash;
+  if (at + name_length >= length || html[i] != '<' ||
+      (slash && html[i + 1] != '/') ||
+      strncasecmp(html + at, name, name_length) != 0)
+    return 0;
+  const char next = html[at + name_length];
+  return is_html_space(next) || next == '/' || next == '>';
+}
+
 // Where the end tag of the element `name` begins, from `i` on, or the length.
 // Its content is text, in which only that tag means anything: no comment and no
-// other tag
+// other tag. In a script, one in a "<!--" is the end of a script in the text
+// when there is the start of one before it (the HTML standard, 13.2.5.15 on)
 static inline size_t end_of_content(const char *html, size_t i, size_t length,
                                     const char *name, size_t name_length) {
-  for (; i + 2 + name_length < length; i++) {
-    if (html[i] != '<' || html[i + 1] != '/' ||
-        strncasecmp(html + i + 2, name, name_length) != 0)
+  const int script = name_length == 6 && strncasecmp(name, "script", 6) == 0;
+  int comment = 0;
+  int inner = 0;
+  for (; i < length; i++) {
+    if (script && comment && i + 2 < length && html[i] == '-' &&
+        html[i + 1] == '-' && html[i + 2] == '>') {
+      comment = inner = 0;
+    } else if (html[i] != '<') {
       continue;
-    const char next = html[i + 2 + name_length];
-    if (is_html_space(next) || next == '/' || next == '>') return i;
+    } else if (is_tag(html, i, length, name, name_length, 1)) {
+      if (!inner) return i;
+      inner = 0;
+    } else if (script && !comment && i + 3 < length && html[i + 1] == '!' &&
+               html[i + 2] == '-' && html[i + 3] == '-') {
+      comment = 1;
+      i++; // its dashes may be those of the end too
+    } else if (comment && is_tag(html, i, length, name, name_length, 0)) {
+      inner = 1;
+    }
   }
   return length;
 }

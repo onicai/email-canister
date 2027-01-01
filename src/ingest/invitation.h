@@ -44,6 +44,7 @@ struct Invitation {
   // (STATUS:CANCELLED), and the guests it names, in lower case
   bool for_all{false};
   std::vector<std::string> attendees;
+  std::vector<std::string> about; // its lines that tell which event it is
 };
 
 // A guest's answer to one of the mailbox's own events (RFC 5546 REPLY)

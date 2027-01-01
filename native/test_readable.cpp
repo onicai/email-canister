@@ -40,44 +40,52 @@ struct Case {
 
 void test_text() {
   Cases cases("an HTML mail as text");
-  for (const auto &[html, text] : std::vector<Case>{
-           {"<p>One</p><p>Two</p>", "One\n\nTwo"},
-           {"One<br>Two<br><br>Three", "One\nTwo\n\nThree"},
-           {"<div>One</div><div>Two</div>", "One\nTwo"},
-           {"  a \n b&nbsp;&nbsp;c ", "a b c"},
-           {"foo<b>bar</b>baz", "foobarbaz"},
-           {"foo<!-- x -->bar", "foobar"},
-           {"1 < 2 &amp; 3 &gt; 2 &eacute;", "1 < 2 & 3 > 2 \u00e9"},
-           {"<ul><li>One<li>Two<ul><li>Three</ul></ul>End",
-            "- One\n- Two\n\n  - Three\n\nEnd"},
-           {"Said:<blockquote>One<br>Two</blockquote>Me",
-            "Said:\n\n> One\n> Two\n\nMe"},
-           {"<table><tr><td>a</td><td>b</td></tr><tr><td>c<td>d</table>",
-            "a | b\nc | d"},
-           {"<table><tr><td></td><td>b</td></tr></table>", "b"},
-           {"<a href=\"https://a.example/x?a=1&copy=2\">Here</a>",
-            "Here <https://a.example/x?a=1&copy=2>"},
-           {"<a href=\"https://a.example/\">https://a.example/</a>",
-            "https://a.example/"},
-           {"<a href=\"https://a.example\">a.example</a>", "a.example"},
-           {"<a href=\"https://evil.example\">https://bank.example</a>",
-            "https://bank.example <https://evil.example>"},
-           {"<a href=\"javascript:x\">Here</a>", "Here"},
-           {"<a href=\"https://a.example\"></a>x", "x"},
-           {"<img src=x alt=\"A cat\"><img width=1 height=1 alt=spy>",
-            "[Image: A cat]"},
-           {"<pre>a\n  b\n\nc</pre>", "a\n  b\n\nc"},
-           {"<h1>Title</h1>Text<hr>More", "Title\n\nText\n\n---\n\nMore"},
-           {"<textarea><b>x</b></textarea>", "<b>x</b>"},
-           {"<textarea>a</b", "a</b"},
-           {"<img alt=a/><img alt='b>'/>", "[Image: a/][Image: b>]"},
-           {"<ul><li hidden>secret<li>seen</ul>", "- seen"},
-           {"", ""},
-           {"<p>", ""},
-           {"<", "<"},
-           {"a</", "a</"},
-           {"a<b", "a"},
-       })
+  for (
+      const auto &[html, text] : std::vector<Case>{
+          {"<p>One</p><p>Two</p>", "One\n\nTwo"},
+          {"One<br>Two<br><br>Three", "One\nTwo\n\nThree"},
+          {"<div>One</div><div>Two</div>", "One\nTwo"},
+          {"  a \n b&nbsp;&nbsp;c ", "a b c"},
+          {"foo<b>bar</b>baz", "foobarbaz"},
+          {"foo<!-- x -->bar", "foobar"},
+          {"1 < 2 &amp; 3 &gt; 2 &eacute;", "1 < 2 & 3 > 2 \u00e9"},
+          {"<ul><li>One<li>Two<ul><li>Three</ul></ul>End",
+           "- One\n- Two\n\n  - Three\n\nEnd"},
+          {"Said:<blockquote>One<br>Two</blockquote>Me",
+           "Said:\n\n> One\n> Two\n\nMe"},
+          {"<table><tr><td>a</td><td>b</td></tr><tr><td>c<td>d</table>",
+           "a | b\nc | d"},
+          {"<table><tr><td></td><td>b</td></tr></table>", "b"},
+          {"<a href=\"https://a.example/x?a=1&copy=2\">Here</a>",
+           "Here <https://a.example/x?a=1&copy=2>"},
+          {"<a href=\"https://a.example/\">https://a.example/</a>",
+           "https://a.example/"},
+          {"<a href=\"https://a.example\">a.example</a>", "a.example"},
+          {"<a href=\"https://evil.example\">https://bank.example</a>",
+           "https://bank.example <https://evil.example>"},
+          {"<a href=\"javascript:x\">Here</a>", "Here"},
+          {"<a href=\"https://a.example\"></a>x", "x"},
+          {"<img src=x alt=\"A cat\"><img width=1 height=1 alt=spy>",
+           "[Image: A cat]"},
+          {"<pre>a\n  b\n\nc</pre>", "a\n  b\n\nc"},
+          {"<h1>Title</h1>Text<hr>More", "Title\n\nText\n\n---\n\nMore"},
+          {"<textarea><b>x</b></textarea>", "<b>x</b>"},
+          {"<textarea>a</b", "a</b"},
+          {"<div style=\"white-space:pre-wrap\">Hi\n\n- milk\n  eggs</div>",
+           "Hi\n\n- milk\n  eggs"},
+          {"<pre>a <b style=\"white-space:normal\">b  c\nd</b></pre>",
+           "a b c d"},
+          {"<p><a href=\"https://evil.example\"></p><p>https://bank.example</p>"
+           "</a>",
+           "https://bank.example <https://evil.example>"},
+          {"<img alt=a/><img alt='b>'/>", "[Image: a/][Image: b>]"},
+          {"<ul><li hidden>secret<li>seen</ul>", "- seen"},
+          {"", ""},
+          {"<p>", ""},
+          {"<", "<"},
+          {"a</", "a</"},
+          {"a<b", "a"},
+      })
     cases.equal(html, text_of(html), text);
 }
 
@@ -138,6 +146,86 @@ void test_hidden() {
       "<p style=\"transform:scale(0)\">secret</p>seen",
       "<p style=\"transform:translateX(-200vw)\">secret</p>seen",
       "<p style=\"filter:opacity(0%)\">secret</p>seen",
+      // What a browser takes none of undoes nothing
+      "<p style=\"display:none;display:block-->\">secret</p>seen",
+      "<p style=\"color:#fff;color:rgb(0/0/0)\">secret</p>seen",
+      "<p style=\"color:#fff;background:#000,none\">secret</p>seen",
+      "<p style=\"color:#fff;background:#000 top top\">secret</p>seen",
+      "<p style=\"color:#fff;background:#000 url(a b)\">secret</p>seen",
+      "<p style=\"font-size:0;font:16px 5\">secret</p>seen",
+      "<p style=\"font-size:0;font:bold 700 16px a\">secret</p>seen",
+      "<p style=\"margin-left:-9999px;margin:0/0\">secret</p>seen",
+      "<p style=\"width:0;overflow:hidden;width:calc(5)\">secret</p>seen",
+      "<p style='display:none;background:url(\");display:block;x:y\")'>secret"
+      "</p>seen",
+      // A property does not undo another
+      "<p style=\"scale:0;transform:none\">secret</p>seen",
+      "<p style=\"translate:-9999px;transform:none\">secret</p>seen",
+      "<p style=\"transform:scale(0);transform:scale(1) x\">secret</p>seen",
+      // Less known ways to hide
+      "<p style=\"background-color:currentcolor\">secret</p>seen",
+      "<p style=\"background:linear-gradient(currentcolor,currentcolor)\">"
+      "secret</p>seen",
+      "<p style=\"color:infobackground\">secret</p>seen",
+      "<p style=\"zoom:0.01\">secret</p>seen",
+      "<p style=\"zoom:.4\"><b style=\"scale:.4\">secret</b></p>seen",
+      "<p style=\"transform:rotateY(90deg)\">secret</p>seen",
+      "<p style=\"transform:matrix3d(0)\">secret</p>seen",
+      "<p style=\"transform:matrix(1,0,0,0,0,0)\">secret</p>seen",
+      "<p style=\"rotate:x 90deg\">secret</p>seen",
+      "<p style=\"filter:invert(1)\">secret</p>seen",
+      "<p style=\"filter:blur(20px)\">secret</p>seen",
+      "<p style=\"filter:opacity(.3)\"><b style=\"opacity:.3\">secret</b></p>"
+      "seen",
+      "<p style=\"-webkit-mask:linear-gradient(transparent,transparent)\">"
+      "secret</p>seen",
+      "<p style=\"mix-blend-mode:screen\">secret</p>seen",
+      "<p style=\"-webkit-text-security:disc\">secret</p>seen",
+      "<p style=\"letter-spacing:-1em\">secret</p>seen",
+      "<p style=\"font-size-adjust:0.01\">secret</p>seen",
+      "<p style=\"all:unset\">secret</p>seen",
+      "<p style=\"color:#fff;color:revert\">secret</p>seen",
+      "<p style=\"margin:var(--x)\">secret</p>seen",
+      "<p style=\"font:var(--x)\">secret</p>seen",
+      "<p style=\"font-size:min(16px,0px)\">secret</p>seen",
+      "<p style=\"font-size:calc(1px*(2 - 1))\">secret</p>seen",
+      "<p style=\"height:calc(10px - 10px);overflow:hidden\">secret</p>seen",
+      "<div style=\"overflow:hidden;line-height:0\">secret"
+      "<p style=\"line-height:1.5\">seen</p></div>",
+      "<div style=\"overflow:hidden\"><p style=\"overflow:inherit;height:0\">"
+      "secret</p></div>seen",
+      // A background that is not behind the text
+      "<p style=\"color:#fff;background:linear-gradient(#000,#000) 0 0/1px 1px "
+      "no-repeat\">secret</p>seen",
+      "<p style=\"color:#fff;background-image:linear-gradient(#000,#000);"
+      "background-size:1px\">secret</p>seen",
+      "<p style=\"color:#fff;background:#000;-webkit-background-clip:text\">"
+      "secret</p>seen",
+      "<p style=\"color:#fff;background:#000;display:contents\">secret</p>seen",
+      "<div style=\"visibility:hidden;background:#000\">"
+      "<p style=\"visibility:visible;color:#fff\">secret</p></div>seen",
+      // The colors of a browser's own style
+      "<div style=\"color:#fff\"><a href=\"javascript:x\">secret</a></div>"
+      "seen",
+      "<body link=\"#ffffff\"><a href=\"https://a.example\">secret</a>seen",
+      "<mark style=\"color:#ff0\">secret</mark>seen",
+      "<button style=\"color:#eee\">secret</button>seen",
+      // What the webmail leaves out whole
+      "<mtext>secret</mtext>seen",
+      "<selectedcontent>secret</selectedcontent>seen",
+      "<form>secret<input name=attributes>secret</form>seen",
+      "<script><!--<script></script>secret--></script>seen",
+      "<script><!--></script>seen<script>--><script></script>",
+      "<details>secret<summary>seen</summary>secret<p>secret</p></details>",
+      "<details><summary style=\"display:none\"></summary><details>secret"
+      "<summary>secret</summary></details></details>seen",
+      // Around a table, and in a drawing
+      "<div style=\"visibility:hidden\"><table style=\"visibility:visible\">"
+      "secret</table></div>seen",
+      "<div style=\"visibility:hidden\"><table style=\"visibility:visible\">"
+      "<tr><b>secret</b></table></div>seen",
+      "<div hidden><svg><desc></div>secret</svg></div>seen",
+      "<div hidden><svg><foreignobject></div>secret</svg></div>seen",
       "<p hidden>secret</p>seen",
       "<dialog>secret</dialog>seen",
       "<div popover>secret</div>seen",
@@ -229,6 +317,18 @@ void test_style_sheets() {
       ".a{&{display:none}}",
       ".a{color:red;background:url(}.a{x);display:none}",
       "p{color:#fff}p.z{color:#fff}p{color:#000}.a{color:#fff}",
+      // One unsure rule does not undo another
+      ".a:first-child{display:none}.a:nth-child(99){display:block}",
+      ".a:first-child{color:#fff}.a:nth-child(99){color:#000}",
+      ".a:first-child{color:#fff}.a:nth-child(99){background:#000}",
+      ".a:not(#x){display:none}p.a.b{display:block}",
+      "@layer x{.a{display:none!important}}p.a.b{display:block!important}",
+      "@namespace url(x);.a{display:none}",
+      ".a{display:none}@namespace url(x);.a{display:block}",
+      ".a::first-line{color:#fff}",
+      "p.a.b{color:#000}.a::first-letter{display:none}",
+      "[class='A B' i]{display:none}",
+      "[class~='b']{display:none}",
   };
   Cases cases("a style sheet hides text");
   for (const std::string &css : hides) {
@@ -243,6 +343,7 @@ void test_style_sheets() {
            "@media (max-width:480px){.a{display:none}}",
            "@media (prefers-color-scheme:dark){.a{color:#fff}}",
            ".a{display:none}.a.b{display:block}",
+           "*::-webkit-scrollbar{display:none}", "[class='A B']{display:none}",
            ".a{font-size:0}p.a{font-size:clamp(12px,2vw,20px)}",
            "/* .a{display:none} */", "td .a{display:none}"})
     cases.equal("shows: " + css, text_of("<style>" + css + "</style>" + body),
@@ -250,6 +351,23 @@ void test_style_sheets() {
   cases.equal("a sheet for print",
               text_of("<style media=print>.a{display:none}</style>" + body),
               both);
+  for (const std::string attribute : {"type=text/x", "title=x"})
+    cases.equal("a sheet with " + attribute,
+                text_of("<style>.a{display:none}</style><style " + attribute +
+                        ">.a{display:block!important}</style>" + body),
+                "seen");
+  cases.equal("an attribute in capitals",
+              text_of("<style>[align=center]{display:none}</style>"
+                      "<p align=CENTER>secret</p>seen"),
+              "seen");
+  cases.equal("what the webmail sets on a link",
+              text_of("<style>a[target=_blank]{display:none}</style>"
+                      "<a href=https://a.example>secret</a>seen"),
+              "seen");
+  cases.equal("classes between tabs",
+              text_of("<style>[class~=a]{display:none}</style>"
+                      "<p class='x\ta\ty'>secret</p>seen"),
+              "seen");
   cases.equal("a sheet in what the webmail leaves out",
               text_of("<style>.a{display:none}</style><template><style>"
                       ".a{display:block!important}</style></template>" +
@@ -279,6 +397,25 @@ void test_shown() {
           "<p style=\"mso-hide:all\">seen</p>",
           "<p style=\"font-size:14\">seen</p>",
           "<details><summary>seen</summary></details>",
+          "<details open><summary></summary>seen</details>",
+          "<p style=\"color:#fff;background:#06c url(x) no-repeat center/cover\">"
+          "seen",
+          "<p style=\"color:#fff;background:#06c url(x) repeat-x top left\">seen",
+          "<p style=\"color:rgb(0 0 0 / 80%)\">seen</p>",
+          "<p style=\"font:italic bold 12px/30px Georgia,'Times New',serif\">"
+          "seen</p>",
+          "<p style=\"font-size:calc(14px + .5vw)\">seen</p>",
+          "<p style=\"transform:translate3d(0,0,0) scale(1.1)\">seen</p>",
+          "<p style=\"filter:drop-shadow(0 0 2px #000) brightness(90%)\">seen",
+          "<p style=\"line-height:0;font-size:14px\">seen</p>",
+          "<p style=\"letter-spacing:-.5px;zoom:1\">seen</p>",
+          "<p style=\"text-indent:0;margin:0 auto;padding:0\">seen</p>",
+          "<style>.b:not(.x){background:#06c;color:#fff}</style>"
+          "<p class=b>seen</p>",
+          "<style>:root{color-scheme:light dark}a[x-apple-data-detectors]"
+          "{color:inherit!important}</style>seen",
+          "<mark>seen</mark>",
+          "<form><input name=q>seen</form>",
           "<a href=x style=\"color:#fff;background:#06c\">seen</a>",
       }) {
     const ingest::Readable read = ingest::read_html(html);
@@ -395,6 +532,16 @@ void test_hostile() {
                     "</style>" + repeated("<p class=c>secret</p>", 900'000)},
       {"nested rules",
        "<style>" + repeated("a{", 900'000) + "</style><p>x</p>" + hide},
+      {"nested rules for many elements", "<style>" + repeated("a,", 10'000) +
+                                             "a{" + repeated("&{}", size) +
+                                             "}</style>" + hide},
+      {"many unsure colors",
+       [&] {
+         std::string out = "<style>";
+         for (int i = 0; i < 4000; ++i)
+           out += "p:not(.x){color:#" + std::to_string(100000 + i) + "}";
+         return out + "</style>" + repeated("<p>x</p>", 500'000);
+       }()},
       {"nested conditions", repeated("<style>@media screen{", 60) +
                                 repeated("@media screen{", 200) +
                                 ".a{display:none}</style><p class=a>secret"},

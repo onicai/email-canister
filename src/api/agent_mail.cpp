@@ -61,7 +61,8 @@ const MimeReader k_reader_functions = {
 // comes before it, as in "TZID=Europe/Paris:20270101T090000"
 std::string line_of(const ingest::Invitation &invitation,
                     const std::string &name) {
-  for (const std::string &line : invitation.lines) {
+  for (const std::string &line :
+       invitation.cancel ? invitation.about : invitation.lines) {
     if (line.compare(0, name.size(), name) == 0 && line.size() > name.size() &&
         (line[name.size()] == ':' || line[name.size()] == ';'))
       return line.substr(name.size() + 1);
@@ -91,7 +92,12 @@ std::optional<AgentMail::Invitation> invitation_in(const MimeSummary &summary) {
   out.organizer = ingest::read_line(found->organizer, k_line_bytes);
   out.starts = ingest::read_line(line_of(*found, "DTSTART"), k_line_bytes);
   out.ends = ingest::read_line(line_of(*found, "DTEND"), k_line_bytes);
+  out.lasts = ingest::read_line(line_of(*found, "DURATION"), k_line_bytes);
   out.repeats = found->repeats;
+  out.for_all = found->for_all;
+  // What follows the name of its line, as in ":20270101T090000Z"
+  if (found->date.size() > 1)
+    out.date = ingest::read_line(found->date.substr(1), k_line_bytes);
   return out;
 }
 
@@ -166,8 +172,11 @@ void dev_agent_read() {
     const AgentMail::Invitation &one = *mail.invitation;
     invitation = one.title + " | " + one.place + " | " + one.organizer + " | " +
                  one.starts + " | " + one.ends +
+                 (one.lasts.empty() ? "" : " | lasts " + one.lasts) +
                  (one.canceled ? " | canceled" : "") +
-                 (one.repeats ? " | repeats" : "");
+                 (one.canceled && one.for_all ? " for all" : "") +
+                 (one.repeats ? " | repeats" : "") +
+                 (one.date.empty() ? "" : " | only " + one.date);
   }
   CandidTypeRecord r;
   r.append("from", CandidTypeText{mail.from});

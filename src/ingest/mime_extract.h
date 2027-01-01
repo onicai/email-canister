@@ -36,7 +36,8 @@ enum MimeField { MimeTo, MimeCc, MimeReplyTo };
 typedef struct MimeReader {
   void *context;
   // One text part, whole. Parts of one multipart/alternative have the same
-  // `group`, and any other a group of its own.
+  // `group`, and any other a group of its own. A message that is forwarded in
+  // the text comes with a part before its own that names its sender and subject.
   void (*text)(void *context, int group, int html, const char *data,
                size_t length);
   // A part that is not text to read, attached messages among them. `name` is

@@ -328,6 +328,20 @@ static int is_attachment(const struct mailmime *mime) {
   return 0;
 }
 
+// Whether the webmail shows the part with the text, and not as an attachment:
+// it is inline, or nothing is said of it
+static int is_inline(const struct mailmime *mime) {
+  if (mime->mm_mime_fields == NULL) return 1;
+  for (clistiter *it = clist_begin(mime->mm_mime_fields->fld_list); it != NULL;
+       it = clist_next(it)) {
+    const struct mailmime_field *field = clist_content(it);
+    if (field->fld_type == MAILMIME_FIELD_DISPOSITION)
+      return field->fld_data.fld_disposition->dsp_type->dsp_type ==
+             MAILMIME_DISPOSITION_TYPE_INLINE;
+  }
+  return 1;
+}
+
 // A parameter of the part's type, or `absent` when it has none by that name
 static const char *type_parameter(const struct mailmime_content *content,
                                   const char *name, const char *absent) {
@@ -385,6 +399,8 @@ typedef struct Walk {
   MimeSummary *out;
   const MimeReader *reader; // or NULL
   int groups;               // the text parts and alternatives seen
+  int forwarded;            // in how many messages in this one the part is
+  int report;               // the message reports on another, which it has
 } Walk;
 
 static const char *type_name(const struct mailmime_type *type) {
@@ -463,9 +479,11 @@ static void read_single(struct mailmime *mime, int group, Walk *walk) {
   Text *plain = &walk->plain, *html = &walk->html;
   MimeSummary *out = walk->out;
   int kind = text_kind(mime->mm_content_type);
-  if (is_attachment(mime) || kind == 0 || kind == 3)
-    read_attachment(mime, walk);
-  if (is_attachment(mime)) {
+  const int file =
+      walk->reader != NULL ? !is_inline(mime) : is_attachment(mime);
+  if (file || kind == 0 || kind == 3) read_attachment(mime, walk);
+  if (kind == 3 && walk->forwarded) return; // not to this one's reader
+  if (file) {
     out->attachments++;
     if (kind != 3) return; // an invitation is one also as an attachment
   }
@@ -535,6 +553,68 @@ static int is_alternative(const struct mailmime *mime) {
          strcasecmp(mime->mm_content_type->ct_subtype, "alternative") == 0;
 }
 
+// Whether a part of it, at any depth but in no other message, is a report of a
+// delivery or of abuse. The message in such a one is evidence, and not text
+static int has_report(const struct mailmime *mime, int depth) {
+  if (depth > MAX_DEPTH) return 0;
+  const struct mailmime_content *content = mime->mm_content_type;
+  if (content != NULL && content->ct_subtype != NULL &&
+      (strcasecmp(content->ct_subtype, "delivery-status") == 0 ||
+       strcasecmp(content->ct_subtype, "feedback-report") == 0))
+    return 1;
+  if (mime->mm_type == MAILMIME_MESSAGE && depth == 0 &&
+      mime->mm_data.mm_message.mm_msg_mime != NULL)
+    return has_report(mime->mm_data.mm_message.mm_msg_mime, depth + 1);
+  if (mime->mm_type != MAILMIME_MULTIPLE) return 0;
+  for (clistiter *it = clist_begin(mime->mm_data.mm_multipart.mm_mp_list);
+       it != NULL; it = clist_next(it))
+    if (has_report(clist_content(it), depth + 1)) return 1;
+  return 0;
+}
+
+// Whether the webmail shows the message in this one with its text
+static int is_forwarded(const struct mailmime *mime, const Walk *walk) {
+  if (walk->reader == NULL || walk->report || !is_inline(mime) ||
+      mime->mm_data.mm_message.mm_msg_mime == NULL)
+    return 0;
+  if (mime->mm_mime_fields == NULL) return 1;
+  for (clistiter *it = clist_begin(mime->mm_mime_fields->fld_list); it != NULL;
+       it = clist_next(it)) {
+    const struct mailmime_field *field = clist_content(it);
+    if (field->fld_type != MAILMIME_FIELD_TRANSFER_ENCODING) continue;
+    const int encoding = field->fld_data.fld_encoding->enc_type;
+    if (encoding == MAILMIME_MECHANISM_BASE64 ||
+        encoding == MAILMIME_MECHANISM_QUOTED_PRINTABLE)
+      return 0;
+  }
+  return 1;
+}
+
+static void walk_parts(struct mailmime *mime, int depth, int group, Walk *walk);
+
+// Tells the reader who wrote the message in this one, and then of its parts
+static void read_forwarded(struct mailmime *mime, int depth, Walk *walk) {
+  MimeSummary summary;
+  memset(&summary, 0, sizeof summary);
+  read_fields(mime->mm_data.mm_message.mm_fields, &summary, NULL);
+  Text head = {NULL, 0, 0};
+  const char *lines[] = {"From: ", summary.sender,
+                         "\nSubject: ", summary.subject, "\n"};
+  for (size_t i = 0; i < sizeof lines / sizeof *lines; i++)
+    if (lines[i] != NULL) text_append(&head, lines[i], strlen(lines[i]));
+  if (head.data != NULL)
+    walk->reader->text(walk->reader->context, ++walk->groups, 0, head.data,
+                       head.length);
+  free(head.data);
+  mime_summary_free(&summary);
+  const int report = walk->report;
+  walk->report = has_report(mime, 0);
+  walk->forwarded++;
+  walk_parts(mime->mm_data.mm_message.mm_msg_mime, depth + 1, 0, walk);
+  walk->forwarded--;
+  walk->report = report;
+}
+
 static void walk_parts(struct mailmime *mime, int depth, int group,
                        Walk *walk) {
   if (depth > MAX_DEPTH) return;
@@ -556,6 +636,8 @@ static void walk_parts(struct mailmime *mime, int depth, int group,
         walk_parts(mime->mm_data.mm_message.mm_msg_mime, depth + 1, group,
                    walk);
       }
+    } else if (is_forwarded(mime, walk)) {
+      read_forwarded(mime, depth, walk);
     } else {
       // An attached message is not part of this one's text
       walk->out->attachments++;
@@ -583,7 +665,8 @@ int mime_read(const char *data, size_t length, MimeSummary *out,
     return result;
   }
 
-  Walk walk = {{NULL, 0, 0}, {NULL, 0, 0}, out, reader, 0};
+  Walk walk = {{NULL, 0, 0}, {NULL, 0, 0}, out, reader, 0, 0, 0};
+  walk.report = reader != NULL && has_report(mime, 0);
   walk_parts(mime, 0, 0, &walk);
   mailmime_free(mime);
 

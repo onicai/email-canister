@@ -228,7 +228,12 @@ struct AgentMail {
     std::string organizer; // the address
     std::string starts;    // as iCalendar has it, with its time zone
     std::string ends;
+    std::string lasts; // or this, as in "PT3600S", when it has no end
     bool repeats{false};
+    std::string date; // the one of a repeating event that it is about, or empty
+    // Of one that is canceled: whether it is for all guests, or some of them
+    // are no longer invited
+    bool for_all{false};
   };
   store::Summary summary; // with the subject and sender as they were stored
   std::string from;
