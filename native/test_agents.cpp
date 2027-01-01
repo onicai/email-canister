@@ -389,25 +389,39 @@ void test_tokens() {
     const store::Tokens t = agent(test, USER_C, {"linnet"}, at);
     store::Tokens none;
     store::AgentCaller caller;
+    check(test,
+          store::grant_of(t.refresh, at) == store::Lookup::Found &&
+              store::grant_of("ecr_" + std::string(96, '0'), at) ==
+                  store::Lookup::Missing &&
+              store::grant_of(t.access, at) == store::Lookup::Missing,
+          "what is known of a token");
     db::fail_statements("UPDATE agents SET access_hash");
     check(test, refresh(t.refresh, at, none) == store::Grant::Failed, "write");
     db::fail_statements("FROM agents WHERE own_hash");
     check(test, refresh(t.refresh, at, none) == store::Grant::Failed, "read");
+    check(test, store::grant_of(t.refresh, at) == store::Lookup::Failed,
+          "read, before");
     db::fail_statements("FROM agents WHERE access_hash");
     check(test, store::agent_of(t.access, at, caller) == store::Lookup::Failed,
           "lookup");
     // Nor is a switch that cannot be read
     db::fail_statements("FROM settings WHERE key = 'agents_on'");
     check(test, refresh(t.refresh, at, none) == store::Grant::Failed, "switch");
+    check(test, !store::agents_on(), "the switch alone");
+    TRAPS(test, mail_agents, "()", USER_C, "the switch of AI agents");
     check(test, store::agent_of(t.access, at, caller) == store::Lookup::Failed,
           "switch, lookup");
     db::fail_statements("");
     const std::string code = code_for(test, connection(USER_C, {"linnet"}), at);
     db::fail_statements("FROM settings WHERE key = 'agents_on'");
     check(test, redeem(code, at, none) == store::Grant::Failed, "switch, code");
+    check(test, store::grant_of(code, at) == store::Lookup::Failed,
+          "switch, code, before");
     db::fail_statements("FROM agents a LEFT JOIN");
     TRAPS(test, mail_agents, "()", USER_C, "the agents could not be read");
     db::fail_statements("");
+    check(test, store::grant_of(code, at) == store::Lookup::Found,
+          "the code is not known");
     check(test, refresh(t.refresh, at, none) == store::Grant::Given,
           "the same token no longer works");
     check(test, redeem(code, at, none) == store::Grant::Given,

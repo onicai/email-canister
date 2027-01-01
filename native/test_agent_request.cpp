@@ -425,9 +425,19 @@ void test_tokens() {
   const std::string refresh = token_in(given, "ecr_", 100);
   check(test, works(access), "the token does not work");
 
-  const std::string again = ask("grant_type=refresh_token&client_id=" +
-                                std::string("https%3A%2F%2Fapp.example%2F") +
-                                "client&refresh_token=" + refresh);
+  const std::string renew = "grant_type=refresh_token&client_id=" +
+                            std::string("https%3A%2F%2Fapp.example%2F") +
+                            "client&refresh_token=" + refresh;
+  // A fault is no refusal, for which an app throws its token away
+  for (const char *const read : {"FROM settings WHERE key = 'agents_on'",
+                                 "FROM agents WHERE own_hash"}) {
+    db::fail_statements(read);
+    expect(test, ask(renew), "status_code = 503");
+  }
+  db::fail_statements("FROM settings WHERE key = 'agents_on'");
+  expect(test, older(test, access, "ping"), "status_code = 503");
+  db::fail_statements("");
+  const std::string again = ask(renew);
   const std::string second = token_in(again, "eca_", 68);
   check(test, works(second) && !works(access) && second != access,
         "a refresh does not replace the token");

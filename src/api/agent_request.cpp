@@ -85,6 +85,12 @@ IC_HttpResponse oauth_later(const std::string &seconds) {
       "Retry-After", seconds);
 }
 
+IC_HttpResponse no_grant() {
+  return oauth_error(400, "invalid_grant",
+                     "the code or token is not valid any more: connect the "
+                     "agent again");
+}
+
 // An error outside OAuth and the protocol
 IC_HttpResponse plain_error(uint16_t status, const std::string &error) {
   return mcp::json_response(status,
@@ -105,10 +111,16 @@ bool origin_allowed(const std::string &origin) {
 
 // --- /mcp ---
 
+IC_HttpResponse later() {
+  return with_header(plain_error(503, "try again later"), "Retry-After", "10");
+}
+
 IC_HttpResponse answer_mcp(const IC_HttpUpdateRequest &request,
                            const std::string &origin,
                            const std::string &domain) {
-  if (!store::agents_on()) return plain_error(404, "not found");
+  const std::optional<bool> on = store::agents_on();
+  if (!on) return later();
+  if (!*on) return plain_error(404, "not found");
   if (request.method != "POST")
     return with_header(plain_error(405, "only POST is answered"), "Allow",
                        "POST");
@@ -126,9 +138,7 @@ IC_HttpResponse answer_mcp(const IC_HttpUpdateRequest &request,
       lower(authorization.substr(0, scheme.size())) == scheme
           ? store::agent_of(authorization.substr(scheme.size()), now, agent)
           : store::Lookup::Missing;
-  if (found == store::Lookup::Failed)
-    return with_header(plain_error(503, "try again later"), "Retry-After",
-                       "10");
+  if (found == store::Lookup::Failed) return later();
   if (found == store::Lookup::Missing) {
     std::string challenge = "Bearer resource_metadata=\"" + origin +
                             "/.well-known/oauth-protected-resource/mcp\"";
@@ -218,7 +228,9 @@ std::optional<IC_HttpResponse> refuse_form(const IC_HttpUpdateRequest &request,
         "grant_type is authorization_code or refresh_token");
   if (form["client_id"].empty())
     return oauth_error(400, "invalid_request", "client_id is missing");
-  if (form[grant == "refresh_token" ? "refresh_token" : "code"].empty())
+  const std::string secret =
+      form[grant == "refresh_token" ? "refresh_token" : "code"];
+  if (secret.empty())
     return oauth_error(400, "invalid_request", "the code or token is missing");
   // RFC 8707: the token is for this server only
   if (const auto resource = form.find("resource");
@@ -226,9 +238,14 @@ std::optional<IC_HttpResponse> refuse_form(const IC_HttpUpdateRequest &request,
     return oauth_error(400, "invalid_target", "there is no such resource");
   // An app keeps its token through this, as nothing is wrong with it
   if (hold::active()) return oauth_later("60");
+  // A fault is no refusal, for which an app throws its token away
+  const std::optional<bool> on = store::agents_on();
+  const store::Lookup found = store::grant_of(secret, now_ns());
+  if (!on || found == store::Lookup::Failed) return oauth_later("10");
   // Turning AI access off ended every agent
-  if (!store::agents_on())
+  if (!*on)
     return oauth_error(400, "invalid_grant", "AI agents are turned off");
+  if (found == store::Lookup::Missing) return no_grant();
   return std::nullopt;
 }
 
@@ -243,10 +260,7 @@ IC_HttpResponse give_tokens(Form &form, const store::Random &random) {
                                form["redirect_uri"], form["code_verifier"],
                                random, now, tokens);
   // No trap: a code or token that was used twice has ended the agent
-  if (grant == store::Grant::Refused)
-    return oauth_error(400, "invalid_grant",
-                       "the code or token is not valid any more: connect the "
-                       "agent again");
+  if (grant == store::Grant::Refused) return no_grant();
   if (grant == store::Grant::Failed) return oauth_later("10");
   return mcp::json_response(
       200, json::object_of(
@@ -308,8 +322,7 @@ IC_Async agent_request_async() {
   }
   IC_CallResult<IC_Blob> bytes = co_await IC_Management::raw_rand();
   store::Random random{};
-  // The call let others run: nothing was looked up before it but the switch,
-  // which the store asks again
+  // The call let others run: what was looked up before it, the store asks again
   if (!bytes || bytes->size() < random.size() || hold::active()) {
     ic_api.to_wire(oauth_later("10"));
     co_return;

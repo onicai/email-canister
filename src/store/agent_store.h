@@ -39,8 +39,9 @@ const int64_t k_max_agents_each = 20; // of one person
 const int64_t k_max_agents = 1000;    // of the deployment
 const int64_t k_max_agent_mailboxes = 20;
 
-// Whether the deployment takes agents: only once an admin turned it on
-bool agents_on();
+// Whether the deployment takes agents: only once an admin turned it on; nullopt
+// when that cannot be read
+std::optional<bool> agents_on();
 // Off ends every agent: turning it on again brings none back
 bool set_agents_on(bool on);
 
@@ -123,6 +124,11 @@ Grant redeem_code(const std::string &code, const std::string &client_id,
 // refresh.
 Grant refresh_agent(const std::string &refresh, const std::string &client_id,
                     const Random &random, int64_t now_ns, Tokens &tokens);
+
+// Whether an agent has the code, or may have the refresh token, now. It changes
+// nothing, so a stranger's guess can be refused before random bytes are paid
+// for; redeem_code and refresh_agent still decide.
+Lookup grant_of(const std::string &secret, int64_t now_ns);
 
 struct AgentCaller {
   int64_t id{0};

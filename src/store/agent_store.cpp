@@ -120,7 +120,11 @@ bool give_mailbox(int64_t id, int64_t mailbox) {
 
 } // namespace
 
-bool agents_on() { return !db::setting(k_switch).empty(); }
+std::optional<bool> agents_on() {
+  db::Stmt select(db::control(), "SELECT " SWITCHED_ON);
+  if (!select || !select.row()) return std::nullopt;
+  return select.column_integer(0) != 0;
+}
 
 bool set_agents_on(bool on) {
   if (on) return db::set_setting(k_switch, "1");
@@ -223,7 +227,9 @@ bool drop_orphan_agents() {
 
 std::string connect_agent(const Connection &connection, const Random &random,
                           int64_t now_ns, std::string &code) {
-  if (!agents_on()) return "AI agents are turned off";
+  const std::optional<bool> on = agents_on();
+  if (!on) return "the switch of AI agents could not be read";
+  if (!*on) return "AI agents are turned off";
   if (std::string refused = refuse_name(connection.name); !refused.empty())
     return refused;
   if (connection.client_id.empty() ||
@@ -380,6 +386,22 @@ Grant refresh_agent(const std::string &refresh, const std::string &client_id,
                        .done()
              ? Grant::Given
              : Grant::Failed;
+}
+
+Lookup grant_of(const std::string &secret, int64_t now_ns) {
+  const bool code = shaped(secret, k_code, k_hex);
+  if (!code && !shaped(secret, k_refresh, k_own_part + k_hex))
+    return Lookup::Missing;
+  const std::string hash =
+      hash_of(code ? secret : secret.substr(k_refresh.size(), k_own_part));
+  db::Stmt select(db::control(),
+                  code ? "SELECT 1 FROM agents WHERE code_hash = ? AND "
+                         "code_until_ns > ? AND " SWITCHED_ON
+                       : "SELECT 1 FROM agents WHERE own_hash = ? AND "
+                         "ends_ns > ? AND " SWITCHED_ON);
+  if (!select) return Lookup::Failed;
+  if (select.text(1, hash).integer(2, now_ns).row()) return Lookup::Found;
+  return select.failed() ? Lookup::Failed : Lookup::Missing;
 }
 
 Lookup agent_of(const std::string &access, int64_t now_ns, AgentCaller &agent) {
