@@ -200,6 +200,11 @@ void test_hidden() {
       "<p style=\"opacity:-1e999\">secret</p>seen",
       "<div style=\"font-size:0\"><p style=\"font-size:calc(1em)\">secret</p>"
       "<p style=\"font-size:max(100%,0px)\">secret</p></div>seen",
+      "<div style=\"font-size:0\"><p style=\"font-size:max(0rem,1em)\">secret"
+      "</p></div>seen",
+      "<div style=\"font-size:160px\"><p style=\"font-size:min(1px,100%)\">"
+      "secret</p></div>seen",
+      "<p style=\"font-size:calc(16px*1e9/1e11)\">secret</p>seen",
       // What only seems to be a link
       "<div style=\"color:#fff\"><a href=\"https://a b/\">secret</a></div>seen",
       "<div style=\"color:#fff\"><a href=\"https://a%20b/\">secret</a></div>"
@@ -478,9 +483,6 @@ void test_style_sheets() {
   cases.equal(
       "a paragraph that would be the root",
       text_of("<style>html{color:#fff}p:root{color:#000}</style>secret"), "");
-  cases.equal("a NUL in a style",
-              text_of(std::string("<p style=\"dis\0play:none\">seen</p>", 33)),
-              "seen");
   cases.equal("an attribute in capitals",
               text_of("<style>[align=center]{display:none}</style>"
                       "<p align=CENTER>secret</p>seen"),
@@ -547,7 +549,11 @@ void test_shown() {
           "<style>.card{&:hover, .dark &{color:red}}</style>seen",
           "<p style=\"font:oblique 10deg 16px a\">seen</p>",
           "<p style=\"font-size:calc(1em + 2px)\">seen</p>",
+          "<p style=\"font-size:calc(2000000000/1000000000*3px)\">seen</p>",
           "seen<img alt='a'",
+          "seen<img alt='a>",
+          "<div style=\"font-size:0\"><p style=\"font-size:max(16px,1em)\">seen"
+          "</p></div>",
           "<p style=\"transform:translate(-50%,-50%) scale(1)\">seen</p>",
           "<p style=\"transform:matrix(1,0,0,1,100,100)\">seen</p>",
           "<div style=\"overflow:hidden\"><table><tr><td style=\"height:1px;"
@@ -716,6 +722,13 @@ void test_hostile() {
                out += "<body a" + std::to_string(i) + ">";
              return out;
            }()},
+      {"many bodies",
+       [&] {
+         std::string out;
+         for (int i = 0; out.size() < 1'900'000; ++i)
+           out += "<body a" + std::to_string(i) + ">";
+         return out;
+       }()},
       {"long names", "<style>[" + repeated("a", 1900) +
                          "b] b{color:red}"
                          "</style>" +

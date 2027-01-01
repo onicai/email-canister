@@ -294,7 +294,7 @@ std::optional<double> take_number(std::string_view &s) {
   const std::string number(s.substr(0, i));
   s.remove_prefix(i);
   const double value = std::strtod(number.c_str(), nullptr);
-  return std::clamp(value, -1e9, 1e9);
+  return std::isfinite(value) ? value : std::copysign(1e9, value);
 }
 
 struct Length {
@@ -302,13 +302,14 @@ struct Length {
   double number;
 };
 
-std::optional<Length> length_of(std::string_view word, double whole);
+std::optional<Length> length_of(std::string_view word, double whole, double em);
 
 // Works out a calc(), min(), max() or clamp(), in px
 class Sum {
 public:
-  // `whole` is what 100% is
-  Sum(std::string_view text, double whole) : text_(text), whole_(whole) {}
+  // `whole` is what 100% is, and `em` the size of the font
+  Sum(std::string_view text, double whole, double em)
+      : text_(text), whole_(whole), em_(em) {}
 
   // nullopt when a browser takes none of the declaration. Unknown when that, or
   // what it comes to, can't be told.
@@ -327,6 +328,7 @@ private:
   };
   std::string_view text_;
   double whole_;
+  double em_;
   size_t at_{0};
   int depth_{0};
   bool failed_{false};
@@ -353,9 +355,9 @@ private:
       std::string_view rest = word;
       const std::optional<double> number = take_number(rest);
       if (number && rest.empty()) return {*number, false};
-      const std::optional<Length> length = length_of(word, whole_);
+      const std::optional<Length> length = length_of(word, whole_, em_);
       if (!length || length->kind == Kind::Unknown) return fail();
-      return {length->number * (length->kind == Kind::Em        ? 16
+      return {length->number * (length->kind == Kind::Em        ? em_
                                 : length->kind == Kind::Percent ? whole_ / 100
                                                                 : 1),
               true};
@@ -423,9 +425,9 @@ private:
 // Of `word`, in lower case; nullopt when it is no length, and a browser would
 // take none of the declaration
 std::optional<Length> length_of(std::string_view word,
-                                double whole = k_page_width) {
+                                double whole = k_page_width, double em = 16) {
   if (word.find('(') != std::string_view::npos)
-    return Sum(word, whole).result();
+    return Sum(word, whole, em).result();
   std::string_view unit = word;
   const std::optional<double> number = take_number(unit);
   if (!number) return std::nullopt;
@@ -666,12 +668,15 @@ struct Reader {
     if (word == "larger") return Length{Kind::Em, 1.2};
     const std::optional<Length> length = length_of(word, 16);
     if (!length || length->number < 0) return std::nullopt;
-    // What a function makes of the font around it is a part of that
-    const size_t em = word.find("em");
-    if (length->kind == Kind::Px && word.find('(') != std::string_view::npos &&
-        (word.find('%') != std::string_view::npos ||
-         (em != std::string_view::npos && em > 0 && word[em - 1] != 'r')))
-      return Length{Kind::Em, length->number / 16};
+    // A function that is a part of the font around it, as "calc(1em)"
+    if (length->kind == Kind::Px && length->number > 0 &&
+        word.find('(') != std::string_view::npos) {
+      const std::optional<Length> none = length_of(word, 0, 0);
+      const std::optional<Length> twice = length_of(word, 32, 32);
+      if (none && none->kind == Kind::Px && none->number == 0 && twice &&
+          std::abs(twice->number / length->number - 2) < 1e-6)
+        return Length{Kind::Em, length->number / 16};
+    }
     return length;
   }
 
