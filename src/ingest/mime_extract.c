@@ -1,5 +1,6 @@
 #include "mime_extract.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -549,8 +550,8 @@ static char *decode_other(const char *charset, const char *bytes, size_t length,
 }
 
 // The charset that an HTML text names in a <meta> tag among its first 1024
-// bytes, as the webmail looks for it. Empty when there is none, and for UTF-16,
-// in which the tag could not be read.
+// bytes, as the webmail looks for it. Empty when there is none or it is no name,
+// and for UTF-16, in which the tag could not be read.
 static void html_charset(const char *html, size_t length, char *out,
                          size_t size) {
   static const char word[] = "charset";
@@ -575,17 +576,49 @@ static void html_charset(const char *html, size_t length, char *out,
     while (at < length && is_html_space(html[at]))
       at++;
     const size_t from = at;
-    while (at < length && !is_html_space(html[at]) && html[at] != '\0' &&
-           strchr("\"';>", html[at]) == NULL)
+    int is_name = 1;
+    while (at < length && !is_html_space(html[at]) &&
+           (html[at] == '\0' || strchr("\"';>", html[at]) == NULL)) {
+      if (!isalnum((unsigned char)html[at]) &&
+          (html[at] == '\0' || strchr("-_.:", html[at]) == NULL))
+        is_name = 0;
       at++;
-    if (at == from) continue;
-    if (at - from < size && strncasecmp(html + from, "utf-16", 6) != 0 &&
-        strncasecmp(html + from, "utf16", 5) != 0) {
-      memcpy(out, html + from, at - from);
-      out[at - from] = '\0';
     }
+    if (at == from) continue;
+    if (!is_name || at - from >= size) return;
+    memcpy(out, html + from, at - from);
+    out[at - from] = '\0';
+    if (strncasecmp(out, "utf-16", 6) == 0 ||
+        strncasecmp(out, "utf_16", 6) == 0 || strncasecmp(out, "utf16", 5) == 0)
+      out[0] = '\0';
     return;
   }
+}
+
+// Converts a text to UTF-8 for the reader, as browsers and the webmail do:
+// Latin-1 is Windows-1252, and a text in no known charset is UTF-8, or
+// Windows-1252 when it is not valid as UTF-8. Returns whether it did.
+static int convert_for_reader(const char *charset, const char *bytes,
+                              size_t length, char **utf8, size_t *utf8_length) {
+  static const char *const wider[][2] = {
+      {"iso-8859-1", "windows-1252"}, {"iso8859-1", "windows-1252"},
+      {"iso_8859-1", "windows-1252"}, {"latin1", "windows-1252"},
+      {"iso-8859-9", "windows-1254"}, {"iso8859-9", "windows-1254"},
+      {"iso_8859-9", "windows-1254"}, {"latin5", "windows-1254"}};
+  for (size_t i = 0; i < sizeof wider / sizeof *wider; i++)
+    if (strcasecmp(charset, wider[i][0]) == 0) charset = wider[i][1];
+  if (strcasecmp(charset, "us-ascii") != 0 && strcasecmp(charset, "ascii") != 0)
+    if (charconv_buffer("utf-8", charset, bytes, length, utf8, utf8_length) ==
+        MAIL_CHARCONV_NO_ERROR)
+      return 1;
+  if (charconv_buffer("utf-8", "utf-8", bytes, length, utf8, utf8_length) !=
+      MAIL_CHARCONV_NO_ERROR)
+    return 0;
+  // Only what is valid stays as it is
+  if (*utf8_length == length && memcmp(*utf8, bytes, length) == 0) return 1;
+  charconv_buffer_free(*utf8);
+  return charconv_buffer("utf-8", "windows-1252", bytes, length, utf8,
+                         utf8_length) == MAIL_CHARCONV_NO_ERROR;
 }
 
 // `group` is the alternative that the part is in, or 0
@@ -662,13 +695,13 @@ static void read_single(struct mailmime *mime, int group, Walk *walk) {
                        group != 0 ? group : ++walk->groups, kind == 2, other,
                        other_length);
     free(other);
-  } else if (charconv_buffer("utf-8", charset, bytes, length, &utf8,
-                             &utf8_length) == MAIL_CHARCONV_NO_ERROR ||
-             (named[0] != '\0' &&
-              charconv_buffer("utf-8", "us-ascii", bytes, length, &utf8,
-                              &utf8_length) == MAIL_CHARCONV_NO_ERROR) ||
-             charconv_buffer("utf-8", "iso-8859-1", bytes, length, &utf8,
-                             &utf8_length) == MAIL_CHARCONV_NO_ERROR) {
+  } else if (walk->reader != NULL && kind != 3
+                 ? convert_for_reader(label, bytes, length, &utf8, &utf8_length)
+                 : charconv_buffer("utf-8", charset, bytes, length, &utf8,
+                                   &utf8_length) == MAIL_CHARCONV_NO_ERROR ||
+                       charconv_buffer("utf-8", "iso-8859-1", bytes, length,
+                                       &utf8, &utf8_length) ==
+                           MAIL_CHARCONV_NO_ERROR) {
     if (kind == 3) {
       // Nothing after a NUL is read: no calendar has one
       if (utf8_length <= MAX_CALENDAR) out->calendar = copy_text(utf8);

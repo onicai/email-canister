@@ -248,10 +248,28 @@ void test_rights() {
                     "<meta charset=windows-1251>" + cyrillic),
                "\u041F\u0440");
     for (const std::string meta :
-         {"<meta charset=utf-16>", "<meta charset=nonsense>", "<meta charset=>",
+         {"<meta charset=utf-16>", "<meta charset=UTF_16>",
+          "<meta charset=nonsense>", "<meta charset=>", "<meta charset=gbk)>",
           "<p title=charset=windows-1251>"})
       expect(test, read("text/html", meta + "<p>Gr\u00fc\u00dfe"),
              "Gr\u00fc\u00dfe");
+    // Latin-1 is read as Windows-1252, as is a text that is in no known charset
+    // and not in UTF-8
+    const std::string windows = "\x93Gr\xFC\xDF"
+                                "e\x94 \x80"
+                                "5";
+    for (const std::string type :
+         {"text/plain", "text/plain; charset=us-ascii",
+          "text/plain; charset=iso-8859-1", "text/plain; charset=\" Latin1 \"",
+          "text/plain; charset=nonsense", "text/html",
+          "text/html; charset=ISO-8859-1"})
+      expect(test, read(type, windows), "\u201CGr\u00FC\u00DFe\u201D \u20AC5");
+    for (const std::string type : {"text/plain", "text/plain; charset=us-ascii",
+                                   "text/plain; charset=nonsense"})
+      expect(test, read(type, "Gr\u00FC\u00DFe \u20AC5"),
+             "Gr\u00FC\u00DFe \u20AC5");
+    expect(test, read("text/plain; charset=iso-8859-9", "\xFE\x80"),
+           "\u015F\u20AC");
     // A long one is read to its end, by pages
     const std::string rows = "<p class=a>secret</p>" +
                              std::string(300'000, 'x') +
