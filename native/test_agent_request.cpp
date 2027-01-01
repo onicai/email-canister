@@ -331,6 +331,10 @@ void test_tools(const std::string &access) {
              {"list_mails", R"("query":"x")", "there is no argument"},
              {"search_mails", R"("limit":5)", "query is missing"},
              {"search_mails", R"("query":7)", "query is a text"},
+             {"search_mails", R"("query":"a b c d e f g h i j k l m n o p q")",
+              "16 words"},
+             {"search_mails", R"("query":"a)" + std::string(511, ' ') + R"(b")",
+              "512 bytes"},
              {"read_mail", R"("page":1)", "id is missing"},
              {"read_mail", R"("id":99999)", "no such message"},
              {"read_mail", R"("id":"x")", "whole number"},
@@ -348,6 +352,14 @@ void test_tools(const std::string &access) {
       expect(test, got, R"("isError":true)");
       expect(test, got, why);
     }
+    // At the limits it searches
+    for (const std::string query :
+         {std::string("a b c d e f g h i j k l m n o p"),
+          "a" + std::string(510, ' ') + "b"})
+      expect(test,
+             tool(test, access, "search_mails",
+                  R"({"mailbox":"godwit","query":")" + query + "\"}"),
+             R"("isError":false)");
   }
   {
     const std::string test = "an agent leaves a draft, and sends nothing";

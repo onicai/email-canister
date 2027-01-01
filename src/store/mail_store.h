@@ -227,6 +227,8 @@ bool clean_expired(int64_t mailbox, int64_t now_ns);
 // can be short, even empty, with a cursor: the instruction budget ran out.
 Page search(const Mailbox &box, int64_t folder, const std::string &query,
             std::optional<int64_t> cursor, int64_t limit);
+// Whether search() looks for all of the query: 16 words and 512 bytes at most
+bool reads_whole_query(const std::string &query);
 
 // Senders whose mail goes to Spam, by envelope sender or From address. The
 // addresses are in lower case.

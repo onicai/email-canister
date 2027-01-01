@@ -26,7 +26,6 @@ namespace {
 
 const uint64_t k_default_mails = 20;
 const uint64_t k_max_mails = 50;
-const size_t k_max_query = 1000; // bytes
 const size_t k_line_bytes = 500; // of a sender or a subject in a list
 
 constexpr std::array<const char *, 3> k_folders = {"inbox", "trash", "spam"};
@@ -192,7 +191,8 @@ Answer mails(const store::AgentCaller &agent, const std::string &domain,
   if (searches) known.push_back("query");
   Arguments arguments(given, known);
   const std::string query = searches ? arguments.text("query", true) : "";
-  if (query.size() > k_max_query) arguments.wrong("the query is too long");
+  if (!store::reads_whole_query(query))
+    arguments.wrong("the query has more than 16 words or 512 bytes");
   const std::string asked = arguments.text("folder", false);
   const auto folder =
       asked.empty() ? k_folders.begin()
@@ -325,7 +325,7 @@ const std::string &list() {
            "of the query, newest first. An answer can have few mails or none "
            "and still a next_cursor: go on from there.",
            std::string(k_mailbox_schema) +
-               R"(,"query":{"type":"string","description":"Words that must all be in the mail"},)" +
+               R"(,"query":{"type":"string","description":"Words that must all be in the mail, 16 at most"},)" +
                k_page_schema,
            R"("query")", true),
        tool(

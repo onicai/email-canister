@@ -93,14 +93,18 @@ std::string searchable(std::string text) {
   return text;
 }
 
-// Every word as a quoted FTS5 string, so that none of it is query syntax
-std::string fts_query(const std::string &text) {
+// Every word as a quoted FTS5 string, so that none of it is query syntax. `cut`
+// says whether some of the text is left out.
+std::string fts_query(const std::string &text, bool &cut) {
   const std::string query = searchable(text);
   std::string out;
   std::string word;
   size_t words = 0;
+  cut = query.size() > k_max_query_bytes;
   const auto end_word = [&]() {
-    if (!word.empty() && words < k_max_query_words) {
+    if (!word.empty() && words == k_max_query_words) {
+      cut = true;
+    } else if (!word.empty()) {
       out += out.empty() ? "\"" : " \"";
       out += word;
       out += '"';
@@ -1297,10 +1301,17 @@ bool move_messages(const Mailbox &box, const std::vector<uint64_t> &uids,
          write.commit();
 }
 
+bool reads_whole_query(const std::string &query) {
+  bool cut = false;
+  fts_query(query, cut);
+  return !cut;
+}
+
 Page search(const Mailbox &box, int64_t folder, const std::string &query,
             std::optional<int64_t> cursor, int64_t limit) {
   Page page;
-  const std::string match = fts_query(query);
+  bool cut = false;
+  const std::string match = fts_query(query, cut);
   if (match.empty()) return page;
 
   // One hit at a time, so that a large mailbox cannot overrun the budget unseen
